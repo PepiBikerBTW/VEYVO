@@ -475,6 +475,8 @@
     const ctl = { view: null, runId: run ? run.id : null, form: null, closing: false, afterClose: null, off: null, first: true, effortAnim: false };
     ctl.handle = app.dialogs.create({
       title: '', size: 'md', kind: 'modal', className: 'rd-dlg', body: null, actions: [],
+      // unsaved input: an Android update waits instead of closing the app under it
+      isBusy: () => !ctl.closing && ctl.view === 'form' && !!ctl.form && ctl.form.isDirty(),
       beforeClose() {
         if (ctl.closing || ctl.view !== 'form' || !ctl.form || !ctl.form.isDirty()) return true;
         app.confirm({ title: t('discard.title'), body: t('discard.body'), confirmLabel: t('discard.confirm'), cancelLabel: t('discard.keep'), danger: true })

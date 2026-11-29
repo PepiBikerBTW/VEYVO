@@ -29,7 +29,9 @@
  *   secrets: { supported, encrypted, get(name), set(name, value), remove(name) }
  *                                                     names [a-z0-9-]{1,40}
  *   backup: { supported, snapshot(json): Promise<{ path }>, list(), read(name) }
- *   updates: { supported, check(), install(), onStatus(cb) -> unsubscribe }
+ *   updates: { supported, check({ manual }?), install(), state(), setAuto(enabled), allowInstalls(), setBusy(busy),
+ *              onStatus(cb) -> unsubscribe }   check/state never reject; state() -> { auto, mode, install,
+ *              silentCapable, status }, mode 'desktop' | 'portable' | 'development' | 'native' | 'browser' | 'none'
  *   strava: { supported, status(), connect(secret), sync(), disconnect(), onEvent(cb) -> unsubscribe }
  *   garmin: { supported, findDrives(): Promise<[{ root, label }]>, copy({ root, name, data }) }
  *   watch: { supported, canSchedule, check(), preview(workout, { indoor, locale }),        (iOS only:
@@ -46,9 +48,10 @@
  *     storage). They are NOT encrypted: secrets.encrypted === false, the UI should say so.
  *   - saveFile writes to the app cache (exports/<name>) and opens the system share sheet.
  *   - backups go to Directory.Data 'backups/', newest 14 kept.
- *   - updates: only the 'github' channel has an updater (it asks GitHub for the newest release and
- *     opens its Android package in the browser). The 'play' channel has none: Google Play installs
- *     updates, and Play's Device and Network Abuse policy forbids any other update path.
+ *   - updates: only the 'github' channel has an updater. It asks GitHub's API for the newest release;
+ *     the app's own Java updater plugin (github flavor) downloads, checks and installs the Android
+ *     package, and without that plugin the package opens in the browser. The 'play' channel has none:
+ *     Google Play installs updates, and Play's Device and Network Abuse policy forbids any other update path.
  *   - Strava and Garmin USB copy are not available.
  *
  * iOS notes (mobile/ios, docs/ios-release.md):
@@ -108,6 +111,16 @@
   const RELEASES_LATEST_URL = 'https://api.github.com/repos/' + REPO + '/releases/latest';
   const RELEASE_DOWNLOAD_PREFIX = 'https://github.com/' + REPO + '/releases/download/';
   const RELEASE_PAGE_PREFIX = 'https://github.com/' + REPO + '/releases/';
+  const RELEASE_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+  // Automatic update checks (Android in ui/app.js, Windows in electron/updater.js): every 4 h +- 10 min,
+  // 15/30/60/120 min after failures, 20 min while a release is still being published, >= 1 h after a
+  // rate limit. resumeGapMs/resumeDelayMs: Windows checks 30 s after a resume once the last check is
+  // over 1 h old. flushMarginMs: an Android install waits this long after the last save.
+  const UPDATE_TIMING = Object.freeze({
+    everyMs: 4 * 3600e3, jitterMs: 10 * 60e3, retryMs: Object.freeze([15, 30, 60, 120].map(function (m) { return m * 60e3; })),
+    newerMs: 20 * 60e3, rateLimitMinMs: 60 * 60e3, resumeGapMs: 3600e3, resumeDelayMs: 30e3,
+    firstCheckMs: 5000, flushMarginMs: 10000
+  });
   // #end-channel
 
   const SECRET_NAME_RE = /^[a-z0-9-]{1,40}$/;
@@ -475,12 +488,13 @@
   // #if-channel github
   /**
    * releaseInfo(githubLatestReleaseJson, currentVersion) ->
-   *   { available, newer, version, url, pageUrl, publishedAt }
+   *   { available, newer, version, url, pageUrl, publishedAt, size, digest }
    * url is the .apk asset under https://github.com/PepiBikerBTW/VEYVO/releases/download/ (a
-   * non-debug build preferred); available needs both a newer version and an .apk.
+   * non-debug build preferred); available needs both a newer version and an .apk. size (bytes) and
+   * digest ('sha256:<64 hex>') are that asset's, or null when GitHub gave none or a malformed one.
    */
   function releaseInfo(release, currentVersion) {
-    const empty = { available: false, newer: false, version: null, url: null, pageUrl: null, publishedAt: null };
+    const empty = { available: false, newer: false, version: null, url: null, pageUrl: null, publishedAt: null, size: null, digest: null };
     if (!isPlainObject(release) || release.draft === true || release.prerelease === true) return empty;
     const tag = typeof release.tag_name === 'string' ? release.tag_name.trim() : '';
     const parsed = parseVersion(tag);
@@ -492,7 +506,8 @@
         isExternalUrl(asset.browser_download_url);
     }) : [];
     assets.sort(function (a, b) { return (/debug/i.test(a.name) ? 1 : 0) - (/debug/i.test(b.name) ? 1 : 0); });
-    const url = assets.length ? assets[0].browser_download_url : null;
+    const asset = assets.length ? assets[0] : null;
+    const url = asset ? asset.browser_download_url : null;
     const newer = isNewerVersion(version, currentVersion);
     const pageUrl = typeof release.html_url === 'string' && release.html_url.indexOf(RELEASE_PAGE_PREFIX) === 0 && isExternalUrl(release.html_url) ? release.html_url : null;
     return {
@@ -501,7 +516,9 @@
       version: version,
       url: url,
       pageUrl: pageUrl,
-      publishedAt: typeof release.published_at === 'string' ? release.published_at : null
+      publishedAt: typeof release.published_at === 'string' ? release.published_at : null,
+      size: asset && Number.isInteger(asset.size) && asset.size > 0 ? asset.size : null,
+      digest: asset && typeof asset.digest === 'string' && RELEASE_DIGEST_RE.test(asset.digest) ? asset.digest : null
     };
   }
 
@@ -518,6 +535,34 @@
     if (!isPlainObject(record) || ['current', 'available', 'newer'].indexOf(record.type) < 0) return null;
     if (!installedVersion || record.installed !== installedVersion) return null;
     return { type: record.type, version: typeof record.version === 'string' ? record.version : null, pageUrl: typeof record.pageUrl === 'string' && isExternalUrl(record.pageUrl) ? record.pageUrl : null, checkedAt: typeof record.checkedAt === 'string' ? record.checkedAt : null, restored: true };
+  }
+
+  /**
+   * nextUpdateDelay({ result, failures, random }) -> ms until the next automatic check.
+   * result 'ok' -> everyMs +- jitterMs (random in [0, 1), Math.random() when missing); 'newer' |
+   * 'not_published' -> newerMs; 'rate_limited' -> rateLimitMinMs; 'error' -> retryMs[failures - 1]
+   * for failures 1..4, else everyMs. Anything else -> everyMs.
+   */
+  function nextUpdateDelay(options) {
+    const o = isPlainObject(options) ? options : {};
+    const T = UPDATE_TIMING;
+    if (o.result === 'ok') {
+      const random = typeof o.random === 'number' && o.random >= 0 && o.random <= 1 ? o.random : Math.random();
+      return Math.round(T.everyMs + (random * 2 - 1) * T.jitterMs);
+    }
+    if (o.result === 'newer' || o.result === 'not_published') return T.newerMs;
+    if (o.result === 'rate_limited') return T.rateLimitMinMs;
+    if (o.result === 'error' && Number.isInteger(o.failures) && o.failures >= 1 && o.failures <= T.retryMs.length) return T.retryMs[o.failures - 1];
+    return T.everyMs;
+  }
+
+  /** updateDue({ next, now }): true when next is not a finite time, has passed, or is over 24 h away (the clock moved back). */
+  function updateDue(options) {
+    const o = isPlainObject(options) ? options : {};
+    const now = typeof o.now === 'number' && Number.isFinite(o.now) ? o.now : Date.now();
+    const next = o.next;
+    if (typeof next !== 'number' || !Number.isFinite(next)) return true;
+    return next <= now || next - now > 24 * 3600e3;
   }
   // #end-channel
 
@@ -685,6 +730,16 @@
         watch_failed: 'Trénink se do Apple Watch nepodařilo předat.',
         health_unavailable: 'Apple Zdraví není v tomto zařízení dostupné.',
         health_failed: 'Běhy z Apple Zdraví se nepodařilo načíst.',
+        update_download: 'Aktualizaci se nepodařilo stáhnout. VEYVO to zkusí znovu samo.',
+        update_invalid: 'Stažená aktualizace neprošla kontrolou, proto ji VEYVO smazalo.',
+        update_signature: 'Aktualizace není podepsaná stejně jako tvoje VEYVO, proto se nenainstaluje.',
+        update_not_newer: 'Tahle verze není novější než ta nainstalovaná.',
+        update_storage: 'V telefonu není dost místa na aktualizaci.',
+        update_blocked: 'Instalaci zablokoval Android nebo správce zařízení.',
+        update_permission: 'Instalaci aktualizací je potřeba jednou povolit v nastavení Androidu.',
+        update_failed: 'Aktualizaci se nepodařilo nainstalovat. Zkus to znovu.',
+        not_published: 'Nová verze se ještě připravuje. VEYVO to zkusí později samo.',
+        rate_limited: 'Server s aktualizacemi teď další kontrolu odmítl. VEYVO to zkusí později.',
         failed: 'Něco se nepovedlo. Zkus to znovu.'
       }
     },
@@ -716,6 +771,16 @@
         watch_failed: 'The workout could not be handed to Apple Watch.',
         health_unavailable: 'Apple Health is not available on this device.',
         health_failed: 'Runs could not be read from Apple Health.',
+        update_download: 'The update could not be downloaded. VEYVO will try again on its own.',
+        update_invalid: 'The downloaded update failed its check, so VEYVO deleted it.',
+        update_signature: 'The update is not signed like your VEYVO, so it will not be installed.',
+        update_not_newer: 'This version is not newer than the installed one.',
+        update_storage: 'There is not enough free space on the phone for the update.',
+        update_blocked: 'Android or the device administrator blocked the installation.',
+        update_permission: 'Installing updates needs to be allowed once in the Android settings.',
+        update_failed: 'The update could not be installed. Try again.',
+        not_published: 'A new version is still being published. VEYVO will try again later.',
+        rate_limited: 'The update server refused another check for now. VEYVO will try again later.',
         failed: 'Something went wrong. Try again.'
       }
     }
@@ -758,7 +823,38 @@
       supported: false,
       check: function () { return Promise.resolve({ available: false, newer: false, version: null, url: null, unsupported: true }); },
       install: function () { return unsupported('updates'); },
+      state: function () { return Promise.resolve({ auto: false, mode: 'none', install: null, silentCapable: false, status: null }); },
+      setAuto: function () { return unsupported('updates'); },
+      allowInstalls: function () { return Promise.resolve({ granted: false }); },
+      setBusy: noop,
       onStatus: unsubscribeNoop
+    };
+  }
+
+  // Updater statuses (docs/ui-architecture.md): what state().status may hold and the install modes.
+  const UPDATE_MODES = Object.freeze(['desktop', 'portable', 'development', 'native', 'browser', 'none']);
+  const INSTALL_MODES = Object.freeze(['restart', 'silent', 'needs-permission', 'confirm']);
+
+  /** The first line of an error message, at most 200 characters. */
+  function firstLine(message) {
+    return String(message == null ? '' : message).split(/\r?\n/)[0].trim().slice(0, 200);
+  }
+
+  function checkAutoValue(enabled) {
+    if (typeof enabled !== 'boolean') throw codedError('invalid_request', 'auto must be a boolean');
+    return enabled;
+  }
+
+  /** Windows main's updater-state answer -> { auto, mode, install, silentCapable, status } (anything odd -> fallback). */
+  function desktopUpdateState(raw, fallback) {
+    if (!isPlainObject(raw)) return fallback;
+    const mode = UPDATE_MODES.indexOf(raw.mode) >= 0 ? raw.mode : fallback.mode;
+    return {
+      auto: typeof raw.auto === 'boolean' ? raw.auto : fallback.auto,
+      mode: mode,
+      install: INSTALL_MODES.indexOf(raw.install) >= 0 ? raw.install : (mode === 'desktop' ? 'restart' : null),
+      silentCapable: false,
+      status: isPlainObject(raw.status) && typeof raw.status.type === 'string' ? raw.status : null
     };
   }
 
@@ -1036,10 +1132,27 @@
         }
       },
       // A store build never updates itself (only the GitHub Windows app ships electron-updater).
+      // check() only starts the check: the answer arrives as statuses (onStatus); main runs the schedule.
       updates: has('checkForUpdates') && !build.store ? {
         supported: true,
-        check: function () { return call('checkForUpdates', [], 'failed').then(function () { return { pending: true }; }); },
+        check: function (options) {
+          return call('checkForUpdates', [{ manual: Boolean(options && options.manual) }], 'failed')
+            .then(function () { return { pending: true }; });
+        },
         install: function () { return call('installUpdate', [], 'failed').then(noop); },
+        state: function () {
+          const fallback = { auto: true, mode: 'desktop', install: 'restart', silentCapable: false, status: null };
+          if (!has('updaterState')) return Promise.resolve(fallback);
+          return call('updaterState', [], 'failed').then(function (raw) { return desktopUpdateState(raw, fallback); }, function () { return fallback; });
+        },
+        setAuto: function (enabled) {
+          return attempt(function () { return checkAutoValue(enabled); }).then(function (value) {
+            if (!has('setAutoUpdate')) return unsupported('updates');
+            return call('setAutoUpdate', [value], 'failed').then(function (r) { return { auto: r && typeof r.auto === 'boolean' ? r.auto : value }; });
+          });
+        },
+        allowInstalls: function () { return Promise.resolve({ granted: false }); },
+        setBusy: noop,
         onStatus: function (callback) { return subscribe('onUpdaterStatus', callback); }
       } : unsupportedUpdates(),
       strava: has('connectStrava') ? {
@@ -1238,44 +1351,305 @@
     }
 
     // Updates: the Play and App Store builds have none (the store installs them). Only the GitHub
-    // Android build checks the newest GitHub release once a day (ui/app.js) and opens its APK download
-    // in the browser. iOS never has an updater.
+    // Android build asks GitHub for the newest release (ui/app.js schedules the checks). With the app's
+    // own Java updater plugin (github flavor) the package is downloaded, checked against the installed
+    // app's signer and installed natively; without it the download opens in the browser. iOS never has
+    // an updater.
     let updates = unsupportedUpdates();
     // #if-channel github
     function githubUpdates() {
-      const updateEvents = emitter();
-      let lastRelease = null;
+      return hasPlugin('VeyvoUpdater') ? nativeUpdates() : browserUpdates();
+    }
 
-      function checkUpdates() {
-        updateEvents.emit({ type: 'checking' });
+    /** GitHub's newest release as JSON; 404 -> no_update, 403/429 -> rate_limited, other answers -> network. */
+    function latestRelease() {
+      return http({ url: RELEASES_LATEST_URL, method: 'GET', headers: { Accept: 'application/vnd.github+json' } }).then(function (res) {
+        if (!res.ok) {
+          const code = res.status === 404 ? 'no_update' : (res.status === 403 || res.status === 429 ? 'rate_limited' : 'network');
+          throw codedError(code, 'GitHub answered ' + res.status);
+        }
+        return res.json;
+      });
+    }
+
+    function withPage(status, pageUrl) {
+      if (pageUrl) status.pageUrl = pageUrl;
+      return status;
+    }
+
+    /** A failed check: emits error{ stage: 'check' } and resolves the info with its error (check() never rejects). */
+    function checkFailure(error, emit, manual) {
+      const coded = toCodedError(error, 'network');
+      const message = firstLine(coded.message) || coded.code;
+      emit({ type: 'error', code: coded.code, message: message, stage: 'check', manual: manual });
+      return { available: false, newer: false, version: null, url: null, error: { code: coded.code, message: message } };
+    }
+
+    /**
+     * Runs one check at a time: a second call joins the running one (a manual call upgrades it, so its
+     * statuses say manual: true). run(state) does the work; `checking` is emitted only for a manual
+     * check or before the first answer of this session.
+     */
+    function checkRunner(emit, hasAnswered, run) {
+      let inflight = null;
+      return function (options) {
+        const manual = Boolean(options && options.manual);
+        if (inflight) {
+          if (manual && !inflight.state.manual) { inflight.state.manual = true; emit({ type: 'checking' }); }
+          return inflight.promise;
+        }
+        const state = { manual: manual };
+        if (manual || !hasAnswered()) emit({ type: 'checking' });
+        const promise = run(state).catch(function (error) { return checkFailure(error, emit, state.manual); })
+          .then(function (info) { inflight = null; return info; });
+        inflight = { state: state, promise: promise };
+        return promise;
+      };
+    }
+
+    /** Without the native updater plugin: the newest release's package opens in the browser (0.4 behaviour). */
+    function browserUpdates() {
+      const events = emitter();
+      let lastRelease = null, last = null;
+      function emit(status) {
+        if (status.type !== 'checking') last = status;
+        events.emit(status);
+      }
+      const check = checkRunner(emit, function () { return last !== null; }, function () {
         return version().then(function (current) {
-          return http({ url: RELEASES_LATEST_URL, method: 'GET', headers: { Accept: 'application/vnd.github+json' } }).then(function (res) {
-            if (!res.ok) throw codedError(res.status === 404 ? 'no_update' : 'network', 'GitHub answered ' + res.status);
-            const info = releaseInfo(res.json, current);
+          return latestRelease().then(function (json) {
+            const info = releaseInfo(json, current);
             lastRelease = info.available ? info : null;
-            if (info.available) updateEvents.emit({ type: 'available', version: info.version, url: info.url });
+            if (info.available) emit(withPage({ type: 'available', version: info.version, url: info.url, manual: true }, info.pageUrl));
             // A newer release without an APK yet (the Windows job finished first, or no signing key):
             // not "up to date" - say a new version exists and link its release page.
-            else if (info.newer) updateEvents.emit({ type: 'newer', version: info.version, pageUrl: info.pageUrl });
-            else updateEvents.emit({ type: 'current', version: current });
+            else if (info.newer) emit({ type: 'newer', version: info.version, pageUrl: info.pageUrl });
+            else emit({ type: 'current', version: current });
             return info;
           });
-        }).catch(function (error) {
-          const coded = toCodedError(error, 'network');
-          updateEvents.emit({ type: 'error', code: coded.code, message: coded.message });
-          return { available: false, newer: false, version: null, url: null, error: { code: coded.code, message: coded.message } };
         });
-      }
+      });
 
-      function installUpdate() {
+      function install() {
         if (!lastRelease || !lastRelease.url) return Promise.reject(codedError('no_update', 'check for updates first'));
-        const url = lastRelease.url;
-        return attempt(function () { return plugin('Browser').open({ url: url }); }).then(function () {
-          updateEvents.emit({ type: 'opened', version: lastRelease.version, url: url });
+        const release = lastRelease;
+        return attempt(function () { return plugin('Browser').open({ url: release.url }); }).then(function () {
+          emit({ type: 'opened', version: release.version, url: release.url });
         });
       }
 
-      return { supported: hasPlugin('CapacitorHttp') && hasPlugin('Browser'), check: checkUpdates, install: installUpdate, onStatus: updateEvents.on };
+      return {
+        supported: hasPlugin('CapacitorHttp') && hasPlugin('Browser'),
+        check: check,
+        install: install,
+        state: function () { return Promise.resolve({ auto: false, mode: 'browser', install: null, silentCapable: false, status: last }); },
+        setAuto: function () { return unsupported('automatic updates'); },
+        allowInstalls: function () { return Promise.resolve({ granted: false }); },
+        setBusy: noop,
+        onStatus: events.on
+      };
+    }
+
+    const NATIVE_PHASES = ['idle', 'downloading', 'ready', 'installing'];
+    const NATIVE_INSTALL = ['silent', 'needs-permission', 'confirm'];
+    const NATIVE_FILE_GONE = ['update_invalid', 'update_signature', 'update_not_newer'];
+    function byteCount(value) { return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : 0; }
+    function percentOf(transferred, total) { return total > 0 ? Math.max(0, Math.min(100, Math.round(transferred / total * 100))) : 0; }
+
+    /** The plugin's getState() answer with every field checked (missing or odd values -> safe defaults). */
+    function nativeState(raw) {
+      const r = isPlainObject(raw) ? raw : {};
+      const failed = r.failed;
+      return {
+        auto: r.auto !== false,
+        phase: NATIVE_PHASES.indexOf(r.phase) >= 0 ? r.phase : 'idle',
+        // installing, but the system confirm dialog was left without an answer (the session still waits)
+        awaitingConfirm: r.awaitingConfirm === true,
+        version: typeof r.version === 'string' && r.version ? r.version : null,
+        install: NATIVE_INSTALL.indexOf(r.install) >= 0 ? r.install : 'confirm',
+        silentCapable: r.silentCapable === true,
+        transferred: byteCount(r.transferred),
+        total: byteCount(r.total),
+        failed: isPlainObject(failed) && typeof failed.version === 'string' && typeof failed.code === 'string' ? { version: failed.version, code: failed.code } : null
+      };
+    }
+
+    /**
+     * The status a native state stands for: downloading -> progress, ready, installing (ready{confirm} while
+     * the confirm dialog waits for an answer the user did not give); idle -> null.
+     */
+    function fromNativeState(st) {
+      if (!st.version) return null;
+      if (st.phase === 'downloading') return { type: 'progress', version: st.version, percent: percentOf(st.transferred, st.total), transferred: st.transferred, total: st.total };
+      if (st.phase === 'ready') return { type: 'ready', version: st.version, install: st.install };
+      if (st.phase === 'installing' && st.awaitingConfirm) return { type: 'ready', version: st.version, install: 'confirm' };
+      if (st.phase === 'installing') return { type: 'installing', version: st.version };
+      return null;
+    }
+
+    /** A 'status' event of the native plugin -> a VeyvoPlatform status, or null for anything unknown. */
+    function fromNativeEvent(ev) {
+      if (!isPlainObject(ev) || typeof ev.type !== 'string') return null;
+      const version = typeof ev.version === 'string' && ev.version ? ev.version : null;
+      if (ev.type === 'progress') {
+        const transferred = byteCount(ev.transferred), total = byteCount(ev.total);
+        const percent = typeof ev.percent === 'number' && Number.isFinite(ev.percent) ? Math.max(0, Math.min(100, Math.round(ev.percent))) : percentOf(transferred, total);
+        return { type: 'progress', version: version, percent: percent, transferred: transferred, total: total };
+      }
+      if (ev.type === 'ready') {
+        const ready = { type: 'ready', version: version, install: NATIVE_INSTALL.indexOf(ev.install) >= 0 ? ev.install : 'confirm' };
+        if (isPlainObject(ev.error) && typeof ev.error.code === 'string') ready.error = { code: ev.error.code, message: firstLine(ev.error.message) || ev.error.code };
+        return ready;
+      }
+      if (ev.type === 'installing' || ev.type === 'confirming') return { type: 'installing', version: version };
+      if (ev.type === 'declined') return { type: 'ready', version: version, install: 'confirm', declined: true };
+      if (ev.type === 'error') {
+        const code = typeof ev.code === 'string' && /^[a-z_]{2,40}$/.test(ev.code) ? ev.code : 'update_failed';
+        return { type: 'error', code: code, message: firstLine(ev.message) || code, stage: 'install', version: version, manual: true };
+      }
+      return null;
+    }
+
+    /**
+     * With the app's own updater plugin (github flavor): this code reads the release feed, the plugin
+     * downloads the package, re-checks its URL, size and digest, verifies that the installed app's
+     * signer signed it and installs it. Automatic downloads follow the plugin's auto switch.
+     */
+    function nativeUpdates() {
+      const events = emitter();
+      const call = function (method, args) { return nativeCall('VeyvoUpdater', method, args, 'update_failed'); };
+      let last = null, listening = false, offer = null, downloading = null;
+
+      function emit(status) {
+        if (!status) return;
+        if (status.type !== 'checking') last = status;
+        events.emit(status);
+      }
+      // One listener for the whole session (the plugin sends events without retaining them; state()
+      // reads what happened before).
+      function listen() {
+        if (listening) return;
+        listening = true;
+        attempt(function () {
+          return plugin('VeyvoUpdater').addListener('status', function (event) { emit(fromNativeEvent(event)); });
+        }).catch(function () { listening = false; });
+      }
+
+      /** Downloads and verifies a release natively; resolves when it is ready. One download per version at a time. */
+      function download(release) {
+        if (downloading && downloading.version === release.version) return downloading.promise;
+        const promise = call('download', { version: release.version, url: release.url, size: release.size, digest: release.digest })
+          .then(function (raw) {
+            const status = fromNativeState(nativeState(raw));
+            // The plugin also sends 'ready' to the listener: say it here only when that did not arrive.
+            if (status && !(last && last.type === status.type && last.version === status.version)) emit(status);
+            return raw;
+          });
+        const entry = { version: release.version, promise: promise };
+        downloading = entry;
+        const done = function () { if (downloading === entry) downloading = null; };
+        promise.then(done, done);
+        return promise;
+      }
+
+      function downloadFailure(release, error, manual) {
+        const coded = toCodedError(error, 'update_failed');
+        const message = firstLine(coded.message) || coded.code;
+        emit(withPage({ type: 'error', code: coded.code, message: message, stage: 'download', version: release.version, manual: manual }, release.pageUrl));
+        return { code: coded.code, message: message };
+      }
+
+      const check = checkRunner(emit, function () { return last !== null; }, function (run) {
+        return Promise.all([version(), call('getState').catch(function () { return null; })]).then(function (both) {
+          const current = both[0], st = nativeState(both[1]);
+          return latestRelease().then(function (json) {
+            const info = releaseInfo(json, current);
+            if (!info.available) {
+              offer = null;
+              if (info.newer) emit({ type: 'newer', version: info.version, pageUrl: info.pageUrl });
+              else emit({ type: 'current', version: current });
+              return info;
+            }
+            const release = { version: info.version, url: info.url, size: info.size, digest: info.digest, pageUrl: info.pageUrl };
+            offer = release;
+            // Already downloaded (or being installed / downloaded) for this version: say so, nothing new.
+            if (st.version === info.version && st.phase !== 'idle') { emit(fromNativeState(st)); return info; }
+            // A version that failed its checks is not fetched again on its own (a manual check retries).
+            if (!run.manual && st.failed && st.failed.version === info.version) {
+              emit(withPage({ type: 'error', code: st.failed.code, message: st.failed.code, stage: 'download', version: info.version, manual: false }, info.pageUrl));
+              return info;
+            }
+            if (!run.manual && !st.auto) {
+              emit(withPage({ type: 'available', version: info.version, manual: true }, info.pageUrl));
+              return info;
+            }
+            emit(withPage({ type: 'available', version: info.version, manual: false }, info.pageUrl));
+            return download(release).then(function () { return info; }, function (error) {
+              // with its error the check does not count as done (VeyvoPlatform.util.updateCheckCounts)
+              return Object.assign({}, info, { error: downloadFailure(release, error, run.manual) });
+            });
+          });
+        });
+      });
+
+      /**
+       * The next step: a ready update installs (the outcome arrives as statuses), a found release
+       * downloads (also when an older version is still waiting: the newer one replaces it).
+       */
+      function install() {
+        return call('getState').then(function (raw) {
+          const st = nativeState(raw);
+          const newerOffer = offer && st.version && isNewerVersion(offer.version, st.version);
+          if (st.phase === 'ready' && st.version && !newerOffer) {
+            const ready = fromNativeState(st);
+            emit({ type: 'installing', version: st.version });
+            return call('install', { version: st.version }).then(noop, function (error) {
+              // For these codes the plugin has deleted the file and sent error{stage:'install'} itself;
+              // anything else leaves the downloaded file ready for another try.
+              if (!error || NATIVE_FILE_GONE.indexOf(error.code) < 0) emit(ready);
+              throw error;
+            });
+          }
+          // A tap while installing: the plugin re-opens a confirm dialog that was closed without an answer (or
+          // joins the running install), so the update never stays stuck in "Instaluji…".
+          if (st.phase === 'installing' && st.version && !newerOffer) {
+            emit({ type: 'installing', version: st.version });
+            return call('install', { version: st.version }).then(noop);
+          }
+          if (st.phase === 'installing' || (st.phase === 'downloading' && !newerOffer)) return undefined;
+          if (offer) {
+            const release = offer;
+            emit(withPage({ type: 'available', version: release.version, manual: false }, release.pageUrl));
+            return download(release).then(noop, function (error) {
+              downloadFailure(release, error, true);
+              throw toCodedError(error, 'update_failed');
+            });
+          }
+          throw codedError('no_update', 'check for updates first');
+        });
+      }
+
+      return {
+        supported: hasPlugin('VeyvoUpdater') && hasPlugin('CapacitorHttp'),
+        check: check,
+        install: install,
+        state: function () {
+          return call('getState').then(function (raw) {
+            const st = nativeState(raw);
+            return { auto: st.auto, mode: 'native', install: st.install, silentCapable: st.silentCapable, status: fromNativeState(st) };
+          }, function () { return { auto: true, mode: 'native', install: 'confirm', silentCapable: false, status: null }; });
+        },
+        setAuto: function (enabled) {
+          return attempt(function () { return checkAutoValue(enabled); })
+            .then(function (value) { return call('setAuto', { enabled: value }); })
+            .then(function (raw) { return { auto: isPlainObject(raw) && typeof raw.auto === 'boolean' ? raw.auto : enabled }; });
+        },
+        allowInstalls: function () {
+          return call('allowInstalls').then(function (r) { return { granted: Boolean(r && r.granted) }; });
+        },
+        setBusy: function (busy) { call('setBusy', { busy: !!busy }).catch(noop); },
+        onStatus: function (callback) { listen(); return events.on(callback); }
+      };
     }
     if (build.channel === 'github' && !isIos) updates = githubUpdates();
     // #end-channel
@@ -1567,6 +1941,9 @@
     releaseInfo: releaseInfo,
     updateCheckCounts: updateCheckCounts,
     restoredUpdateStatus: restoredUpdateStatus,
+    UPDATE_TIMING: UPDATE_TIMING,
+    nextUpdateDelay: nextUpdateDelay,
+    updateDue: updateDue,
     // #end-channel
     codedError: codedError,
     toCodedError: toCodedError,

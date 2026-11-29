@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- githubDebug only: lets the updater reach the emulator test feed (mobile/scripts/update-test-server.mjs on
+     http://127.0.0.1:8787 through `adb reverse`). Release builds and the play flavor never get this. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <application android:networkSecurityConfig="@xml/veyvo_update_test_network" />
+</manifest>

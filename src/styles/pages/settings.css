@@ -343,13 +343,14 @@ dialog.set-dlg .dlg-panel {
   color: var(--text-muted);
 }
 .set-ustate-ico.is-current, .set-ustate-ico.is-ready { background: var(--good-soft); color: var(--good); }
-.set-ustate-ico.is-available, .set-ustate-ico.is-progress, .set-ustate-ico.is-checking { background: var(--accent-soft); color: var(--accent-text); }
+.set-ustate-ico.is-available, .set-ustate-ico.is-progress, .set-ustate-ico.is-checking, .set-ustate-ico.is-installing { background: var(--accent-soft); color: var(--accent-text); }
 .set-ustate-ico.is-error { background: var(--danger-soft); color: var(--danger); }
-.set-ustate-ico.is-development, .set-ustate-ico.is-opened { background: var(--cool-soft); color: var(--cool-text); }
+.set-ustate-ico.is-development, .set-ustate-ico.is-opened, .set-ustate-ico.is-newer { background: var(--cool-soft); color: var(--cool-text); }
 .set-ustate-ico.is-spin .ic { animation: veyvo-spin 1s linear infinite; }
 .set-ustate-main { flex: 1; min-width: 0; }
 .set-ustate-t { font-weight: 600; }
 .set-ustate-d { margin-top: 3px; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.set-ustate-extra { color: var(--text); }
 .set-prog { margin-top: 12px; height: 6px; }
 .set-prog-fill { transition: transform var(--dur-5) var(--ease-out); }
 .set-ufoot { display: flex; flex-wrap: wrap; gap: 4px 8px; }

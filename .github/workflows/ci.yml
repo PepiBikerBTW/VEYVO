@@ -41,5 +41,22 @@ jobs:
           java-version: 21
       - working-directory: mobile
         run: npm ci && npm run sync
-      - working-directory: mobile/android
-        run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - name: GitHub APK (debug) and the updater's JVM tests
+        working-directory: mobile/android
+        run: chmod +x gradlew && ./gradlew assembleGithubDebug testGithubDebugUnitTest --no-daemon
+      - name: Check the GitHub APK
+        run: bash mobile/scripts/check-android-build.sh github-apk mobile/android/app/build/outputs/apk/github/debug/app-github-debug.apk
+      - name: The Play build refuses GitHub web assets
+        working-directory: mobile/android
+        run: |
+          if ./gradlew assemblePlayDebug --no-daemon > "$RUNNER_TEMP/guard.log" 2>&1; then
+            echo "::error::assemblePlayDebug succeeded with web assets of the github channel" >&2
+            exit 1
+          fi
+          grep -c "but this is the 'play' build" "$RUNNER_TEMP/guard.log"
+      # Unsigned: signingConfig is applied only when VEYVO_KEYSTORE_PATH is set (app/build.gradle).
+      - name: Play bundle
+        working-directory: mobile
+        run: npm run sync:play && cd android && ./gradlew bundlePlayRelease --no-daemon
+      - name: Check the Play bundle
+        run: bash mobile/scripts/check-android-build.sh play-aab mobile/android/app/build/outputs/bundle/playRelease/app-play-release.aab

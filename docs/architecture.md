@@ -2,8 +2,8 @@
 
 One web core (`src/`) runs in three shells:
 
-- **Windows desktop**: Electron (`electron/main.js` + `electron/preload.js`) loads `src/index.html` from disk.
-- **Android**: Capacitor (`mobile/`) copies `src/` + `assets/` into `mobile/www` (`npm run sync` in `mobile/`) and wraps it in a WebView.
+- **Windows desktop**: Electron (`electron/main.js` + `electron/preload.js`) loads `src/index.html` from disk. `electron/updater.js` runs the update schedule around electron-updater (see [Self-update](#self-update-github-channel)).
+- **Android**: Capacitor (`mobile/`) copies `src/` + `assets/` into `mobile/www` (`npm run sync` in `mobile/`) and wraps it in a WebView. The `github` product flavor adds one Java plugin of its own, `VeyvoUpdater` (see [Self-update](#self-update-github-channel)).
 - **iPhone**: the same Capacitor project (`mobile/ios`, `npm run sync:ios`, App Store channel) plus two Swift plugins of its own: `VeyvoWorkoutKit` (Apple Watch through WorkoutKit) and `VeyvoHealth` (Apple Health import, read only). See [`ios-release.md`](ios-release.md#native-features).
 
 There is no bundler. Every file in `src/` is a **classic script** loaded by `<script src>` (the CSP is `script-src 'self'`, and ES modules over `file://` are unreliable in Electron). Shared logic uses the UMD pattern so Node tests can `require()` the same file:
@@ -34,7 +34,7 @@ Rules for `src/core/**`: pure functions, no DOM access, no `Date.now()` hidden i
 | `src/core/export/apple.js` | `VeyvoApple` | Workout → Apple `.workout` bytes via `VeyvoWorkoutKit` |
 | `src/core/export/zwo.js` | `VeyvoZwo` | Workout → Zwift/TrainingPeaks `.zwo` XML (run) |
 | `src/core/export/intervals.js` | `VeyvoIntervals` | Workout → intervals.icu workout text + `events/bulk` payload; API calls go through `VeyvoPlatform.http` |
-| `src/platform.js` | `VeyvoPlatform` | Desktop/Android/iOS/web adapter (files, sharing, http, secrets, backups, updates, Strava, Garmin drive copy, Apple Watch, Apple Health) |
+| `src/platform.js` | `VeyvoPlatform` | Desktop/Android/iOS/web adapter (files, sharing, http, secrets, backups, updates, Strava, Garmin drive copy, Apple Watch, Apple Health). Updates: the Windows updater over IPC, and on Android the GitHub release check plus the bridge to the native `VeyvoUpdater` plugin; `util` holds the check schedule (`UPDATE_TIMING`, `nextUpdateDelay`, `updateDue`) |
 | `src/training-context.js` | `VeyvoTraining` | Existing next-run rule engine (keep API; accept new run type codes) |
 | `src/nutrition-context.js` | `VeyvoNutrition` | Před během content (cs + en), timeline and fuel rules; storage key `veyvo-pre-run-v1` |
 | `src/ui/**` | `VeyvoUI.*` | UI runtime (`dom`, `fmt`, `icons`, `motion`, `charts`, `app`) and page modules — contract in [`docs/ui-architecture.md`](ui-architecture.md) |
@@ -122,7 +122,18 @@ VeyvoPlatform = {
   http({ url, method, headers, body }): Promise<{ status, ok, text, json }>,  // intervals.icu; + api.github.com in 'github' only
   secrets: { get(name), set(name, value), remove(name) },                      // desktop: safeStorage
   backup: { snapshot(json, { kind? }): Promise<{ path }>, list(), read(name) }, // daily 'veyvo-YYYY-MM-DD.json' (keep 14); kind 'replace' | 'wipe': safety copy 'veyvo-YYYY-MM-DD-HHMMSS-before-<kind>.json' (keep 10)
-  updates: { supported, check(), install(), onStatus(cb) },
+  updates: {                                                                   // see Self-update below
+    supported,
+    check({ manual }?): Promise<CheckInfo>,         // never rejects; Android: the release info (+ error), desktop: { pending: true }
+    install(): Promise<void>,                       // the next step: download a version found with auto off, or install a ready one
+    state(): Promise<{ auto, mode, install, silentCapable, status }>,   // never rejects
+    //   mode: 'desktop' | 'portable' | 'development' | 'native' | 'browser' | 'none'
+    //   install: 'restart' | 'silent' | 'needs-permission' | 'confirm' | null
+    setAuto(enabled: boolean): Promise<{ auto }>,   // per device; a non-boolean rejects invalid_request
+    allowInstalls(): Promise<{ granted }>,          // Android native: the one-time "Install unknown apps" grant; else { granted: false }
+    setBusy(busy): void,                            // Android native: a dialog holds unsaved input, so no background install
+    onStatus(cb) -> unsubscribe
+  },
   strava: { supported, status(), connect(secret), sync(), disconnect(), onEvent(cb) },
   garmin: { supported, findDrives(): Promise<[{ root, label }]>, copy({ name, data, root }) },
   watch: { supported, canSchedule, check(), preview(workout, { indoor, locale }), schedule(workout, 'YYYY-MM-DD', opts), listScheduled(), clearScheduled() }, // iOS 17+: WorkoutKit
@@ -131,7 +142,7 @@ VeyvoPlatform = {
 }
 ```
 
-Desktop implements it over `window.veyvo` (preload IPC). Android and iOS use `window.Capacitor.Plugins` (Filesystem, Share, Preferences, Browser, App, CapacitorHttp); iOS adds `VeyvoWorkoutKit` and `VeyvoHealth` and never has an updater. `watch` and `health` exist on every adapter with `supported: false` outside iOS. Web (tests/screenshots) uses safe fallbacks (download via `<a download>`, no secrets).
+Desktop implements it over `window.veyvo` (preload IPC). Android and iOS use `window.Capacitor.Plugins` (Filesystem, Share, Preferences, Browser, App, CapacitorHttp). The Android `github` flavor adds `VeyvoUpdater` (the app's own updater, see [Self-update](#self-update-github-channel)); the `play` flavor does not have it. iOS adds `VeyvoWorkoutKit` and `VeyvoHealth` and never has an updater. `watch` and `health` exist on every adapter with `supported: false` outside iOS. Web (tests/screenshots) uses safe fallbacks (download via `<a download>`, no secrets).
 
 On Android, `secrets` are Capacitor Preferences (SharedPreferences `CapacitorStorage.xml`, not encrypted). Auto Backup stays on for app data, but `res/xml/backup_rules.xml` (Android 6–11) and `res/xml/data_extraction_rules.xml` (Android 12+, cloud backup) exclude that file, so the intervals.icu API key never reaches the user's Google backup (`tests/mobile-sync.test.js`).
 
@@ -141,14 +152,26 @@ One source tree ships through several channels. `src/build-info.js` (the first s
 
 | Channel | Ships as | Built with (in `mobile/`) |
 |---|---|---|
-| `github` | Windows app (electron-updater) and the Android APK on GitHub releases (daily GitHub check, APK opened in the browser) | `npm run build:github:apk` (same as `build:release`); the committed `src/build-info.js` |
-| `play` | Google Play app bundle (AAB) | `npm run build:play:aab` (`sync-web.mjs --channel play`, `cap sync android`, `gradlew bundleRelease`) |
+| `github` | Windows app (electron-updater) and the Android APK on GitHub releases (Android flavor `github`, with the `VeyvoUpdater` plugin) | `npm run build:github:apk` (same as `build:release`, `gradlew assembleGithubRelease`); the committed `src/build-info.js` |
+| `play` | Google Play app bundle (AAB, Android flavor `play`: INTERNET only, no updater) | `npm run build:play:aab` (`sync-web.mjs --channel play`, `cap sync android`, `gradlew bundlePlayRelease`) |
 | `appstore` | Apple App Store (iOS) | `npm run sync:ios`, see [`ios-release.md`](ios-release.md) |
 
 `mobile/scripts/sync-web.mjs --channel <c>` (or `VEYVO_CHANNEL=<c>`; default `github`) copies `src/` and `assets/` into `mobile/www`. For a store channel it also:
 - rewrites `www/src/build-info.js` to that channel;
 - deletes every block between the lines `// #if-channel github` and `// #end-channel` from the copied JS. `src/platform.js` wraps the whole GitHub updater (release URLs, `releaseInfo`, the Android update check, `api.github.com` in the http allowlist) this way, so a store binary does not even contain it. The same code also checks the channel at run time, so the unstripped source behaves the same in tests;
-- fails when the copy still contains `api.github.com`, `releases/latest` or `.apk`, or when `index.html` does not load `build-info.js` first.
+- fails when the copy still contains anything in `STORE_FORBIDDEN` (`api.github.com`, `releases/latest`, `.apk`, `VeyvoUpdater`), or when `index.html` does not load `build-info.js` first. The name `VeyvoUpdater` appears in web code only inside `#if-channel github` blocks of `src/platform.js`.
+
+The Android flavor must match the synced channel. `mobile/android/app/build.gradle` registers `checkVeyvoWebChannel<Flavor>` before `merge<Flavor>{Debug,Release}Assets`. It reads the channel from the copied `build-info.js` and stops the build with the command to run (`npm run sync` or `npm run sync:play`) when it differs. So a Play bundle cannot carry the GitHub web code, and a bare `assembleDebug` (both flavors) fails on purpose.
+
+`mobile/scripts/check-android-build.sh <github-apk|play-apk|play-aab> <file> [--release] [--pin <file>]` checks the built artifact itself (aapt2, apksigner, the dex and the bundled JS):
+
+| Kind | Checks |
+|---|---|
+| `github-apk` | INTERNET and both installer permissions, package `com.veyvo.coach`, `github` web assets, the updater plugin class in the dex. `--release`: no trace of the debug test feed (`127.0.0.1:8787`). `--pin`: exactly one signer, whose certificate SHA-256 equals the pin file. |
+| `play-apk` | no installer permission, no `com/veyvo/coach/update/` class, `play` web assets without the GitHub updater |
+| `play-aab` | the same rules on `base/manifest`, `base/dex` and `base/assets`, with INTERNET as a positive control |
+
+CI (`.github/workflows/ci.yml`, job `android-build`) builds `assembleGithubDebug` with the JVM tests, checks it, confirms that `assemblePlayDebug` on a github sync fails with the guard message, then builds and checks the unsigned `bundlePlayRelease`.
 
 What a store build (`store: true`) changes, all covered by `tests/build-channel.test.js`:
 - **Updates:** `VeyvoPlatform.updates.supported === false` on every adapter, and Settings has no Aktualizace section (`VeyvoUI.settings.sectionsFor`). Google Play's Device and Network Abuse policy allows updates only through Play.
@@ -159,7 +182,51 @@ What a store build (`store: true`) changes, all covered by `tests/build-channel.
 
 Every channel shows the health notice ("VEYVO není zdravotnický prostředek…") in Settings › O aplikaci and on the first onboarding step, plus the privacy policy link `https://pepibikerbtw.github.io/VEYVO/privacy/` (`VeyvoUI.settings.PRIVACY_URL`, opened with `VeyvoPlatform.openExternal`).
 
-**Android versionCode** (`mobile/android/app/build.gradle`): `major × 1000000 + minor × 10000 + patch × 100 + VEYVO_BUILD_NUMBER` (0–99, default 0), so 0.4.1 is 40100. Play burns a versionCode on every upload, test tracks included: a second upload of the same version is built with `VEYVO_BUILD_NUMBER=1`, `2`, …. The old scheme gave 0.4.0 the code 400, so APKs installed from GitHub still update. The tag workflow (`.github/workflows/release.yml`, job `play-bundle`) builds the signed `play` AAB when the keystore secrets exist and keeps it as a workflow artifact, never on the public release.
+**Android versionCode** (`mobile/android/app/build.gradle`): `major × 1000000 + minor × 10000 + patch × 100 + VEYVO_BUILD_NUMBER` (0–99, default 0), so 0.4.1 is 40100. Play burns a versionCode on every upload, test tracks included: a second upload of the same version is built with `VEYVO_BUILD_NUMBER=1`, `2`, …. The old scheme gave 0.4.0 the code 400, so APKs installed from GitHub still update. The tag workflow (`.github/workflows/release.yml`, job `play-bundle`) builds the signed `play` AAB when the keystore secrets exist and keeps it as a workflow artifact, never on the public release. The release steps are in [`releasing.md`](releasing.md).
+
+## Self-update (`github` channel)
+
+Store builds have no updater (see above). In the `github` channel the Windows app and the Android APK look for a new release and install it. The UI side (statuses, toasts, Settings) is in [`ui-architecture.md` §9](ui-architecture.md#9-platform-wiring-inside-the-runtime).
+
+**Schedule** (`VeyvoPlatform.util.UPDATE_TIMING`, `nextUpdateDelay`, `updateDue`): every 4 h ± 10 min; after failed checks 15, 30, 60 and 120 min; 20 min while a new release is still being published (`newer` on Android, `not_published` on Windows); at least 1 h after a rate limit.
+- Windows (`electron/updater.js`): the first check runs 5 s after the page loaded, then a `setTimeout` chain. After sleep it checks 30 s after `resume` when the last check is over 1 h old. No timer runs while an update is ready.
+- Android (`src/ui/app.js`): a check runs at launch, on return to the app (`visibilitychange`, window `focus`, `App` `appStateChange`) and every 30 min in the foreground, each time only when `localStorage['veyvo-update-next']` is due. A manual check (Settings) always runs.
+
+**Automatic updates switch** (Settings › Aktualizace): per device, stored natively (Windows `userData/updater-state.json`, Android `no_backup/veyvo-updater/state.json`), on by default. When it is off, checks continue and VEYVO announces a new version, but nothing downloads or installs without a tap.
+
+### Windows
+
+`electron/updater.js` wraps electron-updater and gets every Electron and timer API injected (`tests/updater-main.test.js`). It reads `latest.yml` from the GitHub release, with prereleases off.
+- Auto on: the update downloads in the background and installs when VEYVO closes, or at once with Restart. Before `quitAndInstall` the renderer storage is flushed (`session.defaultSession.flushStorageData()`). A Windows `session-end` (log-off, shutdown) turns install-on-quit off.
+- Auto off: `available{manual: true}`; the tap downloads, and the update installs on Restart or quit.
+- Portable (`PORTABLE_EXECUTABLE_FILE` set): it never downloads or installs. A new version is `newer{portable: true}` with the release page.
+- Errors are sorted by `updateErrorKind`: `network`, `not_published` (the release has no `latest.yml` yet), `rate_limited`, `failed`. The log is `logs/updater.log`, renamed to `updater.old.log` past 512 KB.
+- IPC: `updater-check` (`{ manual }`), `updater-install`, `updater-state`, `updater-set-auto` (a boolean only), statuses on `updater-status`.
+
+### Android
+
+JS reads the feed. `releaseInfo()` takes GitHub's `releases/latest` answer and picks the one asset `VEYVO-Android-<version>.apk` with its `size` and `digest`. The native plugin `VeyvoUpdater` (`mobile/android/app/src/github/java/com/veyvo/coach/update/`) downloads, checks and installs. A `github` shell without the plugin falls back to browser mode: the APK opens in the browser and Android asks as for any download.
+
+Trust rules (`UpdatePolicy`, `Updater.verify`). The phone installs an update only when all of them hold:
+- **URL:** exactly `https://github.com/PepiBikerBTW/VEYVO/releases/download/v<version>/<name>.apk`, with no query, fragment, user info, port or `%`. Redirects are followed by hand: at most 5 hops, https on the default port, and only to `release-assets.githubusercontent.com`, `objects.githubusercontent.com` or the same release prefix.
+- **Size:** at most 64 MiB and equal to the asset size; the phone needs 3 × that size free.
+- **Digest:** the SHA-256 of the file equals GitHub's `sha256:` digest when the release has one (assets uploaded before June 2025 have none).
+- **Archive:** package `com.veyvo.coach`; `versionName` equal to the tag; a `versionCode` above the installed one with the same base (`code / 100 == baseCode / 100`); **signed with the same certificate as the installed app**. The hash and the archive are checked again right before each install.
+
+A file that fails is deleted. `update_invalid`, `update_signature` and `update_not_newer` are remembered for that version, so automatic checks do not fetch it again; a manual check does. `update_download`, `update_storage` and `update_failed` are retried at the next check. The codes and their texts are in `VeyvoPlatform.MESSAGES` (`platform.error.*`).
+
+Install moments:
+- **On a tap** (the toast or Settings): on Android 8+ the first install needs the one-time "Install unknown apps" grant for VEYVO. VEYVO explains it, then opens that settings screen (`allowInstalls`). JS waits until 10 s after the last save, so the journal is on disk, then the plugin commits a `PackageInstaller` session and VEYVO closes.
+- **In the background:** when VEYVO leaves the screen with a ready update, auto on and install mode `silent`, it schedules job 7301 for at least 60 s later. A download that finishes after VEYVO left the screen schedules it too. The job checks everything again: VEYVO is not visible, no dialog holds unsaved input (`setBusy`), at most one try per 10 min. A job that skips only because of unsaved input or the 10-minute limit schedules itself again.
+- **Silent or with a dialog:** an update installs without a system dialog on Android 12+ when the grant is given, and on Android 14+ only when no other store owns updates of the app. Otherwise Android shows its confirm dialog. If Android asks for a tap while VEYVO is in the background, VEYVO cancels that session itself and waits for a tap (`confirm`). A cancelled system dialog keeps the file (`declined`). A dialog closed without an answer (a touch outside it on Android 8 to 13) sends no status and leaves the session pending: when VEYVO is back on screen it shows Install again (`getState` says `awaitingConfirm`), a tap opens the same dialog again, and a newer version replaces that session.
+
+Files: `getNoBackupFilesDir()/veyvo-updater/` holds `state.json` (written through a temp file and rename), `VEYVO-<version>.apk.part` while downloading, and `VEYVO-<version>.apk`. Auto Backup never sees this folder and `file_paths.xml` does not expose it. The plugin clears it once the new version runs.
+
+Manifests: only `src/github/AndroidManifest.xml` adds `REQUEST_INSTALL_PACKAGES`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION`, the status receiver and the job service (both `exported="false"`). `src/main` and the `play` flavor stay INTERNET only. `tests/mobile-sync.test.js` checks the manifests, the plugin's method names against `platform.js`, the error codes and the safety rules in the Java code.
+
+Debug builds: `BuildConfig.UPDATE_TEST_ORIGIN` is `http://127.0.0.1:8787/` (null in release), and `src/githubDebug` allows cleartext for `127.0.0.1` only. `mobile/scripts/update-test-server.mjs` serves a test feed through `adb reverse tcp:8787 tcp:8787`, with fault flags (`--corrupt`, `--size-lie`, `--redirect-to`, `--status`). `mobile/scripts/webview-eval.mjs "<js>"` runs JS in the debug WebView.
+
+**The release key.** Installed phones accept only an APK signed like the installed app. `mobile/android/veyvo-update-cert.sha256` pins the release certificate's SHA-256, and `check-android-build.sh github-apk --pin` refuses any other signer before an upload. Never regenerate the key. Key rotation is not supported: it would need a release that changes the pin file first, and the phone's same-signer rule would refuse the new key, so it needs its own design.
 
 ## Design direction
 

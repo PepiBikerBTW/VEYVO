@@ -73,7 +73,7 @@ Module pattern for UI files (classic script, no `module.exports`):
 | `dialogs.register(name, { open(params, app) })` | See §6. |
 | `dialogs.open(name, params)` | Returns whatever `open` returns, usually the handle. An unknown name shows an error toast. |
 | `dialogs.create(opts)` | Builds a styled native `<dialog>` (§6). |
-| `dialogs.close(result)` / `closeAll()` / `isOpen()` / `top()` / `has(name)` | Close the top dialog, close all, query the stack, check a registration. |
+| `dialogs.close(result)` / `closeAll()` / `isOpen()` / `isBusy()` / `top()` / `has(name)` | Close the top dialog, close all, query the stack (`isBusy()`: an open dialog holds unsaved input), check a registration. |
 | `components.register(name, factory(props, app))` / `create(name, props)` / `has` / `get` / `list` | See §7. |
 | `actions.register(name, fn(dataset, el))` / `run(name, data)` / `has` | A click on any `[data-action="name"]` runs `fn`. Built-in actions are listed in §8. |
 | `toast(message, { kind: 'info' \| 'success' \| 'error', action: { label, run }, duration, icon })` | Shows one toast at a time (a new one replaces the old) and returns `{ dismiss() }`. It sits above open dialogs. Hovering or focusing pauses the timer. The default duration is 3.2 s, 6.5 s with an action and 7 s for errors. |
@@ -83,8 +83,8 @@ Module pattern for UI files (classic script, no `module.exports`):
 | `theme()`, `language()`, `isPhone()` | The current values. `isPhone()` means ≤ 760 px. |
 | `build` | `{ channel: 'github' \| 'play' \| 'appstore', store }` from `VeyvoPlatform.build`. A store build (`store: true`) shows no updater, no Strava and no text about the Windows app, APK files or GitHub; use a `…Store` text variant where a text would name them (checked by `tests/build-channel.test.js`). `<html data-channel>` carries the channel. |
 | `strava.supported` / `status()` / `sync({ manual })` / `connect(secret)` / `disconnect()` / `refresh()` / `toRun(activity)` | See §9. |
-| `updates.supported` / `status()` / `check()` / `install()` | See §9. |
-| `storage.get(key)` / `storage.set(key, value)` | Safe `localStorage` that never throws. Use it for small per-device flags. |
+| `updates.supported` / `status()` / `auto` / `mode` / `installMode` / `silentCapable` / `check()` / `install()` / `setAuto(on)` | See §9. `status()` is the last status (§9 vocabulary) or `null`. `auto` is the per-device switch, `mode` is `'desktop' \| 'portable' \| 'development' \| 'native' \| 'browser' \| 'none'` (Android: `null` until the updater answered), `installMode` is how a ready update installs (`'restart' \| 'silent' \| 'needs-permission' \| 'confirm'` or `null`). `check()` is a manual check. `install()` runs the next step (download, permission, install). `setAuto(on)` rejects when the platform refuses. |
+| `storage.get(key)` / `storage.set(key, value)` | Safe `localStorage` that never throws. Use it for small per-device flags. The runtime's own update keys (`veyvo-update-next`, `veyvo-update-failures`, `veyvo-update-status`, `veyvo-update-toasted`, `veyvo-last-version`) are listed in §9; never write them from a page. |
 | `backupStatus()` | `{ ok, path \| error, at }` of the latest daily backup this session, or `null`. Settings › Data shows a failure. |
 | `errorText(err)` | Readable text for an error: the localized `platform.error.<code>` text when one exists, otherwise the message. |
 | `on(event, cb)` | Returns `off()`. Events are listed below. |
@@ -98,7 +98,7 @@ Module pattern for UI files (classic script, no `module.exports`):
 | `'theme'` | — |
 | `'language'` | — |
 | `'strava'` | `status` |
-| `'updates'` | `status` |
+| `'updates'` | `status` (also sent when `auto`, `mode` or `installMode` changed; read them from `app.updates`) |
 | `'backup'` | `{ ok, path \| error }` |
 | `'dialog'` | `{ open, count }` |
 
@@ -239,9 +239,10 @@ app.dialogs.register('run', {
       initialFocus: '#rd-distance',         // default: first text field, else the panel (no focus ring)
       dismissible: true,                    // Esc, backdrop click, close button
       beforeClose(result) { return !dirty || confirmDiscard(); }, // false keeps it open
-      onClose(result) {}
+      onClose(result) {},
+      isBusy() { return dirty; }            // optional: unsaved input; an Android update then does not install in the background
     });
-    return d;   // handle: { el, panel, head, body, foot, titleEl, close(result), setTitle, setBusy(bool), isOpen() }
+    return d;   // handle: { el, panel, head, body, foot, titleEl, close(result), setTitle, setBusy(bool), isOpen(), isBusy() }
   }
 });
 ```
@@ -338,10 +339,40 @@ Pages may register their own components, e.g. `recoveryCheckin` (owned by `recov
   - **Errors are never swallowed.** They are stored in `strava.lastError` (shown in the sidebar slot as "Strava: chyba", with the text in the tooltip) and toasted with a Retry action. Background repeats of the same error are not re-toasted.
   - `electron/main.js` throws coded errors (`[code] message`, turned into `error.code` by `VeyvoPlatform`): `auth_required` for a 401/403 or a refused refresh token, `strava_http` for any other HTTP status, `network` when Strava is unreachable. `app.errorText` translates them (`ui.errors.code.*`) and keeps the status ("… (401) …"), so Settings shows "Vyžaduje nové přihlášení" after a background sync too.
   - Settings uses `app.strava.connect(secret)`, `disconnect()`, `sync({ manual: true })` and `status()`, and listens to `app.on('strava')`.
-- **Updates:** (the `github` channel only; a store build has `app.updates.supported === false` and no Aktualizace section)
-  - Desktop updater events go to `app.on('updates')` and `app.updates.status()`. `ready` shows a toast with "Restartovat" (`install()`).
-  - Android checks GitHub once a day; `available` shows a toast with "Stáhnout". The day only counts once GitHub answered and a newer release already has its APK (offline: retried on the next launch or return to the app). A newer release without an APK is `{ type: 'newer', version, pageUrl }`, never "current". The last answer is kept in `localStorage['veyvo-update-status']` and shown after a restart while it fits the installed version.
-  - Settings shows the current state and calls `check()` / `install()`.
+- **Updates:** (the `github` channel only; a store build has `app.updates.supported === false` and no Aktualizace section). The schedule, the trust rules and the native files are in [architecture.md › Self-update](architecture.md#self-update-github-channel).
+  - **Start** (`initUpdates`): removes the 0.4 key `veyvo-update-check`, subscribes to `Platform.updates.onStatus` and reads `Platform.updates.state()`. That gives `auto`, `mode`, the install mode and what the updater already knows (a downloaded version, Windows' last answer), shown with `restored: true` and no toast. On Android without such a status, the last answer in `veyvo-update-status` is shown while it fits the installed version. Then the updated toast (below) and, on Android, the first check.
+  - **Schedule:** Windows runs its own (`electron/updater.js`); `app.updates.check()` sends `{ manual: true }`. On Android `maybeCheckUpdates()` runs at start, on return to the app (`visibilitychange` visible, window `focus`, `appStateChange` active) and every 30 min in the foreground. It checks only when `veyvo-update-next` is due (`Platform.util.updateDue`; a time over 24 h away counts as due, because the clock moved back). Each result sets the next time through `Platform.util.nextUpdateDelay`: `ok` 4 h ± 10 min, `newer` 20 min, `rate_limited` 1 h, `error` 15/30/60/120 min by `veyvo-update-failures`. One check runs at a time; a manual check joins a running one.
+  - **Statuses** (`app.on('updates')`, `app.updates.status()`; the runtime adds `checkedAt`):
+
+    | `type` | Fields | Meaning |
+    |---|---|---|
+    | `checking` | — | Sent for a manual check, or for the first check of a session. |
+    | `available` | `version`, `manual`, `url?`, `pageUrl?` | A newer version. `manual: true`: auto is off and it waits for a tap. Android browser mode carries the APK `url`. |
+    | `progress` | `version?`, `percent`, `transferred`, `total` | Downloading. |
+    | `ready` | `version`, `install`, `auto?`, `declined?`, `error?` | Downloaded and checked. `install`: `restart` (Windows), `silent`, `needs-permission` or `confirm` (Android). `declined`: the system dialog was cancelled. `error`: the last install try failed and the file was kept. |
+    | `installing` | `version` | Android: the install session is committed (also while the system dialog is open). |
+    | `current` | `version` | The installed version is the newest. |
+    | `newer` | `version`, `pageUrl`, `portable?` | A newer release whose file is not there yet (Android: no APK; Windows portable: the portable app cannot update itself). |
+    | `error` | `code`, `message`, `stage`, `manual`, `version?`, `pageUrl?` | `stage`: `check`, `download` or `install`. The text comes from `platform.error.<code>`. |
+    | `development`, `opened` | | Windows from source (no updater); Android browser mode opened the APK. |
+
+    The native plugin's events map to these: `confirming` → `installing`, `declined` → `ready { install: 'confirm', declined: true }`, its `error` → `error { stage: 'install', manual: true }`. A failed background check (`error`, stage `check`, not manual) never replaces `current`, `newer`, `available`, `progress`, `ready` or `installing`: offline for a moment is not news.
+  - **Toasts**, each type and version at most once a day (`veyvo-update-toasted`, newest 10 kept):
+    - `ready` on Windows: "Verze … je připravená" with Restartovat.
+    - `ready` on Android: "Nainstaluje se sama, až VEYVO na chvíli opustíš" (`readyAuto`) when the install mode is `silent`, auto is on and nothing was declined or failed; else "připravená k instalaci" (`readyTap`). The action is Nainstalovat; 15 s.
+    - `available` with `manual`, or any `available` in Android browser mode: Stáhnout.
+    - `newer` with `portable`: "Vyšla verze …" with Otevřít vydání (`Platform.openExternal(pageUrl)`).
+    - Install-stage errors only while `installFlow` runs and up to 3 min after its install call.
+  - **`app.updates.install()`** (`installFlow`, also the toast actions): one run at a time.
+    1. `available`: `Platform.updates.install()` starts the download (Windows: it continues in the background and `ready` arrives as a status; Android browser mode: the APK opens). On Android it goes on only when the updater then reports `ready`.
+    2. Android `needs-permission`: `app.confirm` explains the one-time grant ("Povol instalaci aktualizací"; the text says later versions install on their own only when `silentCapable`). Confirmed: `Platform.updates.allowInstalls()` opens the Android setting. Not granted: the toast "Bez povolení se aktualizace nenainstaluje…" and stop.
+    3. Android: the status becomes `installing` with the toast "Instaluji verzi …". The flow waits until 10 s after the last successful save (`UPDATE_TIMING.flushMarginMs`), so the journal is on disk before Android stops the app.
+    4. `Platform.updates.install()`. On a failure the downloaded file is usually kept: the status goes back to `ready` and the error is toasted. When the file failed its re-check before the commit (`update_invalid`, `update_signature`, `update_not_newer`), the plugin has deleted it and already sent `error { stage: 'install' }`; that status stays and its toast is the only one.
+  - **Updated toast:** at start the runtime compares the running version with `veyvo-last-version` (or the `installed` field of `veyvo-update-status`, for a phone coming from 0.4). When it is newer, it shows "Aktualizováno na verzi X." (success, 5 s, after 1.2 s) and sets `veyvo-update-next` to 0, so the next Android check runs at once. Then it writes the running version.
+  - **Busy flag:** when the page goes to the background (`visibilitychange` hidden, `appStateChange` inactive), the runtime calls `Platform.updates.setBusy(app.dialogs.isBusy())`. The run dialog's form and Settings report unsaved input through `isBusy` (§6), and the native updater then skips the background install.
+  - **Switch:** `app.updates.setAuto(on)` stores the per-device choice natively and emits `'updates'`. On Android, switching it on while a version waits for a tap starts the download.
+  - **Settings › Aktualizace:** the state with its text per mode, Zkontrolovat (`check()`), the main button (Restartovat, Stáhnout verzi …, Stáhnout a nainstalovat or Nainstalovat, all `install()`), Otevřít vydání for `newer` and for errors with a `pageUrl` (never for `update_signature`), and the "Automatické aktualizace" switch in modes `desktop` and `native`. The note under it explains how checks work (desktop, portable, Android native or browser).
+  - **localStorage keys** (per device, never in backups): `veyvo-update-next` (Android: epoch ms of the next automatic check), `veyvo-update-failures` (failed checks in a row), `veyvo-update-status` (Android: `{ type, version, pageUrl, checkedAt, installed }` of the last `current`, `newer` or `available`), `veyvo-update-toasted` (`{ '<type>|<version>': 'YYYY-MM-DD' }`), `veyvo-last-version` (every platform with updates). `veyvo-update-check` (0.4) is removed at start.
 - **Backups:** after the first change each day (and at start), `VeyvoPlatform.backup.snapshot(VeyvoStore.exportBackup(state, nutrition, { legacy: localStorage['veyvo-state-backup-v1'], … }))` runs wherever it is supported (desktop: userData/backups, keep 14; Android: Data/backups). The first failure is toasted (joined to the start-up migration notice when that is pending), every result is sent as `'backup'` and kept for `app.backupStatus()`, which Settings › Data shows. The day of the last snapshot is kept in `localStorage['veyvo-last-backup']`.
 - **Safety copies:** before Nahradit (replace) and Smazat vše (wipe), Settings saves the current data with `backup.snapshot(json, { kind: 'replace' | 'wipe' })` as its own file `veyvo-YYYY-MM-DD-HHMMSS-before-<kind>.json`. It never overwrites the daily file or an earlier copy, the newest 10 copies are kept apart from the 14 daily backups, and they are listed (and restorable) in Automatické zálohy. A failed safety copy asks before going on (replace and wipe alike); an empty state needs none.
 - **Android back button:** closes the top dialog, else goes to `home`, else exits the app (`App.exitApp`).
@@ -550,9 +581,14 @@ Add a similar audit for your namespace.
 | File | Covers |
 |---|---|
 | `tests/ui-harness.cjs` | Shared harness: real `src/index.html` + the real sandboxed `electron/preload.js`; every IPC channel answered by a recording stub (`t.ipc.calls`, `t.ipc.set`); in-memory partition; `?today=2026-11-27` pinned; page helpers `window.T`; real keyboard/mouse input (`t.key`, `t.clickOn`); console errors fail the run. |
-| `tests/ui-app.cjs` | First-launch onboarding → profile saved and persisted; legacy 0.3 storage → v2 with correct totals; drag strip (draggable, no-drag controls, clear of the caption buttons, content below it); cs → en on every page and dialog, live and after a restart, and back; theme + title bar colour persisted; Settings days → plan week + nav badge; updater card; 1120 × 720 and phone layouts (no sideways scroll, 44 px targets, tab bar); 360 px controls ≥ 44 × 44 px; safe-area insets at 915 × 412; a failed backup on the upgrade launch stays visible; onboarding refuses an oversized backup. |
+| `tests/ui-app.cjs` | First-launch onboarding → profile saved and persisted; legacy 0.3 storage → v2 with correct totals; drag strip (draggable, no-drag controls, clear of the caption buttons, content below it); cs → en on every page and dialog, live and after a restart, and back; theme + title bar colour persisted; Settings days → plan week + nav badge; updater card (manual check sends `{ manual: true }`, one toast per ready version, the auto switch, a `not_published` error text, portable mode with Otevřít vydání, the "Aktualizováno" toast after a version change, English without Czech); 1120 × 720 and phone layouts (no sideways scroll, 44 px targets, tab bar); 360 px controls ≥ 44 × 44 px; safe-area insets at 915 × 412; a failed backup on the upgrade launch stays visible; onboarding refuses an oversized backup. |
 | `tests/ui-flows.cjs` | Inline check-in autosave keeps focus and drives the rest advice; log a run (`12,4`, `69:40`) → result view → Přehled, Výkonnost, Můj plán; edit and delete with Undo; Esc and the discard question; Strava import through `app.strava.sync` (twin merge, re-sync, deleted run ignored, 401 → "Vyžaduje nové přihlášení"); booking a library session (next session, badge, × + Undo); FIT bytes + `saveFile`, Apple `.workout` bytes, copy as text; check-in saved on `pagehide`; plan day menu without the Popover API; a crafted backup (`toString` ids) cannot brick the app; storage full never claims "saved". |
 | `tests/ui-nutrition.cjs` | Před během saves under `veyvo-pre-run-v1` (0.3 format, unknown keys kept) and restores after a restart; calculator, midnight timeline, checklist reset + Undo, "Podle dalšího běhu"; Settings replace / Undo / wipe while the page is open (safety copies, failed safety copy asks); English; layouts. |
+| `tests/ui-ios.cjs` | The App Store copy (`sync-web.mjs --channel appstore`) on the fake iOS shell with recording `VeyvoWorkoutKit` and `VeyvoHealth`: Apple Health import rules, Apple Watch scheduling, no text naming other platforms. |
+| `tests/ui-android.cjs` | The GitHub Android app on the fake Capacitor shell of `tests/visual/stub-preload.cjs` (`--veyvo-platform=android --veyvo-updater=native`, a recording `VeyvoUpdater` steered through `window.VeyvoAndroidStub`): the launch check asks GitHub once and hands the release to `download`; progress in Settings › Aktualizace; a silent `ready` toasts "installs on its own", Install shows "Instaluji…" and commits only after the flush wait; the permission explainer (cancel, grant, refuse); auto off → Stáhnout a nainstalovat downloads and installs; failed states (no release link for a signature error); an unsaved run dialog sets the busy flag when the page hides; English has no Czech. |
+
+
+The Windows update controller has its own unit test, `tests/updater-main.test.js` (`npm test`): the schedule with fake timers, resume, the `ready` guard, portable mode, auto off, the storage flush before `quitAndInstall`, `session-end`, the persisted last answer, log rotation, `updateErrorKind` and the preload names. The Android contract (plugin methods, manifests, error codes, Java safety rules) is in `tests/mobile-sync.test.js`, and the pure updater rules have JVM tests (`cd mobile && npm run test:android`).
 
 ---
 

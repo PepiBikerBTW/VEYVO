@@ -1,4 +1,4 @@
-// Shared harness for the Electron UI tests (tests/ui-app.cjs, ui-flows.cjs, ui-nutrition.cjs, ui-ios.cjs).
+// Shared harness for the Electron UI tests (tests/ui-app.cjs, ui-flows.cjs, ui-nutrition.cjs, ui-ios.cjs, ui-android.cjs).
 // Not a node --test file: each UI test is an Electron main script, run by `npm run test:ui`
 // (Windows CI, the repo's Electron) or by hand with any Electron >= 38:
 //
@@ -79,6 +79,8 @@ const DEFAULTS = {
   'app-version': () => '0.4.0-test',
   'updater-check': () => undefined,
   'updater-install': () => undefined,
+  'updater-state': () => ({ auto: true, mode: 'desktop', install: 'restart', status: null }),
+  'updater-set-auto': v => ({ auto: v === true }),
   'strava-status': () => ({ connected: false, athlete: null }),
   'strava-connect': () => ({ pending: true }),
   'strava-sync': () => [],
@@ -171,7 +173,8 @@ const PAGE_HELPERS = `(() => {
  *   t.errors                   console errors/warnings and crashes seen so far
  * preload / args / sandbox / index replace the real electron/preload.js, add process arguments for it,
  * switch the renderer sandbox and load another index.html (tests/ui-ios.cjs: the fake iPhone shell of
- * tests/visual/stub-preload.cjs on the App Store copy written by mobile/scripts/sync-web.mjs).
+ * tests/visual/stub-preload.cjs on the App Store copy written by mobile/scripts/sync-web.mjs;
+ * tests/ui-android.cjs: its fake Android shell with the updater plugin on the real src/index.html).
  */
 function run(name, body, options) {
   const o = Object.assign({ width: 1480, height: 940, today: TODAY }, options || {});

@@ -36,7 +36,9 @@
  *                    "Smazat všechna data" with a typed confirmation (replaces the 0.3 topbar
  *                    button; clears ignoredStravaIds + lastSync so Strava can import again).
  *                    Replace and wipe first write a safety snapshot into today's automatic backup.
- *   Aktualizace      desktop updater states with progress; Android GitHub release + APK link.
+ *   Aktualizace      updater states with progress, the next step (download, install, restart), the
+ *                    per-device "Automatické aktualizace" switch (Windows installer, Android updater)
+ *                    and the release page; Android without the updater: GitHub release + APK link.
  *                    Not shown in a store build (Google Play installs updates): sectionsFor(app.build).
  *   O aplikaci       version, health notice ("not a medical device", consult a professional - both
  *                    stores require it), privacy + the privacy policy link (PRIVACY_URL, opened with
@@ -303,11 +305,21 @@
         progress: 'Staženo {percent} %',
         progressSize: 'Staženo {percent} % · {done} z {total} MB',
         source: 'Aktualizace se stahují z vydání VEYVO na GitHubu.',
-        howDesktop: 'VEYVO hledá novou verzi pokaždé po spuštění. Stáhne ji na pozadí a nainstaluje se, až VEYVO zavřeš.',
-        howAndroid: 'VEYVO se na nové vydání na GitHubu ptá jednou denně. Instalaci APK vždy potvrzuješ ty.',
+        howDesktop: 'VEYVO hledá novou verzi po spuštění a pak každé 4 hodiny.',
+        howAndroid: 'VEYVO se na nové vydání na GitHubu ptá po otevření, nejvýš jednou za 4 hodiny. Nainstaluje jen verzi podepsanou stejně jako ta, kterou máš.',
+        howBrowser: 'VEYVO se na nové vydání na GitHubu ptá po otevření, nejvýš jednou za 4 hodiny. Instalaci APK vždy potvrzuješ ty.',
+        howPortable: 'Přenosná verze se sama aktualizovat neumí. Když vyjde nová verze, VEYVO ti dá vědět.',
+        auto: 'Automatické aktualizace',
+        autoSubDesktop: 'Nové verze se stáhnou na pozadí a nainstalují se, až VEYVO zavřeš.',
+        autoSubAndroid: 'Nové verze se stáhnou samy a nainstalují se, až VEYVO na chvíli opustíš.',
+        autoSubAndroidConfirm: 'Nové verze se stáhnou samy, instalaci pak potvrdíš.',
+        autoOff: 'Vypnuto: VEYVO o nové verzi jen dá vědět a stažení spustíš ty.',
+        downloadInstall: 'Stáhnout a nainstalovat',
+        install: 'Nainstalovat',
         badge: {
           idle: 'Nezkontrolováno', checking: 'Kontrola', available: 'Nová verze', progress: 'Stahování', ready: 'Připraveno',
-          current: 'Aktuální', error: 'Chyba', development: 'Vývoj', opened: 'Otevřeno', unsupported: 'Nedostupné', newer: 'Nová verze'
+          current: 'Aktuální', error: 'Chyba', development: 'Vývoj', opened: 'Otevřeno', unsupported: 'Nedostupné', newer: 'Nová verze',
+          installing: 'Instalace'
         },
         state: {
           idle: 'Zatím nezkontrolováno',
@@ -316,14 +328,26 @@
           checkingText: 'Obvykle to trvá jen chvíli.',
           available: 'Je dostupná verze {version}',
           availableText: 'Stahuje se na pozadí. Až bude připravená, stačí restart.',
-          availableAndroid: 'Stáhne se z GitHubu jako soubor APK. Instalaci pak potvrdíš v Androidu.',
+          availableAndroid: 'Stahuje se na pozadí. Než se nainstaluje, VEYVO ověří, že ji podepsal stejný vývojář.',
+          availableBrowser: 'Stáhne se z GitHubu jako soubor APK. Instalaci pak potvrdíš v Androidu.',
+          availableManual: 'Stáhni ji, až se ti to bude hodit.',
           progress: 'Stahuji aktualizaci',
           ready: 'Aktualizace je připravená',
           readyText: 'Restartuj VEYVO a nainstaluje se verze {version}.',
+          readyTextAuto: 'Restartuj VEYVO a nainstaluje se verze {version}. Jinak se nainstaluje sama, až VEYVO zavřeš.',
+          readyAuto: 'Nainstaluje se sama, až VEYVO na chvíli opustíš. Nebo ji nainstaluj hned, VEYVO se přitom zavře.',
+          readyNow: 'Klepni na Nainstalovat. VEYVO se přitom na chvíli zavře.',
+          readyTap: 'Klepni na Nainstalovat a potvrď instalaci v Androidu. VEYVO se přitom zavře.',
+          readyPermission: 'Klepni na Nainstalovat. Poprvé povolíš VEYVO instalovat aktualizace, další se už nainstalují samy.',
+          declined: 'Instalace se zrušila. Až budeš chtít, klepni na Nainstalovat.',
+          installing: 'Instaluji verzi {version}',
+          installingText: 'VEYVO se za chvíli zavře. Pak ho znovu otevři.',
+          failed: 'Aktualizace se nepovedla',
           current: 'Máš nejnovější verzi',
           currentText: 'VEYVO {version} je aktuální.',
           newer: 'Vyšla verze {version}',
-          newerText: 'Soubor APK pro Android k ní ještě není. VEYVO to zkusí znovu při dalším spuštění.',
+          newerText: 'Soubor APK pro Android k ní ještě není. VEYVO to zkusí znovu za chvíli.',
+          newerTextPortable: 'Stáhni nový soubor VEYVO-Portable a nahraď jím ten současný. Tvoje data zůstanou.',
           openRelease: 'Otevřít vydání',
           error: 'Kontrola se nezdařila',
           errorText: 'Zkontroluj připojení k internetu a zkus to znovu.',
@@ -342,7 +366,7 @@
         privacyTitle: 'Tvoje data',
         privacySub: 'Bez účtu a bez cloudu',
         privacy: 'VEYVO nemá účet ani cloud. Běhy, regenerace, plán i profil zůstávají v tomto zařízení.',
-        privacyOut: 'Ven odcházejí data jen přes volitelné propojení: Strava (načítání tvých běhů) a intervals.icu (odesílání tréninků). Kontrola aktualizací se GitHubu ptá jen na číslo nejnovější verze.',
+        privacyOut: 'Ven odcházejí data jen přes volitelné propojení: Strava (načítání tvých běhů) a intervals.icu (odesílání tréninků). Kontrola aktualizací se GitHubu ptá na nejnovější verzi a novou verzi z něj stahuje.',
         privacyOutStore: 'Ven odcházejí data jen přes volitelné propojení s intervals.icu, když do něj pošleš trénink.',
         privacyHealth: 'Běhy z Apple Zdraví VEYVO jen čte a ukládá v tomto iPhonu. Nikam je neposílá a do Zdraví nic nezapisuje.',
         privacyPolicy: 'Zásady ochrany osobních údajů',
@@ -611,11 +635,21 @@
         progress: '{percent} % downloaded',
         progressSize: '{percent} % downloaded · {done} of {total} MB',
         source: 'Updates download from the VEYVO releases on GitHub.',
-        howDesktop: 'VEYVO looks for a new version every time it starts. It downloads in the background and installs when you close VEYVO.',
-        howAndroid: 'VEYVO asks GitHub for a new release once a day. You always confirm the APK installation yourself.',
+        howDesktop: 'VEYVO looks for a new version when it starts and then every 4 hours.',
+        howAndroid: 'VEYVO asks GitHub for a new release when you open it, at most every 4 hours. It only installs a version signed the same way as the one you have.',
+        howBrowser: 'VEYVO asks GitHub for a new release when you open it, at most every 4 hours. You always confirm the APK installation yourself.',
+        howPortable: 'The portable version cannot update itself. When a new version is out, VEYVO lets you know.',
+        auto: 'Automatic updates',
+        autoSubDesktop: 'New versions download in the background and install when you close VEYVO.',
+        autoSubAndroid: 'New versions download on their own and install once you leave VEYVO for a while.',
+        autoSubAndroidConfirm: 'New versions download on their own; you then confirm the installation.',
+        autoOff: 'Off: VEYVO only tells you about a new version and you start the download.',
+        downloadInstall: 'Download and install',
+        install: 'Install',
         badge: {
           idle: 'Not checked', checking: 'Checking', available: 'New version', progress: 'Downloading', ready: 'Ready',
-          current: 'Up to date', error: 'Error', development: 'Development', opened: 'Opened', unsupported: 'Unavailable', newer: 'New version'
+          current: 'Up to date', error: 'Error', development: 'Development', opened: 'Opened', unsupported: 'Unavailable', newer: 'New version',
+          installing: 'Installing'
         },
         state: {
           idle: 'Not checked yet',
@@ -624,14 +658,26 @@
           checkingText: 'This usually takes a moment.',
           available: 'Version {version} is available',
           availableText: 'It downloads in the background. When it is ready, a restart is all it takes.',
-          availableAndroid: 'It downloads from GitHub as an APK file. You then confirm the installation in Android.',
+          availableAndroid: 'It is downloading in the background. Before it installs, VEYVO checks that the same developer signed it.',
+          availableBrowser: 'It downloads from GitHub as an APK file. You then confirm the installation in Android.',
+          availableManual: 'Download it whenever it suits you.',
           progress: 'Downloading the update',
           ready: 'The update is ready',
           readyText: 'Restart VEYVO to install version {version}.',
+          readyTextAuto: 'Restart VEYVO to install version {version}, or it installs on its own when you close VEYVO.',
+          readyAuto: 'It installs on its own once you leave VEYVO for a while. Or install it now; VEYVO closes while it installs.',
+          readyNow: 'Tap Install. VEYVO closes for a moment while it installs.',
+          readyTap: 'Tap Install and confirm the installation in Android. VEYVO closes while it installs.',
+          readyPermission: 'Tap Install. The first time you allow VEYVO to install updates; later ones install on their own.',
+          declined: 'The installation was cancelled. Tap Install whenever you want.',
+          installing: 'Installing version {version}',
+          installingText: 'VEYVO closes in a moment. Open it again afterwards.',
+          failed: 'The update failed',
           current: 'You have the latest version',
           currentText: 'VEYVO {version} is up to date.',
           newer: 'Version {version} is out',
-          newerText: 'Its Android APK file is not there yet. VEYVO tries again the next time it starts.',
+          newerText: 'Its Android APK file is not there yet. VEYVO tries again in a while.',
+          newerTextPortable: 'Download the new VEYVO-Portable file and replace this one. Your data stays.',
           openRelease: 'Open the release',
           error: 'The check failed',
           errorText: 'Check your internet connection and try again.',
@@ -650,7 +696,7 @@
         privacyTitle: 'Your data',
         privacySub: 'No account, no cloud',
         privacy: 'VEYVO has no account and no cloud. Your runs, recovery, plan and profile stay on this device.',
-        privacyOut: 'Data leaves the device only through the optional links: Strava (importing your runs) and intervals.icu (sending workouts). The update check only asks GitHub for the latest version number.',
+        privacyOut: 'Data leaves the device only through the optional links: Strava (importing your runs) and intervals.icu (sending workouts). The update check asks GitHub for the newest version and downloads new versions from it.',
         privacyOutStore: 'Data leaves the device only through the optional intervals.icu link, when you send a workout there.',
         privacyHealth: 'VEYVO only reads runs from Apple Health and keeps them on this iPhone. It sends them nowhere and writes nothing to Health.',
         privacyPolicy: 'Privacy policy',
@@ -891,15 +937,33 @@
     };
   }
 
-  const UPDATE_KEYS = ['checking', 'available', 'progress', 'ready', 'current', 'error', 'development', 'opened', 'newer'];
-  /** Updater status (desktop electron-updater or Android GitHub check) -> a view key + numbers. */
+  const UPDATE_KEYS = ['checking', 'available', 'progress', 'ready', 'installing', 'current', 'error', 'development', 'opened', 'newer'];
+  const UPDATE_STAGES = ['check', 'download', 'install'];
+  const UPDATE_INSTALL = ['restart', 'silent', 'needs-permission', 'confirm'];
+  /**
+   * Updater status (Windows electron-updater, the Android updater or the Android browser fallback) ->
+   * a view key + numbers + what the status says about how it installs (install, declined, error),
+   * how it failed (code, stage, manual) and whether it is the portable Windows app (portable).
+   */
   function updateView(status, supported) {
     if (!supported) return { key: 'unsupported' };
     if (!status || !status.type) return { key: 'idle' };
     const key = UPDATE_KEYS.indexOf(status.type) >= 0 ? status.type : 'error';
     const percent = Math.max(0, Math.min(100, Math.round(Number(status.percent) || 0)));
     const num = v => (isNum(Number(v)) && Number(v) > 0 ? Number(v) : null);
-    return { key, version: status.version || null, percent, transferred: num(status.transferred), total: num(status.total), message: status.message || null, pageUrl: status.pageUrl || null, checkedAt: status.checkedAt || null };
+    const err = status.error && typeof status.error === 'object' && typeof status.error.code === 'string'
+      ? { code: status.error.code, message: typeof status.error.message === 'string' ? status.error.message : null } : null;
+    return {
+      key, version: status.version || null, percent, transferred: num(status.transferred), total: num(status.total), message: status.message || null,
+      pageUrl: status.pageUrl || null, checkedAt: status.checkedAt || null,
+      code: typeof status.code === 'string' && status.code ? status.code : null,
+      stage: UPDATE_STAGES.indexOf(status.stage) >= 0 ? status.stage : null,
+      manual: status.manual === true,
+      install: UPDATE_INSTALL.indexOf(status.install) >= 0 ? status.install : null,
+      declined: status.declined === true,
+      error: err,
+      portable: status.portable === true
+    };
   }
 
   // ================================================================ session view state
@@ -915,7 +979,7 @@
       importing: null, reading: false,
       wipe: { open: false, text: '', busy: false, done: false },
       exporting: false,
-      version: null, versionLoading: false, updateAt: null, lastPercent: 0,
+      version: null, versionLoading: false, updateAt: null, lastPercent: 0, autoBusy: false, autoWant: null,
       appear: new Set(), barShown: false
     };
   }
@@ -2206,39 +2270,73 @@
   }
 
   const UPDATE_ICON = {
-    idle: 'refresh', checking: 'refresh', available: 'download', progress: 'download', ready: 'check-circle', current: 'check-circle',
-    error: 'warning', development: 'info', opened: 'external', unsupported: 'info', newer: 'info'
+    idle: 'refresh', checking: 'refresh', available: 'download', progress: 'download', ready: 'check-circle', installing: 'refresh',
+    current: 'check-circle', error: 'warning', development: 'info', opened: 'external', unsupported: 'info', newer: 'info'
   };
-  const UPDATE_CHIP = { idle: null, checking: 'accent', available: 'accent', progress: 'accent', ready: 'good', current: 'good', error: 'danger', development: 'cool', opened: 'cool', unsupported: null, newer: 'cool' };
+  const UPDATE_CHIP = {
+    idle: null, checking: 'accent', available: 'accent', progress: 'accent', ready: 'good', installing: 'accent', current: 'good',
+    error: 'danger', development: 'cool', opened: 'cool', unsupported: null, newer: 'cool'
+  };
+
+  /** The status text of Aktualizace: what happens next, in the words of this platform and install mode. */
+  function updateText(u, ctx) {
+    const k = u.key, version = ctx.version;
+    if (k === 'available') {
+      if (ctx.browser) return t('updates.state.availableBrowser');
+      if (u.manual) return t('updates.state.availableManual');
+      return t(ctx.android ? 'updates.state.availableAndroid' : 'updates.state.availableText');
+    }
+    if (k === 'progress') {
+      return u.total ? t('updates.progressSize', { percent: u.percent, done: fmt.number((u.transferred || 0) / 1048576, { decimals: 1 }), total: fmt.number(u.total / 1048576, { decimals: 1 }) })
+        : t('updates.progress', { percent: u.percent });
+    }
+    if (k === 'ready') {
+      if (!ctx.android) return t(ctx.auto ? 'updates.state.readyTextAuto' : 'updates.state.readyText', { version });
+      const mode = u.install || app.updates.installMode;
+      if (mode === 'silent') return t(ctx.auto ? 'updates.state.readyAuto' : 'updates.state.readyNow');
+      if (mode === 'needs-permission') return t(app.updates.silentCapable ? 'updates.state.readyPermission' : 'updates.state.readyTap');
+      return t('updates.state.readyTap');
+    }
+    if (k === 'current') return t('updates.state.currentText', { version });
+    // only the portable app reports `newer` on Windows (a restored status may lack its portable flag)
+    if (k === 'newer') return t(u.portable || app.updates.mode === 'portable' ? 'updates.state.newerTextPortable' : 'updates.state.newerText');
+    if (k === 'error') return u.code && I18n.has('platform.error.' + u.code) ? app.t('platform.error.' + u.code) : t('updates.state.errorText');
+    return I18n.has('settings.updates.state.' + k + 'Text') ? t('updates.state.' + k + 'Text') : null;
+  }
 
   function updatesSection() {
     ensureVersion();
     const android = P().kind === 'android';
     const supported = app.updates.supported;
+    const mode = app.updates.mode || (android ? 'browser' : 'desktop');
+    const browser = android && mode === 'browser';
+    const auto = app.updates.auto !== false;
     const u = updateView(app.updates.status(), supported);
     const k = u.key;
     const version = u.version || view.version || '';
     let title = t('updates.state.' + k, { version });
-    let text = null;
-    if (k === 'available') text = android ? t('updates.state.availableAndroid') : t('updates.state.availableText');
-    else if (k === 'progress') text = u.total ? t('updates.progressSize', { percent: u.percent, done: fmt.number((u.transferred || 0) / 1048576, { decimals: 1 }), total: fmt.number(u.total / 1048576, { decimals: 1 }) }) : t('updates.progress', { percent: u.percent });
-    else if (k === 'ready') text = t('updates.state.readyText', { version });
-    else if (k === 'current') text = t('updates.state.currentText', { version });
-    else if (k === 'error') text = t('updates.state.errorText');
-    else if (k !== 'progress') text = I18n.has('settings.updates.state.' + k + 'Text') ? t('updates.state.' + k + 'Text') : null;
-    const busy = k === 'checking' || k === 'progress' || (k === 'available' && !android);
-    const statusIco = h('span', { class: ['set-ustate-ico', 'is-' + k, k === 'checking' ? 'is-spin' : null] }, icon(UPDATE_ICON[k]));
+    if (k === 'error') title = u.stage === 'download' || u.stage === 'install' ? t('updates.state.failed') : t('updates.state.error');
+    const text = updateText(u, { android, browser, auto, version });
+    // a second line under a ready Android update: why the last install did not happen
+    const extra = k === 'ready' && android ? (u.declined ? t('updates.state.declined') : (u.error ? app.errorText({ code: u.error.code, message: u.error.message }) : null)) : null;
+    const rawDetail = k === 'error' && u.message && (!u.code || u.code === 'failed');
+    const busy = k === 'checking' || k === 'progress' || k === 'installing' || (k === 'available' && !u.manual && !browser);
+    const statusIco = h('span', { class: ['set-ustate-ico', 'is-' + k, k === 'checking' || k === 'installing' ? 'is-spin' : null] }, icon(UPDATE_ICON[k]));
     const status = h('div.set-ustate', { role: 'status' }, statusIco,
       h('div.set-ustate-main', h('p.set-ustate-t', title), text ? h('p.set-ustate-d', text) : null,
-        k === 'error' && u.message ? h('p.set-err-detail', u.message) : null,
+        extra ? h('p.set-ustate-d.set-ustate-extra', extra) : null,
+        rawDetail ? h('p.set-err-detail', u.message) : null,
         k === 'progress' ? h('div.bar.set-prog', { role: 'progressbar', 'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(u.percent) },
           h('span.bar-fill.set-prog-fill', { dataset: { to: String(u.percent) } })) : null));
     const actions = [];
     if (supported) {
-      if (k === 'ready') actions.push(button('btn-primary', t('updates.restart'), { key: 'set-up-install', icon: 'refresh', onClick: installUpdate }));
-      else if (android && k === 'available') actions.push(button('btn-primary', t('updates.download', { version }), { key: 'set-up-install', icon: 'download', onClick: installUpdate }));
-      else if (k === 'newer' && u.pageUrl) actions.push(button('btn-secondary', t('updates.state.openRelease'), { key: 'set-up-release', icon: 'external', onClick: () => Promise.resolve().then(() => P().openExternal(u.pageUrl)).catch(err => app.toast(app.errorText(err), { kind: 'error' })) }));
-      actions.push(button(k === 'ready' || (android && k === 'available') ? 'btn-secondary' : 'btn-primary', t('updates.check'), { key: 'set-up-check', icon: 'refresh', disabled: busy, onClick: checkUpdates }));
+      let installLabel = null, installIcon = 'download';
+      if (k === 'ready') { installLabel = android ? t('updates.install') : t('updates.restart'); installIcon = android ? 'download' : 'refresh'; }
+      else if (k === 'available' && (u.manual || browser)) installLabel = android && !browser ? t('updates.downloadInstall') : t('updates.download', { version });
+      if (installLabel) actions.push(button('btn-primary', installLabel, { key: 'set-up-install', icon: installIcon, onClick: installUpdate }));
+      const releasePage = u.pageUrl && (k === 'newer' || (k === 'error' && u.code !== 'update_signature'));
+      if (releasePage) actions.push(button('btn-secondary', t('updates.state.openRelease'), { key: 'set-up-release', icon: 'external', onClick: () => openExternal(u.pageUrl) }));
+      actions.push(button(installLabel || releasePage ? 'btn-secondary' : 'btn-primary', t('updates.check'), { key: 'set-up-check', icon: 'refresh', disabled: busy, onClick: checkUpdates }));
     }
     const verBlock = h('div.set-ver',
       h('div.set-ver-main', h('span.set-ver-l', t('updates.installed')), h('span.set-ver-n.num', view.version === null ? Format.EMPTY : (view.version || Format.EMPTY))),
@@ -2248,11 +2346,30 @@
     const foot = [];
     const checkedAt = u.checkedAt || (view.updateAt ? view.updateAt.toISOString() : null);
     if (checkedAt) foot.push(h('span', t('updates.checked', { when: whenText(checkedAt) })));
-    if (supported && android) foot.push(h('span', t('updates.source')));
+    if (supported) foot.push(h('span', t('updates.source')));
     if (foot.length) body.push(h('p.set-text.set-text-faint.set-ufoot', foot.reduce((all, n, i) => all.concat(i ? [h('span.set-sep', { 'aria-hidden': 'true' }, '·'), n] : [n]), [])));
+    // the per-device switch: Windows installer and the Android updater (not portable, development or browser mode)
+    let autoGroup = null;
+    if (supported && (mode === 'desktop' || mode === 'native')) {
+      const on = view.autoWant !== null ? view.autoWant : auto;
+      const sw = app.components.create('switch', { checked: on, key: 'set-up-auto', label: t('updates.auto'), onChange: setAutoUpdates });
+      // not disabled while the platform writes it: a disabled input loses keyboard focus on every render
+      // (restoreFocus skips it); setAutoUpdates ignores a toggle meanwhile
+      sw.input.setAttribute('aria-disabled', view.autoBusy ? 'true' : 'false');
+      // the row's title already shows the label: keep it for screen readers only
+      if (sw.lastChild) sw.lastChild.classList.add('sr-only');
+      // Android installs on its own only in the silent mode (Android 12+, the grant, no tap pending, no store
+      // as update owner); otherwise each version waits for a confirmation
+      const silentOk = app.updates.silentCapable && app.updates.installMode !== 'confirm';
+      const sub = on ? t(android ? (silentOk ? 'updates.autoSubAndroid' : 'updates.autoSubAndroidConfirm') : 'updates.autoSubDesktop') : t('updates.autoOff');
+      autoGroup = h('section.set-group.set-rows.set-up-auto', { 'aria-label': t('updates.auto') },
+        row({ icon: 'download', title: t('updates.auto'), sub, control: sw }));
+    }
+    const how = !supported ? null : android ? t(browser ? 'updates.howBrowser' : 'updates.howAndroid') : t(mode === 'portable' ? 'updates.howPortable' : 'updates.howDesktop');
     return h('div.set-groups', { class: view.enter ? 'stagger' : null },
       h('section.set-group.set-updates', { 'aria-label': t('section.updates') }, h('div.set-group-body', body)),
-      supported ? note('info', android ? t('updates.howAndroid') : t('updates.howDesktop'), 'set-note-faint set-under') : null);
+      autoGroup,
+      how ? note('info', how, 'set-note-faint set-under') : null);
   }
 
   function checkUpdates() {
@@ -2260,6 +2377,16 @@
   }
   function installUpdate() {
     Promise.resolve().then(() => app.updates.install()).catch(err => app.toast(app.errorText(err), { kind: 'error' }));
+  }
+  /** The switch: ignores toggles while the platform writes it; a refusal shows a toast and puts it back. */
+  function setAutoUpdates(on) {
+    // redraw from autoWant: the input already flipped itself
+    if (view.autoBusy) { render(); return; }
+    view.autoBusy = true;
+    view.autoWant = !!on;
+    render();
+    Promise.resolve().then(() => app.updates.setAuto(!!on)).catch(err => app.toast(app.errorText(err), { kind: 'error' }))
+      .then(() => { view.autoBusy = false; view.autoWant = null; render(); });
   }
 
   // ================================================================ O aplikaci
@@ -2340,6 +2467,7 @@
     const hd = app.dialogs.create({
       title: t('title'), kind: 'modal', size: 'lg', className: 'set-dlg dlg-full',
       body: view.shell,
+      isBusy: isDirty,
       beforeClose() {
         if (view.forceClose || !isDirty()) return true;
         if (!view.confirming) {
@@ -2363,7 +2491,7 @@
       app.on('state', onState),
       app.on('language', onLanguage),
       app.on('strava', st => { if (st && st.connected) view.strava.waiting = false; if (st && (!st.connected || !st.lastError)) stravaAuthFailed = false; render(); }),
-      app.on('updates', st => { if (st && st.type && st.type !== 'checking' && st.type !== 'progress') view.updateAt = new Date(); render(); }),
+      app.on('updates', st => { if (st && st.type && ['checking', 'progress', 'installing'].indexOf(st.type) < 0) view.updateAt = new Date(); render(); }),
       app.on('backup', () => { view.backups.list = null; render(); })
     ];
     if (root.matchMedia) {

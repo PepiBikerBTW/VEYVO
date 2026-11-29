@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell, safeStorage, dialog, session, Notification } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, safeStorage, dialog, session, Notification, powerMonitor } = require('electron');
 const { autoUpdater } = require('electron-updater');
 const path = require('path');
 const fs = require('fs');
@@ -7,6 +7,7 @@ const http = require('http');
 const crypto = require('crypto');
 // Pure helpers shared with the renderer adapter: http host allowlist, file-name and backup-name rules.
 const Platform = require('../src/platform.js');
+const { createUpdater, fileLogger } = require('./updater.js');
 
 const U = Platform.util;
 const STRAVA_CLIENT_ID = '275720';
@@ -22,13 +23,11 @@ const NUTRITION_SOURCES = new Set([
 ]);
 const FILE_TYPE_LABELS = { fit: 'Garmin FIT', workout: 'Apple Workout', zwo: 'Zwift workout (ZWO)', json: 'JSON', txt: 'Text', csv: 'CSV', xml: 'XML', html: 'HTML', pdf: 'PDF', zip: 'ZIP' };
 let mainWindow;
-let updateCheckStarted = false;
 let oauthServer;
 
 function send(channel, payload) {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload);
 }
-function sendUpdateStatus(type, data = {}) { send('updater-status', { type, ...data }); }
 function stravaFile() { return path.join(app.getPath('userData'), 'strava.secure'); }
 function removeLegacyShareLink() { try { fs.rmSync(path.join(app.getPath('userData'),'shared-history-url.txt'),{force:true}); } catch {} }
 function saveStrava(data) {
@@ -119,21 +118,6 @@ async function beginStravaOauth(clientSecret) {
   });
 }
 
-function configureUpdater() {
-  autoUpdater.autoDownload = true; autoUpdater.autoInstallOnAppQuit = true; autoUpdater.allowPrerelease = false;
-  autoUpdater.on('checking-for-update', () => sendUpdateStatus('checking'));
-  autoUpdater.on('update-available', info => sendUpdateStatus('available', { version: info.version }));
-  autoUpdater.on('update-not-available', info => sendUpdateStatus('current', { version: info.version || app.getVersion() }));
-  autoUpdater.on('download-progress', progress => sendUpdateStatus('progress', { percent: Math.round(progress.percent), transferred: progress.transferred, total: progress.total }));
-  autoUpdater.on('update-downloaded', info => sendUpdateStatus('ready', { version: info.version }));
-  autoUpdater.on('error', error => sendUpdateStatus('error', { message: error?.message || 'Update failed' }));
-}
-async function checkForUpdates() {
-  if (!app.isPackaged) return sendUpdateStatus('development', { version: app.getVersion() });
-  if (updateCheckStarted) return; updateCheckStarted = true;
-  try { await autoUpdater.checkForUpdates(); } catch (error) { sendUpdateStatus('error', { message: error?.message || 'Update failed' }); } finally { updateCheckStarted = false; }
-}
-
 // ---------------------------------------------------------------- helpers for the 0.4 bridge
 
 /** Errors keep their code through IPC as '[code] message'; VeyvoPlatform turns that back into error.code. */
@@ -187,6 +171,32 @@ async function writeAtomic(file, data) {
     throw error;
   }
 }
+// ---------------------------------------------------------------- updates (electron/updater.js)
+
+// Per device, never in a backup: { v: 1, auto, last: { type, version, pageUrl, checkedAt, installed } }.
+function updaterStateFile() { return path.join(app.getPath('userData'), 'updater-state.json'); }
+const updaterStateQueue = serial();
+function readUpdaterState() {
+  try { return JSON.parse(fs.readFileSync(updaterStateFile(), 'utf8')); } catch { return null; }
+}
+function writeUpdaterState(state) {
+  return updaterStateQueue(() => writeAtomic(updaterStateFile(), JSON.stringify(state)));
+}
+// The schedule table lives in src/platform.js (util.nextUpdateDelay, the GitHub channel); without it
+// the updater falls back to its plain 4 h interval.
+const updater = createUpdater({
+  autoUpdater, app,
+  send: status => send('updater-status', status),
+  flushStorage: () => session.defaultSession?.flushStorageData(),
+  readState: readUpdaterState,
+  writeState: writeUpdaterState,
+  log: fileLogger(() => app.getPath('logs')),
+  portable: Boolean(process.env.PORTABLE_EXECUTABLE_FILE),
+  fail,
+  nextDelay: typeof U.nextUpdateDelay === 'function' ? U.nextUpdateDelay : undefined,
+  timing: U.UPDATE_TIMING
+});
+
 function localeIsCzech() { try { return /^cs\b/i.test(app.getLocale()); } catch { return false; } }
 
 // ---------------------------------------------------------------- files
@@ -464,8 +474,10 @@ function handle(channel, listener) {
 function registerIpc() {
   // Updater + Strava channels keep their 0.3 names and payloads (electron/preload.js, tests/ui-harness.cjs).
   handle('app-version', () => app.getVersion());
-  handle('updater-check', () => checkForUpdates());
-  handle('updater-install', () => { if (app.isPackaged) autoUpdater.quitAndInstall(true, true); });
+  handle('updater-check', options => updater.check({ manual: options?.manual === true }));
+  handle('updater-install', () => updater.install());
+  handle('updater-state', () => updater.state());
+  handle('updater-set-auto', enabled => (typeof enabled === 'boolean' ? updater.setAuto(enabled) : Promise.reject(fail('invalid_request', 'auto must be a boolean'))));
   handle('strava-status', () => publicStravaStatus());
   handle('strava-connect', secret => beginStravaOauth(secret));
   handle('strava-sync', () => syncStrava());
@@ -528,7 +540,9 @@ function createWindow() {
     if (NUTRITION_SOURCES.has(url)) shell.openExternal(url).catch(error => console.error('Cannot open nutrition source:', error.message));
     return { action: 'deny' };
   });
-  mainWindow.webContents.once('did-finish-load', () => setTimeout(checkForUpdates, 5000));
+  mainWindow.webContents.once('did-finish-load', () => updater.start());
+  // Windows logoff/shutdown: never start the NSIS installer while the session ends.
+  mainWindow.on('session-end', () => updater.onSessionEnd());
   mainWindow.on('closed', () => { mainWindow = null; });
 }
 
@@ -539,7 +553,11 @@ if (!app.requestSingleInstanceLock()) {
   app.on('second-instance', focusMainWindow);
   app.on('web-contents-created', (_event, contents) => hardenContents(contents));
   registerIpc();
-  app.whenReady().then(() => { hardenSession(); removeLegacyShareLink(); configureUpdater(); createWindow(); });
+  app.whenReady().then(() => {
+    hardenSession(); removeLegacyShareLink(); updater.configure();
+    powerMonitor.on('resume', () => updater.onResume());
+    createWindow();
+  });
   app.on('window-all-closed', () => { closeOauthServer(); if (process.platform !== 'darwin') app.quit(); });
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 }

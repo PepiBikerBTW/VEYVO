@@ -200,3 +200,266 @@ test('Android Auto Backup leaves out Capacitor Preferences, where the intervals.
   const rules = fs.readFileSync(path.join(main, 'res', 'xml', 'data_extraction_rules.xml'), 'utf8');
   assert.match(rules.slice(rules.indexOf('<cloud-backup>'), rules.indexOf('</cloud-backup>')), exclude);
 });
+
+// ---------------------------------------------------------------- Android: flavors and the in-app updater (github flavor)
+
+const ANDROID = path.join(ROOT, 'mobile', 'android');
+const APP_SRC = path.join(ANDROID, 'app', 'src');
+const UPDATE_JAVA = path.join(APP_SRC, 'github', 'java', 'com', 'veyvo', 'coach', 'update');
+const javaFiles = (dir) => {
+  const out = [];
+  (function walk(d) {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(p);
+      else if (entry.name.endsWith('.java')) out.push(p);
+    }
+  })(dir);
+  return out;
+};
+const filesUnder = (dir) => {
+  const out = [];
+  (function walk(d) {
+    for (const entry of fs.readdirSync(d, { withFileTypes: true })) {
+      const p = path.join(d, entry.name);
+      if (entry.isDirectory()) walk(p); else out.push(path.relative(dir, p).split(path.sep).join('/'));
+    }
+  })(dir);
+  return out.sort();
+};
+// Java without // and /* */ comments, so a comment can neither satisfy nor break a rule.
+const javaCode = (text) => text.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:"])\/\/.*$/gm, '$1');
+const UPDATER_METHODS = ['getState', 'setAuto', 'setBusy', 'download', 'install', 'allowInstalls'];
+
+test('VeyvoUpdater: the Java plugin name and methods match what src/platform.js calls', () => {
+  const plugin = readText(path.join(UPDATE_JAVA, 'VeyvoUpdaterPlugin.java'));
+  assert.match(plugin, /@CapacitorPlugin\(name = "VeyvoUpdater"\)\npublic class VeyvoUpdaterPlugin extends Plugin \{/);
+  const methods = [...javaCode(plugin).matchAll(/@PluginMethod\s+public void (\w+)\(PluginCall call\)/g)].map((m) => m[1]);
+  assert.deepEqual(methods, UPDATER_METHODS);
+  assert.match(plugin, /@ActivityCallback\s+private void allowInstallsResult\(PluginCall call, ActivityResult result\)/);
+  assert.match(plugin, /startActivityForResult\(call, intent, "allowInstallsResult"\)/);
+  // events go out without retention (a late listener calls getState instead of replaying stale progress)
+  assert.match(plugin, /notifyListeners\("status", event\)/);
+  assert.doesNotMatch(javaCode(plugin), /notifyListeners\([^)]*,\s*true\)/);
+  // the request fields the plugin reads are the ones platform.js sends
+  for (const key of ['version', 'url', 'enabled', 'busy']) assert.match(plugin, new RegExp('call\\.get(?:String|Boolean)\\("' + key + '"\\)'), 'reads ' + key);
+  for (const key of ['size', 'digest']) assert.match(plugin, new RegExp('data\\.opt\\("' + key + '"\\)'), 'reads ' + key);
+
+  const platform = readText(path.join(ROOT, 'src', 'platform.js'));
+  assert.match(platform, /hasPlugin\('VeyvoUpdater'\)/, 'platform.js looks for VeyvoUpdater');
+  for (const method of UPDATER_METHODS) assert.match(platform, new RegExp("call\\('" + method + "'"), 'platform.js calls VeyvoUpdater.' + method);
+  assert.match(platform, /addListener\('status'/, 'platform.js listens to the status events');
+
+  // the status events the Java side sends (C2)
+  const updater = readText(path.join(UPDATE_JAVA, 'Updater.java'));
+  const types = new Set([...updater.matchAll(/event\("([a-z]+)"\)/g)].map((m) => m[1]));
+  assert.deepEqual([...types].sort(), ['confirming', 'declined', 'error', 'installing', 'progress', 'ready']);
+});
+
+// The lifecycle rules UpdatePolicyTest cannot reach (they need android.*): checked on the source.
+test('VeyvoUpdater: the background job, the confirm dialog and the listener lifecycle are wired', () => {
+  const plugin = javaCode(readText(path.join(UPDATE_JAVA, 'VeyvoUpdaterPlugin.java')));
+  const updater = javaCode(readText(path.join(UPDATE_JAVA, 'Updater.java')));
+  const body = (name) => {
+    const start = updater.search(new RegExp('\\b(?:void|long|boolean) ' + name + '\\('));
+    assert.ok(start >= 0, name);
+    let depth = 0, i = updater.indexOf('{', start);
+    for (let j = i; j < updater.length; j++) {
+      if (updater[j] === '{') depth++;
+      else if (updater[j] === '}' && --depth === 0) return updater.slice(i, j + 1);
+    }
+    return '';
+  };
+  // a destroyed plugin clears only its own listener: the process-wide Updater does not keep the dead bridge
+  assert.match(plugin, /private final Updater\.Listener listener = event -> notifyListeners\("status", event\);/);
+  assert.match(plugin, /updater\.setListener\(listener\)/);
+  assert.match(plugin, /protected void handleOnDestroy\(\) \{\s*if \(updater != null\) updater\.clearListener\(listener\);\s*\}/);
+  assert.match(updater, /void clearListener\(Listener l\) \{\s*listener\.compareAndSet\(l, null\);\s*\}/);
+  // job 7301: scheduled on stop, after a download that finished off screen, again after a busy or throttled skip
+  assert.match(body('onActivityStop'), /if \(backgroundEligible\(\)\) scheduleJob\(BACKGROUND_DELAY_MS\);/);
+  assert.match(body('finishDownload'), /emitReady\(null, null\);\s*if \(backgroundEligible\(\)\) scheduleJob\(BACKGROUND_DELAY_MS\);/);
+  assert.match(body('runJob'), /done\.run\(\);\s*\}\s*if \(retry > 0\) scheduleJob\(retry\);/, 'the retry is scheduled after jobFinished');
+  assert.match(body('installInBackground'), /UpdatePolicy\.backgroundStep\(backgroundEligible\(\), busy, now, st\.lastBgAt\)/);
+  assert.match(body('setBusy'), /if \(!value\)[\s\S]*scheduleJob\(BACKGROUND_DELAY_MS\)/);
+  // a confirm dialog left without an answer: resume offers Install again, a tap re-opens it, a newer download replaces it
+  assert.match(body('onActivityResume'), /if \(awaitingConfirm\(\) && sessionLive\(\)\) \{\s*confirmLeft = true;[\s\S]*event\("ready"\)[\s\S]*UpdatePolicy\.MODE_CONFIRM/);
+  assert.match(body('commit'), /UpdatePolicy\.tapOnLiveSession\(awaitingConfirm\(\), visible != null\)[\s\S]*TAP_RELAUNCH[\s\S]*launchConfirm\(st\.version\)[\s\S]*abandon\(st\.sessionId\)/);
+  assert.match(body('startDownload'), /if \(!awaitingConfirm\(\)\) \{\s*cb\.reject\("update_failed"[\s\S]*abandon\(st\.sessionId\);\s*st\.sessionId = -1;\s*clearConfirm\(\);/);
+  assert.match(body('handleStatus'), /confirmId = id;\s*confirmPending = confirm;\s*if \(!launchConfirm\(version\)\) needTap\(id\);/);
+  for (const name of ['resetToIdle', 'needTap', 'init']) assert.match(body(name), /clearConfirm\(\);/, name + ' forgets the confirm dialog');
+  assert.match(updater, /out\.put\("awaitingConfirm", awaitingConfirm\(\) && confirmLeft\);/);
+  const platform = readText(path.join(ROOT, 'src', 'platform.js'));
+  assert.match(platform, /awaitingConfirm: r\.awaitingConfirm === true/, 'platform.js reads awaitingConfirm');
+});
+
+test('VeyvoUpdater: every error code the Java side rejects with has a cs and en text', () => {
+  globalThis.window = globalThis.window || {};
+  const Platform = require('../src/platform.js');
+  const codes = new Set();
+  for (const file of javaFiles(path.join(APP_SRC, 'github', 'java'))) {
+    for (const m of readText(file).matchAll(/"(update_[a-z_]+|no_update)"/g)) codes.add(m[1]);
+  }
+  assert.ok(codes.size >= 8, [...codes].join(', '));
+  for (const code of codes) for (const locale of ['cs', 'en']) assert.ok(Platform.MESSAGES[locale].error[code], code + ' ' + locale);
+});
+
+test('Android manifests: the installer permissions, receiver and job exist only in the github flavor', () => {
+  const INSTALLER = /REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT_USER_ACTION/;
+  const main = readText(path.join(APP_SRC, 'main', 'AndroidManifest.xml'));
+  assert.doesNotMatch(main, INSTALLER, 'src/main stays INTERNET only');
+  assert.doesNotMatch(main, /InstallStatusReceiver|InstallJobService|networkSecurityConfig|usesCleartextTraffic/);
+  assert.deepEqual([...main.matchAll(/<uses-permission android:name="([^"]+)"/g)].map((m) => m[1]), ['android.permission.INTERNET']);
+
+  const github = readText(path.join(APP_SRC, 'github', 'AndroidManifest.xml'));
+  assert.match(github, /<uses-permission android:name="android\.permission\.REQUEST_INSTALL_PACKAGES" \/>/);
+  assert.match(github, /<uses-permission android:name="android\.permission\.UPDATE_PACKAGES_WITHOUT_USER_ACTION" \/>/);
+  assert.match(github, /<receiver\s+android:name="\.update\.InstallStatusReceiver"\s+android:exported="false"\s*\/>/);
+  assert.match(github, /<service\s+android:name="\.update\.InstallJobService"\s+android:exported="false"\s+android:permission="android\.permission\.BIND_JOB_SERVICE"\s*\/>/);
+  assert.doesNotMatch(github, /intent-filter|exported="true"/);
+
+  // the play flavor only has its empty ChannelPlugins; the updater never lives in src/main
+  assert.deepEqual(filesUnder(path.join(APP_SRC, 'play')), ['java/com/veyvo/coach/ChannelPlugins.java']);
+  assert.doesNotMatch(javaCode(readText(path.join(APP_SRC, 'play', 'java', 'com', 'veyvo', 'coach', 'ChannelPlugins.java'))), /registerPlugin|update/);
+  assert.equal(fs.existsSync(path.join(APP_SRC, 'main', 'java', 'com', 'veyvo', 'coach', 'update')), false);
+  assert.ok(!fs.existsSync(path.join(APP_SRC, 'release')), 'src/release would be ignored by the unanchored release/ in .gitignore');
+
+  // githubDebug: cleartext to the local test feed only
+  const debugManifest = readText(path.join(APP_SRC, 'githubDebug', 'AndroidManifest.xml'));
+  assert.match(debugManifest, /<application android:networkSecurityConfig="@xml\/veyvo_update_test_network" \/>/);
+  const network = readText(path.join(APP_SRC, 'githubDebug', 'res', 'xml', 'veyvo_update_test_network.xml'));
+  assert.deepEqual([...network.matchAll(/<domain[^>]*>([^<]+)<\/domain>/g)].map((m) => m[1]), ['127.0.0.1']);
+  assert.doesNotMatch(network, /base-config|<certificates/);
+});
+
+test('MainActivity registers the flavor plugins before the bridge starts', () => {
+  const main = javaCode(readText(path.join(APP_SRC, 'main', 'java', 'com', 'veyvo', 'coach', 'MainActivity.java')));
+  assert.match(main, /protected void onCreate\(Bundle savedInstanceState\) \{\s*ChannelPlugins\.register\(this\);\s*super\.onCreate\(savedInstanceState\);/);
+  const github = javaCode(readText(path.join(APP_SRC, 'github', 'java', 'com', 'veyvo', 'coach', 'ChannelPlugins.java')));
+  assert.match(github, /static void register\(BridgeActivity activity\) \{\s*activity\.registerPlugin\(VeyvoUpdaterPlugin\.class\);\s*\}/);
+  const play = javaCode(readText(path.join(APP_SRC, 'play', 'java', 'com', 'veyvo', 'coach', 'ChannelPlugins.java')));
+  assert.match(play, /static void register\(BridgeActivity activity\) \{\}/);
+});
+
+test('VeyvoUpdater Java: API-level guards and the safety rules hold', () => {
+  const sources = javaFiles(UPDATE_JAVA).map((file) => javaCode(readText(file)));
+  const all = sources.join('\n');
+  // present
+  assert.match(all, /PendingIntent\.FLAG_MUTABLE/);
+  assert.match(all, /Build\.VERSION\.SDK_INT >= 31 \? PendingIntent\.FLAG_MUTABLE : 0/, 'FLAG_MUTABLE only on API 31+');
+  assert.match(all, /new Intent\(.*InstallStatusReceiver\.class\)\.setPackage\(pkg\)/, 'explicit status intent');
+  assert.match(all, /setRequireUserAction\(.*USER_ACTION_NOT_REQUIRED\)/);
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT >= 31\) params\.setRequireUserAction/);
+  assert.match(all, /GET_SIGNATURES \| \(Build\.VERSION\.SDK_INT >= 28 \? PackageManager\.GET_SIGNING_CERTIFICATES : 0\)/);
+  assert.match(all, /setInstanceFollowRedirects\(false\)/);
+  assert.match(all, /getNoBackupFilesDir\(\)/);
+  assert.match(all, /MessageDigest\.isEqual/);
+  for (const line of all.split('\n').filter((l) => l.includes('setInstallReason('))) {
+    assert.match(line, /if \(Build\.VERSION\.SDK_INT >= 26\)/, 'setInstallReason needs API 26: ' + line.trim());
+  }
+  // API 33+ variants behind their guards, the older calls kept for Android 7-12
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT >= 33\) \{\s*info = pm\.getPackageArchiveInfo\(file\.getPath\(\), PackageManager\.PackageInfoFlags\.of\(flags\)\);/);
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT >= 33\) return pm\.getPackageInfo\(ctx\.getPackageName\(\), PackageManager\.PackageInfoFlags\.of\(flags\)\);/);
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT >= 3[34]\) \{\s*confirm = broadcast\.getParcelableExtra\(Intent\.EXTRA_INTENT, Intent\.class\);/);
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT >= 28\) return info\.getLongVersionCode\(\);/);
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT < 34\) return false;/, 'the update owner exists from Android 14');
+  assert.match(all, /if \(Build\.VERSION\.SDK_INT < 26\) return true;/, 'canRequestPackageInstalls exists from Android 8');
+  // the state file is replaced atomically, and the state has one thread
+  assert.match(all, /new File\(dir, "state\.json\.tmp"\)[\s\S]*getFD\(\)\.sync\(\)[\s\S]*tmp\.renameTo\(new File\(dir, "state\.json"\)\)/);
+  assert.match(all, /private final ExecutorService executor = Executors\.newSingleThreadExecutor/);
+  assert.match(all, /static final int JOB_ID = 7301;/);
+  // every job waits at least BACKGROUND_DELAY_MS (the callers pass it, or backgroundStep's retry, which is never shorter)
+  assert.match(all, /private void scheduleJob\(long latencyMs\) \{[\s\S]*?\.setMinimumLatency\(latencyMs\)/);
+  assert.deepEqual([...javaCode(all).matchAll(/scheduleJob\((\w+)\)/g)].map((m) => m[1]).filter((x) => x !== 'BACKGROUND_DELAY_MS' && x !== 'retry' && x !== 'long'), []);
+  assert.match(all, /static final long BACKGROUND_DELAY_MS = 60_000L;/);
+  // absent: no trust overrides, no immutable status intent, no helpers that need a new dependency
+  for (const banned of [/FLAG_IMMUTABLE/, /X509TrustManager/, /setHostnameVerifier/, /setSSLSocketFactory/, /IntentCompat/, /PackageInfoCompat/, /Set\.of\(|List\.of\(|Map\.of\(/, /notifyListeners\([^)]*true\)/]) {
+    assert.doesNotMatch(all, banned, String(banned));
+  }
+  for (const file of filesUnder(path.join(APP_SRC, 'github'))) {
+    assert.doesNotMatch(readText(path.join(APP_SRC, 'github', file)), /127\.0\.0\.1/, 'the test origin lives in build.gradle (debug only): ' + file);
+  }
+  // UpdatePolicy runs on the JVM: no android.* imports
+  assert.doesNotMatch(readText(path.join(UPDATE_JAVA, 'UpdatePolicy.java')), /^import android\./m);
+  assert.ok(fs.existsSync(path.join(APP_SRC, 'testGithub', 'java', 'com', 'veyvo', 'coach', 'update', 'UpdatePolicyTest.java')));
+});
+
+test('build.gradle: github and play flavors, the web-channel guard and the debug-only test origin', () => {
+  const gradle = readText(path.join(ANDROID, 'app', 'build.gradle'));
+  assert.match(gradle, /flavorDimensions = \['channel'\]/);
+  assert.match(gradle, /productFlavors \{\s*github \{\s*dimension 'channel'\s*\}\s*play \{\s*dimension 'channel'\s*\}\s*\}/);
+  assert.match(gradle, /buildFeatures \{\s*buildConfig true\s*\}/);
+  assert.match(gradle, /buildConfigField 'String', 'UPDATE_TEST_ORIGIN', '"http:\/\/127\.0\.0\.1:8787\/"'/);
+  assert.match(gradle, /buildConfigField 'String', 'UPDATE_TEST_ORIGIN', 'null'/);
+  assert.match(gradle, /debug \{[^}]*UPDATE_TEST_ORIGIN', '"http/, 'the test origin is set in the debug build type only');
+  assert.match(gradle, /checkVeyvoWebChannel\$\{veyvoFlavor\}/);
+  assert.match(gradle, /merge\$\{veyvoFlavor\}\(Debug\|Release\)Assets/);
+  assert.match(gradle, /but this is the '\$\{flavor\}' build/);
+  assert.doesNotMatch(gradle, /applicationIdSuffix|versionNameSuffix/);
+  assert.equal((gradle.match(/applicationId "com\.veyvo\.coach"/g) || []).length, 1);
+  // the guard parses build-info.js the way setBuildChannel does: comment lines skipped, `channel: '<value>'`
+  assert.match(gradle, /!\(t\.startsWith\('\*'\) \|\| t\.startsWith\('\/\*'\) \|\| t\.startsWith\('\/\/'\)\)/);
+  assert.match(gradle, /\\bchannel\\s\*:\\s\*\['"\]\(\[a-z\]\+\)\['"\]/);
+  assert.equal(readText(path.join(ANDROID, 'variables.gradle')).match(/minSdkVersion = (\d+)/)[1], '24', 'the API guards assume minSdk 24');
+});
+
+test('the web copy of a store build has no updater plugin name, and the scripts build the right flavor', async () => {
+  const { STORE_FORBIDDEN, stripChannelBlocks } = await sync();
+  assert.ok(STORE_FORBIDDEN.some((re) => re.test('VeyvoUpdater')), 'STORE_FORBIDDEN has /VeyvoUpdater/');
+  for (const sample of ['https://api.github.com/x', 'releases/latest', 'VEYVO.apk']) assert.ok(STORE_FORBIDDEN.some((re) => re.test(sample)), sample);
+  const platform = readText(path.join(ROOT, 'src', 'platform.js'));
+  for (const channel of ['play', 'appstore']) {
+    assert.doesNotMatch(stripChannelBlocks(platform, channel).text, /VeyvoUpdater/, 'VeyvoUpdater only inside #if-channel github (' + channel + ')');
+  }
+
+  const pkg = JSON.parse(readText(path.join(ROOT, 'mobile', 'package.json')));
+  assert.match(pkg.scripts['build:debug'], /&& \.\/gradlew assembleGithubDebug$/);
+  assert.match(pkg.scripts['build:release'], /&& \.\/gradlew assembleGithubRelease$/);
+  assert.match(pkg.scripts['build:github:apk'], /--channel github .*&& \.\/gradlew assembleGithubRelease$/);
+  assert.match(pkg.scripts['build:play:aab'], /--channel play .*&& \.\/gradlew bundlePlayRelease$/);
+  assert.match(pkg.scripts['build:play:debug'], /--channel play .*&& \.\/gradlew assemblePlayDebug$/);
+  assert.equal(pkg.scripts['test:android'], 'cd android && ./gradlew testGithubDebugUnitTest');
+  for (const [name, script] of Object.entries(pkg.scripts)) {
+    assert.doesNotMatch(script, /gradlew (assembleDebug|assembleRelease|bundleRelease)\b/, name + ' uses a flavor task');
+  }
+
+  const check = readText(path.join(ROOT, 'mobile', 'scripts', 'check-android-build.sh'));
+  assert.match(check, /^set -euo pipefail$/m);
+  const checkCode = check.split('\n').filter((line) => !line.trim().startsWith('#')).join('\n');
+  assert.doesNotMatch(checkCode, /grep -[a-zA-Z]*q/, 'grep -q breaks under pipefail (SIGPIPE)');
+  assert.match(checkCode, /grep -acE/);
+  for (const kind of ['github-apk', 'play-apk', 'play-aab']) assert.ok(checkCode.includes(kind + ')') || checkCode.includes(kind + '|'), kind);
+  const server = readText(path.join(ROOT, 'mobile', 'scripts', 'update-test-server.mjs'));
+  assert.match(server, /\.listen\(opts\.port, '127\.0\.0\.1'/, 'the test feed binds 127.0.0.1 only');
+});
+
+test('release signer pin and the CI checks', () => {
+  const pin = readText(path.join(ANDROID, 'veyvo-update-cert.sha256'));
+  assert.match(pin, /^[0-9a-f]{64}\n?$/);
+  assert.equal(pin.trim(), 'e2f418eceb0fe6225553cece656c2d57926e6b4652272013673ebafe82467ab3', 'the certificate of VEYVO-Android-0.4.1.apk');
+
+  const release = readText(path.join(ROOT, '.github', 'workflows', 'release.yml'));
+  assert.match(release, /--pin mobile\/android\/veyvo-update-cert\.sha256/);
+  assert.match(release, /gh release create "\$GITHUB_REF_NAME" --draft --verify-tag/);
+  // a re-run never rebuilds a published release (its files' digests are already on phones)
+  assert.match(release, /gh release view "\$GITHUB_REF_NAME" --json isDraft --jq \.isDraft/);
+  assert.match(release, /already published; its files are never replaced[\s\S]*exit 1/);
+  // the printed manual steps create the git-ignored release/ folder before copying into it
+  assert.match(release, /build:github:apk && mkdir -p \.\.\/release && cp android\//);
+  assert.match(release, /echo "mkdir -p \.\.\/release"\n\s*echo "cp android\//);
+  assert.match(release, /concurrency: release-\$\{\{ github\.ref \}\}/);
+  assert.match(release, /needs: \[windows, android\]/);
+  assert.match(release, /gh release edit "\$GITHUB_REF_NAME" --draft=false --latest/);
+  assert.match(release, /\.\/gradlew assembleGithubRelease --no-daemon/);
+  assert.match(release, /\.\/gradlew bundlePlayRelease --no-daemon/);
+  assert.match(release, /app\/build\/outputs\/bundle\/playRelease\/app-play-release\.aab/);
+  assert.match(release, /check-android-build\.sh play-aab/);
+  assert.doesNotMatch(release, /softprops\/action-gh-release/, 'uploads go to the draft through gh');
+  assert.doesNotMatch(release, /gradlew (assembleRelease|bundleRelease|assembleDebug)\b/);
+
+  const ci = readText(path.join(ROOT, '.github', 'workflows', 'ci.yml'));
+  assert.match(ci, /\.\/gradlew assembleGithubDebug testGithubDebugUnitTest --no-daemon/);
+  assert.match(ci, /check-android-build\.sh github-apk mobile\/android\/app\/build\/outputs\/apk\/github\/debug\/app-github-debug\.apk/);
+  assert.match(ci, /if \.\/gradlew assemblePlayDebug --no-daemon > "\$RUNNER_TEMP\/guard\.log" 2>&1; then/);
+  assert.match(ci, /grep -c "but this is the 'play' build"/);
+  assert.match(ci, /check-android-build\.sh play-aab mobile\/android\/app\/build\/outputs\/bundle\/playRelease\/app-play-release\.aab/);
+});

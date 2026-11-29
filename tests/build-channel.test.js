@@ -112,6 +112,26 @@ test('play on Android: no updater at all, and GitHub is not on the http allowlis
   assert.equal(play.garmin.supported, false);
 });
 
+test('play on Android with an updater plugin in the shell: still no updater, the plugin is never called', async () => {
+  const log = [];
+  const win = androidWindow('play', log);
+  const record = name => async (...args) => { log.push(['VeyvoUpdater.' + name, ...args]); return { auto: true, phase: 'ready', version: '0.4.2', install: 'silent' }; };
+  win.Capacitor.Plugins.VeyvoUpdater = { getState: record('getState'), setAuto: record('setAuto'), setBusy: record('setBusy'), download: record('download'),
+    install: record('install'), allowInstalls: record('allowInstalls'), addListener: record('addListener') };
+  const play = Platform.create(win);
+  assert.equal(play.updates.supported, false);
+  assert.equal(play.supports.updates, false);
+  play.updates.onStatus(() => {});
+  await play.updates.check({ manual: true });
+  await rejectsWith(play.updates.install(), 'unsupported');
+  await rejectsWith(play.updates.setAuto(true), 'unsupported');
+  assert.deepEqual(await play.updates.state(), { auto: false, mode: 'none', install: null, silentCapable: false, status: null });
+  assert.deepEqual(await play.updates.allowInstalls(), { granted: false });
+  play.updates.setBusy(true);
+  await new Promise(resolve => setTimeout(resolve, 10));
+  assert.deepEqual(log, [], 'neither the plugin nor GitHub was touched');
+});
+
 test('github on Android keeps the daily GitHub update check (the APK channel is unchanged)', async () => {
   const log = [];
   const github = Platform.create(androidWindow(null, log));
@@ -215,8 +235,9 @@ const NOT_IN_STORE = {
   'settings.strava.unsupportedText': 'connectionsFor: no Strava group',
   'settings.strava.unsupportedTitle': 'connectionsFor: no Strava group',
   'settings.updates.howAndroid': 'sectionsFor: no Aktualizace',
+  'settings.updates.howBrowser': 'sectionsFor: no Aktualizace',
   'settings.updates.source': 'sectionsFor: no Aktualizace',
-  'settings.updates.state.availableAndroid': 'sectionsFor: no Aktualizace',
+  'settings.updates.state.availableBrowser': 'sectionsFor: no Aktualizace',
   'settings.updates.state.newerText': 'sectionsFor: no Aktualizace',
   'settings.updates.state.openedText': 'sectionsFor: no Aktualizace',
   'settings.updates.state.unsupportedText': 'sectionsFor: no Aktualizace',
@@ -297,6 +318,7 @@ test('sync-web --channel play: the www copy has no GitHub updater, still parses 
     assert.ok(!text.includes('releases/latest'), name + ' contains releases/latest');
     assert.doesNotMatch(text, /\.apk\b/i, name + ' contains .apk');
     assert.ok(!text.includes('api.github.com'), name + ' contains api.github.com');
+    assert.ok(!text.includes('VeyvoUpdater'), name + ' contains the Android updater plugin name');
     assert.doesNotMatch(text, /^\s*\/\/\s*#(?:if|end)-channel/m, name + ' keeps a channel marker line');
     assert.doesNotThrow(() => new vm.Script(text, { filename: name }), name + ' is valid JS');
   }
@@ -318,6 +340,18 @@ test('sync-web --channel play: the www copy has no GitHub updater, still parses 
   assert.deepEqual([...P.util.HTTP_HOSTS], ['intervals.icu']);
   assert.equal(P.util.releaseInfo, undefined, 'the GitHub release parser is not in the Play build');
   assert.equal(P.util.RELEASES_LATEST_URL, undefined);
+  assert.equal(P.util.nextUpdateDelay, undefined, 'no update schedule either');
+  // even with an updater plugin in the shell the stripped copy has no way to reach it
+  const calls = [];
+  context.Capacitor.Plugins.VeyvoUpdater = new Proxy({}, { get: (target, name) => { calls.push(String(name)); return async () => ({}); } });
+  const again = P.create(vm.runInContext('globalThis', context));
+  assert.equal(again.updates.supported, false);
+  return Promise.all([P.updates.state(), again.updates.state(), again.updates.check({ manual: true })]).then(([a, b, c]) => {
+    assert.equal(a.mode, 'none');
+    assert.equal(b.mode, 'none');
+    assert.equal(c.unsupported, true);
+    assert.deepEqual(calls, [], 'VeyvoUpdater is never touched');
+  });
 });
 
 test('sync-web: github is the default and keeps the updater; VEYVO_CHANNEL works; bad input fails', (t) => {

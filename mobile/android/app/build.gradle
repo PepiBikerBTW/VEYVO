@@ -56,8 +56,33 @@ android {
             }
         }
     }
+    buildFeatures {
+        buildConfig true
+    }
+    // Two distribution channels with the same applicationId and signing key:
+    //   github  the APK on GitHub releases. It carries the app's own updater (src/github: the Java plugin
+    //           VeyvoUpdater with the REQUEST_INSTALL_PACKAGES and UPDATE_PACKAGES_WITHOUT_USER_ACTION
+    //           permissions, a status receiver and a job service).
+    //   play    the Google Play bundle: INTERNET only and no updater (src/play has an empty ChannelPlugins).
+    // The web assets must be synced for the same channel (`npm run sync` or `npm run sync:play` in mobile/);
+    // checkVeyvoWebChannel<Flavor> below fails the build otherwise.
+    flavorDimensions = ['channel']
+    productFlavors {
+        github {
+            dimension 'channel'
+        }
+        play {
+            dimension 'channel'
+        }
+    }
     buildTypes {
+        debug {
+            // The emulator test feed (mobile/scripts/update-test-server.mjs through `adb reverse`); the
+            // cleartext rule for it is in src/githubDebug. Release builds have no test origin.
+            buildConfigField 'String', 'UPDATE_TEST_ORIGIN', '"http://127.0.0.1:8787/"'
+        }
         release {
+            buildConfigField 'String', 'UPDATE_TEST_ORIGIN', 'null'
             if (veyvoKeystore) {
                 signingConfig signingConfigs.release
             }
@@ -65,6 +90,34 @@ android {
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
     }
+}
+
+// Web-channel guard: the copied web app (src/main/assets/public, written by `cap sync`) must be synced for
+// the flavor being built, so a Play bundle can never ship the GitHub updater's web code and a GitHub APK
+// never ships the stripped Play copy. It parses build-info.js like setBuildChannel in
+// mobile/scripts/sync-web.mjs: the one code line with `channel: '<value>'`, comment lines skipped.
+def veyvoBuildInfo = file('src/main/assets/public/src/build-info.js')
+['github', 'play'].each { flavor ->
+    def veyvoFlavor = flavor.capitalize()
+    def info = veyvoBuildInfo
+    def fix = flavor == 'play' ? 'npm run sync:play' : 'npm run sync'
+    def channelCheck = tasks.register("checkVeyvoWebChannel${veyvoFlavor}") {
+        doLast {
+            if (!info.exists()) {
+                throw new GradleException("Web assets are missing. Run `${fix}` in mobile/ first.")
+            }
+            def code = info.readLines().findAll { line ->
+                def t = line.trim()
+                !(t.startsWith('*') || t.startsWith('/*') || t.startsWith('//'))
+            }.join('\n')
+            def m = (code =~ /\bchannel\s*:\s*['"]([a-z]+)['"]/)
+            def got = m.find() ? m.group(1) : 'unknown'
+            if (got != flavor) {
+                throw new GradleException("The web assets are for the '${got}' channel, but this is the '${flavor}' build. Run `${fix}` in mobile/ first.")
+            }
+        }
+    }
+    tasks.matching { it.name ==~ /merge${veyvoFlavor}(Debug|Release)Assets/ }.configureEach { dependsOn channelCheck }
 }
 
 repositories {

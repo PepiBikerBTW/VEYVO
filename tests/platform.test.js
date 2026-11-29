@@ -27,7 +27,7 @@ test('loads in Node as the web adapter with the full VeyvoPlatform shape', async
     assert.equal(typeof Platform[name], 'function', name);
   }
   for (const [ns, methods] of Object.entries({
-    secrets: ['get', 'set', 'remove'], backup: ['snapshot', 'list', 'read'], updates: ['check', 'install', 'onStatus'],
+    secrets: ['get', 'set', 'remove'], backup: ['snapshot', 'list', 'read'], updates: ['check', 'install', 'state', 'setAuto', 'allowInstalls', 'setBusy', 'onStatus'],
     strava: ['status', 'connect', 'sync', 'disconnect', 'onEvent'], garmin: ['findDrives', 'copy'],
     watch: ['check', 'preview', 'schedule', 'listScheduled', 'clearScheduled'], health: ['isAvailable', 'requestAuthorization', 'importRuns']
   })) {
@@ -275,13 +275,39 @@ const RELEASE = {
   ]
 };
 
+const APK_SIZE = 6123456;
+const APK_DIGEST = 'sha256:' + '0123456789abcdef'.repeat(4);
+const NATIVE_RELEASE = {
+  tag_name: 'v0.4.1', draft: false, prerelease: false,
+  html_url: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.1',
+  published_at: '2026-12-01T18:00:00Z',
+  assets: [
+    { name: 'latest.yml', size: 400, browser_download_url: 'https://github.com/PepiBikerBTW/VEYVO/releases/download/v0.4.1/latest.yml' },
+    { name: 'VEYVO-Android-0.4.1.apk', size: APK_SIZE, digest: APK_DIGEST, browser_download_url: 'https://github.com/PepiBikerBTW/VEYVO/releases/download/v0.4.1/VEYVO-Android-0.4.1.apk' }
+  ]
+};
+
 test('releaseInfo picks the release .apk from the VEYVO repository', () => {
   assert.deepEqual(U.releaseInfo(RELEASE, '0.4.0'), {
     available: true, newer: true, version: '0.4.1',
     url: 'https://github.com/PepiBikerBTW/VEYVO/releases/download/v0.4.1/VEYVO-0.4.1.apk',
     pageUrl: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.1',
-    publishedAt: '2026-12-01T18:00:00Z'
+    publishedAt: '2026-12-01T18:00:00Z',
+    size: null, digest: null
   });
+  // the asset's size and digest go to the native updater (it re-checks both while downloading)
+  const withMeta = U.releaseInfo(NATIVE_RELEASE, '0.4.0');
+  assert.deepEqual(Object.keys(withMeta).sort(), ['available', 'digest', 'newer', 'pageUrl', 'publishedAt', 'size', 'url', 'version']);
+  assert.equal(withMeta.size, APK_SIZE);
+  assert.equal(withMeta.digest, APK_DIGEST);
+  const apk = NATIVE_RELEASE.assets[1];
+  const meta = asset => U.releaseInfo({ ...NATIVE_RELEASE, assets: [{ ...apk, ...asset }] }, '0.4.0');
+  for (const digest of ['sha256:' + 'A'.repeat(64), 'sha256:' + 'a'.repeat(63), 'sha1:' + 'a'.repeat(40), 'a'.repeat(64), '', null, 7]) {
+    assert.equal(meta({ digest }).digest, null, 'malformed digest ' + JSON.stringify(digest));
+  }
+  for (const size of [0, -1, 1.5, '6000000', NaN, Infinity, null]) assert.equal(meta({ size }).size, null, 'size ' + String(size));
+  assert.equal(meta({ size: 1 }).size, 1);
+  assert.deepEqual([U.releaseInfo(null, '0.4.0').size, U.releaseInfo(null, '0.4.0').digest], [null, null]);
   assert.equal(U.releaseInfo(RELEASE, '0.4.1').available, false, 'same version');
   assert.equal(U.releaseInfo(RELEASE, '0.5.0').newer, false);
   const noApk = U.releaseInfo({ ...RELEASE, assets: RELEASE.assets.slice(0, 1) }, '0.4.0');
@@ -546,6 +572,56 @@ test('desktop adapter turns IPC errors back into codes and hides Garmin off Wind
   assert.equal(await minimal.version().catch(e => e.code), 'unsupported');
 });
 
+test('desktop updates: check says whether it is manual, state() with its fallback, a boolean-only auto switch', async () => {
+  const fake = fakeDesktop({
+    updaterState: (...args) => { fake.calls.push(['updaterState', ...args]); return Promise.resolve({ auto: false, mode: 'portable', install: null, status: { type: 'newer', version: '0.4.2', portable: true } }); },
+    setAutoUpdate: (...args) => { fake.calls.push(['setAutoUpdate', ...args]); return Promise.resolve({ auto: args[0] }); }
+  });
+  const desktop = Platform.create({ veyvo: fake.veyvo });
+  assert.deepEqual(await desktop.updates.check(), { pending: true });
+  assert.deepEqual(await desktop.updates.check({ manual: true }), { pending: true });
+  await desktop.updates.check({ manual: 'yes' });
+  assert.deepEqual(fake.calls.filter(c => c[0] === 'checkForUpdates'), [['checkForUpdates', { manual: false }], ['checkForUpdates', { manual: true }], ['checkForUpdates', { manual: true }]]);
+  assert.deepEqual(await desktop.updates.state(), { auto: false, mode: 'portable', install: null, silentCapable: false, status: { type: 'newer', version: '0.4.2', portable: true } });
+  assert.deepEqual(await desktop.updates.setAuto(false), { auto: false });
+  for (const bad of ['false', 0, 1, null, undefined, {}]) await rejectsWith(desktop.updates.setAuto(bad), 'invalid_request');
+  assert.deepEqual(fake.calls.filter(c => c[0] === 'setAutoUpdate'), [['setAutoUpdate', false]], 'a non-boolean never reaches the bridge');
+  assert.deepEqual(await desktop.updates.allowInstalls(), { granted: false });
+  assert.equal(desktop.updates.setBusy(true), undefined);
+
+  // the 0.4 preload (no updaterState / setAutoUpdate): the installer's defaults
+  const old = Platform.create({ veyvo: fakeDesktop().veyvo });
+  const fallback = { auto: true, mode: 'desktop', install: 'restart', silentCapable: false, status: null };
+  assert.deepEqual(await old.updates.state(), fallback);
+  await rejectsWith(old.updates.setAuto(true), 'unsupported');
+  await rejectsWith(old.updates.setAuto('on'), 'invalid_request');
+  // a broken or odd answer from main never breaks Settings
+  const broken = Platform.create({ veyvo: fakeDesktop({ updaterState: () => Promise.reject(new Error('[failed] no window')) }).veyvo });
+  assert.deepEqual(await broken.updates.state(), fallback);
+  const odd = Platform.create({ veyvo: fakeDesktop({ updaterState: async () => ({ auto: 'yes', mode: 'tablet', status: 'ready' }) }).veyvo });
+  assert.deepEqual(await odd.updates.state(), fallback);
+  const dev = Platform.create({ veyvo: fakeDesktop({ updaterState: async () => ({ auto: true, mode: 'development', install: null, status: null }) }).veyvo });
+  assert.equal((await dev.updates.state()).mode, 'development');
+});
+
+test('unsupported updaters answer every method harmlessly', async () => {
+  const adapters = {
+    web: Platform.create({}),
+    'store desktop': Platform.create({ veyvo: fakeDesktop().veyvo, VEYVO_BUILD: { channel: 'play' } }),
+    'old desktop': Platform.create({ veyvo: { saveFile: async () => ({ saved: false }) } })
+  };
+  for (const [name, p] of Object.entries(adapters)) {
+    const u = p.updates;
+    assert.equal(u.supported, false, name);
+    assert.deepEqual(await u.state(), { auto: false, mode: 'none', install: null, silentCapable: false, status: null }, name);
+    await rejectsWith(u.setAuto(true), 'unsupported');
+    assert.deepEqual(await u.allowInstalls(), { granted: false }, name);
+    assert.equal(u.setBusy(true), undefined, name);
+    assert.equal((await u.check({ manual: true })).unsupported, true, name);
+    assert.equal(typeof u.onStatus(() => {}), 'function', name);
+  }
+});
+
 // ---------------------------------------------------------------- android adapter over fake Capacitor plugins
 
 function fakeAndroid(options = {}) {
@@ -590,8 +666,41 @@ function fakeAndroid(options = {}) {
       }
     }
   };
+  const updater = options.updater ? fakeUpdater(log, options.updater) : null;
+  if (updater) Plugins.VeyvoUpdater = updater.plugin;
   const win = { Capacitor: { isNativePlatform: () => true, getPlatform: () => 'android', Plugins } };
-  return { win, files, prefs, log, Plugins };
+  if (options.channel) win.VEYVO_BUILD = { channel: options.channel };
+  return { win, files, prefs, log, Plugins, updater, emit: updater ? updater.emit : null };
+}
+
+/**
+ * The app's own Android updater plugin (github flavor) as a recording fake: getState() answers `state`;
+ * download() rejects with { code: downloadError } or becomes ready (emitting 'ready' like the real plugin);
+ * install() rejects with installError. emit(event) sends a 'status' event to the listeners.
+ */
+function fakeUpdater(log, options) {
+  const listeners = [];
+  const st = Object.assign({ auto: true, phase: 'idle', version: null, install: 'confirm', silentCapable: true, transferred: 0, total: 0,
+    failed: null, sdk: 34, installedVersion: '0.4.0', installedCode: 40000 }, options.state || {});
+  const emit = event => listeners.slice().forEach(cb => cb(event));
+  const fail = code => Object.assign(new Error('stub ' + code), { code });
+  const plugin = {
+    async getState() { log.push(['VeyvoUpdater.getState']); return { ...st }; },
+    async setAuto(o) { log.push(['VeyvoUpdater.setAuto', o]); st.auto = o.enabled; return { ...st }; },
+    async setBusy(o) { log.push(['VeyvoUpdater.setBusy', o]); },
+    async download(o) {
+      log.push(['VeyvoUpdater.download', o]);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      if (options.downloadError) throw fail(options.downloadError);
+      Object.assign(st, { phase: 'ready', version: o.version, failed: null });
+      if (options.silentReady !== true) emit({ type: 'ready', version: o.version, install: st.install });
+      return { ...st };
+    },
+    async install(o) { log.push(['VeyvoUpdater.install', o]); if (options.installError) throw fail(options.installError); return { started: true }; },
+    async allowInstalls() { log.push(['VeyvoUpdater.allowInstalls']); return { granted: options.granted !== false, install: options.granted !== false ? 'silent' : 'needs-permission' }; },
+    async addListener(name, cb) { log.push(['VeyvoUpdater.addListener', name]); listeners.push(cb); return { remove: async () => {} }; }
+  };
+  return { plugin, st, emit, listeners };
 }
 
 test('android adapter: share sheet for files, CapacitorHttp with the allowlist, Preferences secrets', async () => {
@@ -711,6 +820,289 @@ test('android without optional plugins degrades instead of throwing at load', as
   assert.equal(android.updates.supported, false);
   assert.deepEqual(await android.saveFile({ name: 'plan.txt', data: 'x' }), { saved: true, shared: false, path: 'file:///data/DOCUMENTS/VEYVO/plan.txt' });
   await rejectsWith(android.http({ url: 'https://intervals.icu/' }), 'unsupported');
+});
+
+// ---------------------------------------------------------------- the Android updater plugin (github flavor)
+
+const nativeAndroid = (updater, extra = {}) => {
+  const fake = fakeAndroid({ version: '0.4.0', release: NATIVE_RELEASE, updater, ...extra });
+  return { fake, android: Platform.create(fake.win) };
+};
+const types = list => list.map(s => s.type);
+const calls = (fake, name) => fake.log.filter(e => e[0] === 'VeyvoUpdater.' + name);
+const releaseRequests = fake => fake.log.filter(e => e[0] === 'http' && e[2] === U.RELEASES_LATEST_URL);
+
+test('android updater: an automatic check with auto on downloads the release natively; checking only before the first answer', async () => {
+  const { fake, android } = nativeAndroid({});
+  assert.equal(android.updates.supported, true);
+  assert.equal(android.supports.updates, true);
+  assert.deepEqual(calls(fake, 'addListener'), [], 'the native listener attaches lazily');
+  const seen = [];
+  android.updates.onStatus(st => seen.push(st));
+  android.updates.onStatus(() => {});
+  assert.deepEqual(calls(fake, 'addListener'), [['VeyvoUpdater.addListener', 'status']], 'one native listener for every onStatus');
+  const info = await android.updates.check();
+  assert.equal(info.available, true);
+  assert.equal(info.error, undefined);
+  assert.equal(U.updateCheckCounts(info), true);
+  assert.deepEqual(calls(fake, 'download'), [['VeyvoUpdater.download', { version: '0.4.1', url: 'https://github.com/PepiBikerBTW/VEYVO/releases/download/v0.4.1/VEYVO-Android-0.4.1.apk', size: APK_SIZE, digest: APK_DIGEST }]]);
+  assert.deepEqual(types(seen).slice(0, 2), ['checking', 'available'], 'the first check says checking, then available');
+  assert.deepEqual(seen[1], { type: 'available', version: '0.4.1', manual: false, pageUrl: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.1' });
+  assert.deepEqual(types(seen).filter(x => x === 'ready'), ['ready'], 'ready once (from the plugin event, not repeated)');
+  assert.deepEqual(seen.at(-1), { type: 'ready', version: '0.4.1', install: 'confirm' });
+
+  // the second automatic check: no "checking", the ready download is announced again, nothing is fetched twice
+  seen.length = 0;
+  await android.updates.check();
+  assert.deepEqual(types(seen), ['ready']);
+  assert.equal(calls(fake, 'download').length, 1, 'same version already ready -> no second download');
+  assert.deepEqual(await android.updates.state(), { auto: true, mode: 'native', install: 'confirm', silentCapable: true, status: { type: 'ready', version: '0.4.1', install: 'confirm' } });
+
+  // a download that resolves without its event still ends in ready
+  const quiet = nativeAndroid({ silentReady: true });
+  const q = [];
+  quiet.android.updates.onStatus(st => q.push(st));
+  await quiet.android.updates.check();
+  assert.deepEqual(types(q), ['checking', 'available', 'ready']);
+});
+
+test('android updater: auto off waits for a tap; a manual check downloads anyway', async () => {
+  const { fake, android } = nativeAndroid({ state: { auto: false } });
+  const seen = [];
+  android.updates.onStatus(st => seen.push(st));
+  await android.updates.check();
+  assert.equal(calls(fake, 'download').length, 0, 'auto off: nothing downloads on its own');
+  assert.deepEqual(seen.at(-1), { type: 'available', version: '0.4.1', manual: true, pageUrl: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.1' });
+  assert.equal((await android.updates.state()).auto, false);
+  seen.length = 0;
+  await android.updates.check({ manual: true });
+  assert.deepEqual(types(seen).slice(0, 2), ['checking', 'available'], 'a manual check always says checking');
+  assert.equal(calls(fake, 'download').length, 1, 'manual check: downloads even with auto off');
+
+  // install() after an automatic auto-off check starts the download (the "Stáhnout a nainstalovat" step)
+  const tap = nativeAndroid({ state: { auto: false } });
+  await tap.android.updates.check();
+  await tap.android.updates.install();
+  assert.equal(calls(tap.fake, 'download').length, 1);
+  assert.equal(calls(tap.fake, 'install').length, 0, 'the download step does not install yet');
+  assert.equal((await tap.android.updates.state()).status.type, 'ready');
+  await tap.android.updates.install();
+  assert.deepEqual(calls(tap.fake, 'install'), [['VeyvoUpdater.install', { version: '0.4.1' }]]);
+  await rejectsWith(nativeAndroid({}).android.updates.install(), 'no_update');
+});
+
+test('android updater: a version that failed its checks is not fetched again on its own', async () => {
+  const failed = { version: '0.4.1', code: 'update_signature' };
+  const { fake, android } = nativeAndroid({ state: { failed } });
+  const seen = [];
+  android.updates.onStatus(st => seen.push(st));
+  const info = await android.updates.check();
+  assert.equal(calls(fake, 'download').length, 0, 'automatic check: no download');
+  assert.deepEqual(seen.at(-1), { type: 'error', code: 'update_signature', message: 'update_signature', stage: 'download', version: '0.4.1', manual: false, pageUrl: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.1' });
+  assert.equal(U.updateCheckCounts(info), true, 'the check itself answered');
+  await android.updates.check({ manual: true });
+  assert.equal(calls(fake, 'download').length, 1, 'a manual check tries again');
+  // an older failed version does not block a newer release
+  const older = nativeAndroid({ state: { failed: { version: '0.4.0', code: 'update_invalid' } } });
+  await older.android.updates.check();
+  assert.equal(calls(older.fake, 'download').length, 1);
+});
+
+test('android updater: a download rejection keeps its code and the check does not count', async () => {
+  const { fake, android } = nativeAndroid({ downloadError: 'update_signature' });
+  const seen = [];
+  android.updates.onStatus(st => seen.push(st));
+  const info = await android.updates.check();
+  assert.equal(info.error.code, 'update_signature');
+  assert.equal(U.updateCheckCounts(info), false);
+  assert.deepEqual([seen.at(-1).type, seen.at(-1).code, seen.at(-1).stage, seen.at(-1).manual, seen.at(-1).version], ['error', 'update_signature', 'download', false, '0.4.1']);
+  assert.ok(seen.at(-1).message.length <= 200 && !/\n/.test(seen.at(-1).message));
+  // install() on the remembered release rejects with the plugin's code
+  await rejectsWith(android.updates.install(), 'update_signature');
+  assert.equal(seen.at(-1).manual, true, 'a tapped download failure is a manual one');
+  assert.equal(calls(fake, 'download').length, 2);
+});
+
+test('android updater: install() says installing before it commits; a failed commit goes back to ready', async () => {
+  const { fake, android } = nativeAndroid({ state: { phase: 'ready', version: '0.4.1', install: 'silent' } });
+  const order = [];
+  android.updates.onStatus(st => order.push('status:' + st.type));
+  const push = fake.log.push.bind(fake.log);
+  fake.log.push = entry => { if (entry[0] === 'VeyvoUpdater.install') order.push('install'); return push(entry); };
+  await android.updates.install();
+  assert.deepEqual(order, ['status:installing', 'install']);
+  assert.deepEqual(calls(fake, 'install'), [['VeyvoUpdater.install', { version: '0.4.1' }]]);
+
+  const broken = nativeAndroid({ state: { phase: 'ready', version: '0.4.1', install: 'confirm' }, installError: 'update_failed' });
+  const seen = [];
+  broken.android.updates.onStatus(st => seen.push(st));
+  await rejectsWith(broken.android.updates.install(), 'update_failed');
+  assert.deepEqual(seen, [{ type: 'installing', version: '0.4.1' }, { type: 'ready', version: '0.4.1', install: 'confirm' }]);
+  // a file that failed its re-check before the commit is gone: the plugin sends error{stage:'install'}
+  // itself and the adapter must not bring back a 'ready' for it
+  for (const code of ['update_invalid', 'update_signature', 'update_not_newer']) {
+    const gone = nativeAndroid({ state: { phase: 'ready', version: '0.4.1', install: 'silent' }, installError: code });
+    const statuses = [];
+    gone.android.updates.onStatus(st => statuses.push(st));
+    await rejectsWith(gone.android.updates.install(), code);
+    assert.deepEqual(statuses, [{ type: 'installing', version: '0.4.1' }], code + ' leaves no ready behind');
+  }
+  // while downloading, install() waits for the plugin
+  const busy = nativeAndroid({ state: { phase: 'downloading', version: '0.4.1', transferred: 3, total: 6 } });
+  await busy.android.updates.install();
+  assert.equal(calls(busy.fake, 'install').length + calls(busy.fake, 'download').length, 0);
+  assert.deepEqual((await busy.android.updates.state()).status, { type: 'progress', version: '0.4.1', percent: 50, transferred: 3, total: 6 });
+});
+
+test('android updater: a confirm dialog left without an answer never leaves the update stuck in installing', async () => {
+  // native is still 'installing' (the session waits for the user, no status arrives) and says so
+  const left = nativeAndroid({ state: { phase: 'installing', version: '0.4.1', install: 'confirm', awaitingConfirm: true } });
+  assert.deepEqual((await left.android.updates.state()).status, { type: 'ready', version: '0.4.1', install: 'confirm' }, 'shown as ready: Install is offered again');
+  const seen = [];
+  left.android.updates.onStatus(st => seen.push(st));
+  // a check for the same version says ready, not installing
+  await left.android.updates.check();
+  assert.deepEqual(seen.at(-1), { type: 'ready', version: '0.4.1', install: 'confirm' });
+  assert.equal(calls(left.fake, 'download').length, 0);
+  // the tap goes to the plugin, which re-opens the dialog (before, install() returned without a call)
+  seen.length = 0;
+  await left.android.updates.install();
+  assert.deepEqual(calls(left.fake, 'install'), [['VeyvoUpdater.install', { version: '0.4.1' }]]);
+  assert.deepEqual(seen, [{ type: 'installing', version: '0.4.1' }]);
+  // a plain install in progress: the tap joins it (the plugin answers started), still one call per tap
+  const running = nativeAndroid({ state: { phase: 'installing', version: '0.4.1' } });
+  assert.deepEqual((await running.android.updates.state()).status, { type: 'installing', version: '0.4.1' });
+  await running.android.updates.install();
+  assert.deepEqual(calls(running.fake, 'install'), [['VeyvoUpdater.install', { version: '0.4.1' }]]);
+  // the plugin's 'ready' sent on resume (phase unchanged) maps to ready{confirm}
+  const resumed = [];
+  running.android.updates.onStatus(st => resumed.push(st));
+  await Promise.resolve();
+  running.fake.emit({ type: 'ready', version: '0.4.1', install: 'confirm' });
+  assert.deepEqual(resumed, [{ type: 'ready', version: '0.4.1', install: 'confirm' }]);
+  // a newer release found while a session is pending downloads (the plugin replaces the pending session)
+  const newer = nativeAndroid({ state: { phase: 'installing', version: '0.4.0', install: 'confirm', awaitingConfirm: true } });
+  await newer.android.updates.check({ manual: true });
+  assert.deepEqual(calls(newer.fake, 'download').map(c => c[1].version), ['0.4.1']);
+});
+
+test('android updater: every native event maps onto the shared status vocabulary', async () => {
+  const { fake, android } = nativeAndroid({});
+  const seen = [];
+  android.updates.onStatus(st => seen.push(st));
+  await Promise.resolve();
+  const rows = [
+    [{ type: 'progress', version: '0.4.1', percent: 40, transferred: 40, total: 100 }, { type: 'progress', version: '0.4.1', percent: 40, transferred: 40, total: 100 }],
+    [{ type: 'progress', version: '0.4.1', transferred: 1, total: 4 }, { type: 'progress', version: '0.4.1', percent: 25, transferred: 1, total: 4 }],
+    [{ type: 'ready', version: '0.4.1', install: 'silent' }, { type: 'ready', version: '0.4.1', install: 'silent' }],
+    [{ type: 'ready', version: '0.4.1', install: 'needs-permission' }, { type: 'ready', version: '0.4.1', install: 'needs-permission' }],
+    [{ type: 'ready', version: '0.4.1', install: 'confirm', error: { code: 'update_storage', message: 'ENOSPC\nstack' } }, { type: 'ready', version: '0.4.1', install: 'confirm', error: { code: 'update_storage', message: 'ENOSPC' } }],
+    [{ type: 'installing', version: '0.4.1' }, { type: 'installing', version: '0.4.1' }],
+    [{ type: 'confirming', version: '0.4.1' }, { type: 'installing', version: '0.4.1' }],
+    [{ type: 'declined', version: '0.4.1' }, { type: 'ready', version: '0.4.1', install: 'confirm', declined: true }],
+    [{ type: 'error', version: '0.4.1', code: 'update_signature', message: 'CONFLICT', stage: 'install' }, { type: 'error', code: 'update_signature', message: 'CONFLICT', stage: 'install', version: '0.4.1', manual: true }],
+    [{ type: 'error', version: '0.4.1', code: 'Bad Code!', message: '' }, { type: 'error', code: 'update_failed', message: 'update_failed', stage: 'install', version: '0.4.1', manual: true }]
+  ];
+  for (const [event, status] of rows) {
+    seen.length = 0;
+    fake.emit(event);
+    assert.deepEqual(seen, [status], event.type + ' ' + JSON.stringify(event));
+  }
+  seen.length = 0;
+  for (const junk of [null, 'ready', { type: 'restart' }, { version: '0.4.1' }]) fake.emit(junk);
+  assert.deepEqual(seen, [], 'unknown events are dropped');
+});
+
+test('android updater: overlapping checks make one request; a manual one joins and upgrades it', async () => {
+  const { fake, android } = nativeAndroid({ state: { auto: false } });
+  const seen = [];
+  android.updates.onStatus(st => seen.push(st));
+  const a = android.updates.check();
+  const b = android.updates.check();
+  const c = android.updates.check({ manual: true });
+  const [x, y, z] = await Promise.all([a, b, c]);
+  assert.equal(releaseRequests(fake).length, 1, 'one HTTP request');
+  assert.ok(x === y && y === z, 'every caller gets the same answer');
+  assert.equal(calls(fake, 'download').length, 1, 'the joined manual check made it download despite auto off');
+  // the same guard in the browser fallback
+  const plain = fakeAndroid({ version: '0.4.0' });
+  const browser = Platform.create(plain.win);
+  await Promise.all([browser.updates.check(), browser.updates.check()]);
+  assert.equal(releaseRequests(plain).length, 1);
+});
+
+test('android updater: setAuto, allowInstalls and setBusy go to the plugin; bad input never does', async () => {
+  const { fake, android } = nativeAndroid({});
+  assert.deepEqual(await android.updates.setAuto(false), { auto: false });
+  assert.deepEqual(calls(fake, 'setAuto'), [['VeyvoUpdater.setAuto', { enabled: false }]]);
+  for (const bad of ['false', 1, null, undefined]) await rejectsWith(android.updates.setAuto(bad), 'invalid_request');
+  assert.equal(calls(fake, 'setAuto').length, 1);
+  assert.deepEqual(await android.updates.allowInstalls(), { granted: true });
+  android.updates.setBusy(1);
+  android.updates.setBusy(false);
+  await Promise.resolve();
+  assert.deepEqual(calls(fake, 'setBusy'), [['VeyvoUpdater.setBusy', { busy: true }], ['VeyvoUpdater.setBusy', { busy: false }]]);
+  // a plugin that fails getState(): state() still answers, check() still works
+  const broken = nativeAndroid({});
+  broken.fake.Plugins.VeyvoUpdater.getState = async () => { throw new Error('bridge gone'); };
+  assert.deepEqual(await broken.android.updates.state(), { auto: true, mode: 'native', install: 'confirm', silentCapable: false, status: null });
+  assert.equal((await broken.android.updates.check()).available, true);
+});
+
+test('android without the updater plugin keeps the browser path: state() says browser, no auto switch', async () => {
+  const android = Platform.create(fakeAndroid({ version: '0.4.0' }).win);
+  assert.deepEqual(await android.updates.state(), { auto: false, mode: 'browser', install: null, silentCapable: false, status: null });
+  await rejectsWith(android.updates.setAuto(true), 'unsupported');
+  assert.deepEqual(await android.updates.allowInstalls(), { granted: false });
+  await android.updates.check();
+  const st = await android.updates.state();
+  assert.deepEqual([st.status.type, st.status.manual, st.status.url], ['available', true, 'https://github.com/PepiBikerBTW/VEYVO/releases/download/v0.4.1/VEYVO-0.4.1.apk']);
+  // 403 and 429 are rate limits, not "offline"
+  for (const status of [403, 429]) {
+    const fake = fakeAndroid({ version: '0.4.0' });
+    fake.Plugins.CapacitorHttp.request = async () => ({ status, headers: {}, data: { message: 'API rate limit exceeded' } });
+    const p = Platform.create(fake.win);
+    const seen = [];
+    p.updates.onStatus(x => seen.push(x));
+    const info = await p.updates.check({ manual: true });
+    assert.equal(info.error.code, 'rate_limited', String(status));
+    assert.deepEqual([seen.at(-1).code, seen.at(-1).stage, seen.at(-1).manual], ['rate_limited', 'check', true]);
+  }
+});
+
+test('update schedule: nextUpdateDelay and updateDue', () => {
+  const T = U.UPDATE_TIMING;
+  const H = 3600e3, M = 60e3;
+  assert.deepEqual({ ...T, retryMs: [...T.retryMs] }, { everyMs: 4 * H, jitterMs: 10 * M, retryMs: [15 * M, 30 * M, 60 * M, 120 * M], newerMs: 20 * M, rateLimitMinMs: 60 * M, resumeGapMs: H, resumeDelayMs: 30e3, firstCheckMs: 5000, flushMarginMs: 10000 });
+  assert.ok(Object.isFrozen(T));
+  const d = (result, failures, random) => U.nextUpdateDelay({ result, failures, random });
+  for (const [args, want] of [
+    [['ok', 0, 0.5], 4 * H], [['ok', 0, 0], 4 * H - 10 * M], [['ok', 3, 1], 4 * H + 10 * M],
+    [['newer', 0, 0.5], 20 * M], [['not_published', 2, 0.5], 20 * M], [['rate_limited', 4, 0.5], 60 * M],
+    [['error', 1, 0.5], 15 * M], [['error', 2, 0.5], 30 * M], [['error', 3, 0.5], 60 * M], [['error', 4, 0.5], 120 * M],
+    [['error', 5, 0.5], 4 * H], [['error', 0, 0.5], 4 * H], [['weird', 1, 0.5], 4 * H]
+  ]) assert.equal(d(...args), want, JSON.stringify(args));
+  for (let i = 0; i < 20; i++) { const v = d('ok', 0); assert.ok(v >= 4 * H - 10 * M && v <= 4 * H + 10 * M, 'jitter within 10 min'); }
+  assert.equal(U.nextUpdateDelay(null), 4 * H);
+  const now = Date.parse('2026-11-27T10:00:00Z');
+  for (const [next, want] of [[NaN, true], [undefined, true], [null, true], ['5', true], [Infinity, true], [now - 1, true], [now, true],
+    [now + 1, false], [now + 4 * H, false], [now + 24 * H, false], [now + 24 * H + 1, true]]) {
+    assert.equal(U.updateDue({ next, now }), want, String(next === undefined ? 'undefined' : next - now));
+  }
+});
+
+test('update error texts exist in Czech and English and name no platform a store build hides', () => {
+  const codes = ['update_download', 'update_invalid', 'update_signature', 'update_not_newer', 'update_storage', 'update_blocked',
+    'update_permission', 'update_failed', 'not_published', 'rate_limited', 'network', 'timeout', 'no_update', 'unsupported', 'invalid_request', 'failed'];
+  for (const locale of ['cs', 'en']) {
+    for (const code of codes) {
+      const text = Platform.MESSAGES[locale].error[code];
+      assert.equal(typeof text, 'string', locale + ' ' + code);
+      assert.doesNotMatch(text, /Windows|\bAPK\b|GitHub/i, locale + ' ' + code);
+    }
+  }
+  assert.match(Platform.MESSAGES.cs.error.update_signature, /podepsaná stejně/);
+  assert.match(Platform.MESSAGES.en.error.rate_limited, /refused another check/);
 });
 
 // ---------------------------------------------------------------- preload and main stay in sync

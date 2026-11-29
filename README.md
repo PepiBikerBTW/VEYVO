@@ -10,15 +10,21 @@ VEYVO is a running journal for Windows and Android, in Czech and English. Log ea
 - **Před během (pre-run):** source-based nutrition and preparation timeline, carb calculator, checklist and notes.
 - **Do hodinek (send to watch):** Garmin `.fit` (USB), Apple Watch `.workout` (via iPhone), COROS / Suunto / Huawei / Amazfit / wireless Garmin via intervals.icu, Zwift / TrainingPeaks `.zwo`, and text for everything else.
 - **Data:** stored locally on the device, automatic daily backups on Windows, export/import of backup files, optional Strava import (Windows).
+- **Updates:** the Windows app and the Android APK from GitHub look for a new version every 4 hours. They download and install it on their own, or only report it when automatic updates are off (Settings › Aktualizace). The portable Windows app only reports a new version. The Google Play and App Store versions update through the store.
 
 ## Development
 
 - `npm test` runs the unit tests (Node 22+).
 - `npm run test:ui` runs the Electron UI tests.
 - `npm start` starts the Windows app; `npm run build` creates the Windows installer and portable app.
-- Android: `cd mobile && npm ci && npm run build:debug` builds a debug APK (Java 21 and the Android SDK required). Release signing reads `VEYVO_KEYSTORE_PATH`, `VEYVO_KEYSTORE_PASSWORD`, `VEYVO_KEY_ALIAS` and `VEYVO_KEY_PASSWORD` from the environment.
-  - `npm run build:github:apk` builds the GitHub APK (`github` channel, with the GitHub self-updater).
-  - `npm run build:play:aab` builds the Google Play bundle (`play` channel: no self-updater, no GitHub calls, no Strava) at `mobile/android/app/build/outputs/bundle/release/app-release.aab`. A repeat Play upload of the same version needs `VEYVO_BUILD_NUMBER=1`, `2`, … (versionCode = major·1000000 + minor·10000 + patch·100 + build). See [build channels](docs/architecture.md#build-channels).
+- Android: `cd mobile && npm ci && npm run build:debug` builds a debug APK of the `github` flavor at `mobile/android/app/build/outputs/apk/github/debug/app-github-debug.apk` (Java 21 and the Android SDK required). Release signing reads `VEYVO_KEYSTORE_PATH`, `VEYVO_KEYSTORE_PASSWORD`, `VEYVO_KEY_ALIAS` and `VEYVO_KEY_PASSWORD` from the environment.
+  - The Android project has two product flavors. `github` is the APK on GitHub releases, with the app's own updater. `play` is the Google Play bundle, with no updater, no GitHub calls and no Strava. The web assets must be synced for the same channel (`npm run sync` or `npm run sync:play`); the Gradle build stops otherwise.
+  - `npm run build:github:apk` (same as `build:release`) builds the GitHub APK at `mobile/android/app/build/outputs/apk/github/release/app-github-release.apk`.
+  - `npm run build:play:aab` builds the Google Play bundle at `mobile/android/app/build/outputs/bundle/playRelease/app-play-release.aab`. `npm run build:play:debug` builds a debug Play APK. A repeat Play upload of the same version needs `VEYVO_BUILD_NUMBER=1`, `2`, … (versionCode = major·1000000 + minor·10000 + patch·100 + build). See [build channels](docs/architecture.md#build-channels).
+  - Android Studio: pick the `githubDebug` build variant. On a device or emulator: `npx cap run android --flavor github`. A plain `assembleDebug` builds both flavors and fails on purpose at the channel check.
+  - `npm run test:android` runs the JVM tests of the updater's rules (`testGithubDebugUnitTest`).
+  - `bash mobile/scripts/check-android-build.sh <github-apk|play-apk|play-aab> <file> [--release] [--pin <file>]` checks a built artifact: permissions, the synced channel, the updater classes and, with `--pin`, the release certificate. CI and [docs/releasing.md](docs/releasing.md) run it before any upload.
+- Releases: [docs/releasing.md](docs/releasing.md).
 
 Architecture: [docs/architecture.md](docs/architecture.md) and [docs/ui-architecture.md](docs/ui-architecture.md).
 

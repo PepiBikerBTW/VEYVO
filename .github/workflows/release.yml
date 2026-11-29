@@ -8,6 +8,16 @@ on:
 permissions:
   contents: write
 
+concurrency: release-${{ github.ref }}
+
+env:
+  GH_REPO: ${{ github.repository }}
+
+# The release is created as a draft and published only when both update feeds are complete: latest.yml for
+# the Windows app and VEYVO-Android-<version>.apk for the Android app. Installed apps see a release only once
+# it is published, so they never find a version whose file is still missing. While CI has no Android signing
+# secrets, the APK is built, checked and uploaded by hand and the draft is published by hand
+# (docs/releasing.md).
 jobs:
   version-guard:
     runs-on: ubuntu-latest
@@ -22,9 +32,32 @@ jobs:
             exit 1
           fi
 
-  windows:
+  create-release:
     needs: version-guard
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # A published release is never rebuilt: its files are what phones and PCs already verify (a re-run of
+      # all jobs would replace them with new builds and new digests). windows, android and publish need this
+      # job, so they are skipped; play-bundle needs only version-guard and still runs.
+      - name: Create the draft release
+        shell: bash
+        run: |
+          if draft="$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft 2>/dev/null)"; then
+            if [ "$draft" != "true" ]; then
+              echo "::error::${GITHUB_REF_NAME} is already published; its files are never replaced. Release a new patch version (docs/releasing.md)." >&2
+              exit 1
+            fi
+          else
+            gh release create "$GITHUB_REF_NAME" --draft --verify-tag --title "VEYVO ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+
+  windows:
+    needs: create-release
     runs-on: windows-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,18 +68,16 @@ jobs:
       - run: npm test
       - run: npm run test:ui
       - run: npm run build -- --publish never
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            release/*.exe
-            release/*.blockmap
-            release/latest.yml
+      - name: Upload the Windows files to the draft
+        shell: bash
+        run: gh release upload "$GITHUB_REF_NAME" release/*.exe release/*.blockmap release/latest.yml --clobber
 
   android:
-    needs: version-guard
+    needs: create-release
     runs-on: ubuntu-latest
     env:
       HAS_SIGNING_KEY: ${{ secrets.VEYVO_ANDROID_KEYSTORE_BASE64 != '' }}
+      GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -58,7 +89,7 @@ jobs:
           java-version: 21
       - name: Skip unsigned release
         if: env.HAS_SIGNING_KEY != 'true'
-        run: echo "::warning::VEYVO_ANDROID_KEYSTORE_BASE64 secret is not set, so no Android APK is attached to this release."
+        run: echo "::warning::VEYVO_ANDROID_KEYSTORE_BASE64 secret is not set, so no Android APK is attached to this release. Build, check and upload it by hand (docs/releasing.md)."
       - name: Install mobile dependencies
         if: env.HAS_SIGNING_KEY == 'true'
         working-directory: mobile
@@ -76,15 +107,25 @@ jobs:
           export VEYVO_KEYSTORE_PATH="$RUNNER_TEMP/veyvo-release.jks"
           npm run sync
           cd android
-          chmod +x gradlew && ./gradlew assembleRelease --no-daemon
+          chmod +x gradlew && ./gradlew assembleGithubRelease --no-daemon
+          rm -f "$RUNNER_TEMP/veyvo-release.jks"
           version="$(node -p "require('../../package.json').version")"
-          cp app/build/outputs/apk/release/app-release.apk "../../VEYVO-Android-${version}.apk"
-      - uses: softprops/action-gh-release@v2
+          cp app/build/outputs/apk/github/release/app-github-release.apk "../../VEYVO-Android-${version}.apk"
+      # Installed apps accept an update only from the key in the pin file, so a wrong key never gets uploaded.
+      - name: Check the APK
         if: env.HAS_SIGNING_KEY == 'true'
-        with:
-          files: VEYVO-Android-*.apk
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          bash mobile/scripts/check-android-build.sh github-apk "VEYVO-Android-${version}.apk" --release --pin mobile/android/veyvo-update-cert.sha256
+      - name: Upload the APK to the draft
+        if: env.HAS_SIGNING_KEY == 'true'
+        shell: bash
+        run: |
+          version="$(node -p "require('./package.json').version")"
+          gh release upload "$GITHUB_REF_NAME" "VEYVO-Android-${version}.apk" --clobber
 
-  # Google Play: the 'play' channel (no GitHub updater, no Strava; see src/build-info.js) as an app
+  # Google Play: the 'play' flavor and channel (no updater, no Strava; see src/build-info.js) as an app
   # bundle signed with the upload key. It is kept as a workflow artifact for a manual upload in Play
   # Console and is never attached to the public GitHub release.
   play-bundle:
@@ -124,10 +165,11 @@ jobs:
           export VEYVO_KEYSTORE_PATH="$RUNNER_TEMP/veyvo-upload.jks"
           npm run sync:play
           cd android
-          chmod +x gradlew && ./gradlew bundleRelease --no-daemon
+          chmod +x gradlew && ./gradlew bundlePlayRelease --no-daemon
           rm -f "$RUNNER_TEMP/veyvo-upload.jks"
-          aab=app/build/outputs/bundle/release/app-release.aab
+          aab=app/build/outputs/bundle/playRelease/app-play-release.aab
           keytool -printcert -jarfile "$aab" | grep -q "SHA256:" || { echo "::error::$aab is not signed" >&2; exit 1; }
+          bash ../scripts/check-android-build.sh play-aab "$aab"
           version="$(node -p "require('../../package.json').version")"
           mkdir -p "$RUNNER_TEMP/play"
           cp "$aab" "$RUNNER_TEMP/play/VEYVO-Play-${version}.aab"
@@ -138,3 +180,45 @@ jobs:
           path: ${{ runner.temp }}/play/*.aab
           if-no-files-found: error
           retention-days: 30
+
+  # Publishes the draft only when both update feeds are in it. Otherwise the draft stays (Windows users and
+  # Android phones keep seeing the previous release) and the summary lists the manual Android steps.
+  publish:
+    needs: [windows, android]
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Publish the release when latest.yml and the APK are attached
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          apk="VEYVO-Android-${version}.apk"
+          assets="$(gh release view "$GITHUB_REF_NAME" --json assets --jq '.assets[].name')"
+          has() { printf '%s\n' "$assets" | grep -cxF "$1" || true; }
+          if [ "$(has latest.yml)" -gt 0 ] && [ "$(has "$apk")" -gt 0 ]; then
+            gh release edit "$GITHUB_REF_NAME" --draft=false --latest
+            echo "Published ${GITHUB_REF_NAME} with latest.yml and ${apk}."
+            exit 0
+          fi
+          echo "::notice::${GITHUB_REF_NAME} stays a draft until latest.yml and ${apk} are attached (docs/releasing.md)."
+          echo "::notice::1. set -a; . ~/.veyvo-keys/signing.env; set +a; cd mobile && npm run build:github:apk && mkdir -p ../release && cp android/app/build/outputs/apk/github/release/app-github-release.apk ../release/${apk} && bash scripts/check-android-build.sh github-apk ../release/${apk} --release --pin android/veyvo-update-cert.sha256"
+          echo "::notice::2. gh release upload ${GITHUB_REF_NAME} ../release/${apk} --clobber"
+          echo "::notice::3. gh release edit ${GITHUB_REF_NAME} --draft=false --latest"
+          {
+            echo "### ${GITHUB_REF_NAME} is still a draft"
+            echo
+            echo "Attached: $(printf '%s' "$assets" | tr '\n' ' ')"
+            echo
+            echo "Build, check and upload the Android APK on the computer that holds the release key, then publish:"
+            echo
+            echo '```'
+            echo "set -a; . ~/.veyvo-keys/signing.env; set +a"
+            echo "cd mobile && npm run build:github:apk"
+            echo "mkdir -p ../release"
+            echo "cp android/app/build/outputs/apk/github/release/app-github-release.apk ../release/${apk}"
+            echo "bash scripts/check-android-build.sh github-apk ../release/${apk} --release --pin android/veyvo-update-cert.sha256"
+            echo "gh release upload ${GITHUB_REF_NAME} ../release/${apk} --clobber"
+            echo "gh release edit ${GITHUB_REF_NAME} --draft=false --latest"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

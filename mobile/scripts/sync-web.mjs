@@ -13,7 +13,10 @@
 //      unless <list> names the channel, so the store builds do not even contain the GitHub self-updater.
 // The 'github' channel copies src/ unchanged.
 // A store build fails (exit 1) when its JS still contains the GitHub updater ('api.github.com',
-// 'releases/latest', '.apk') or when www/src/index.html does not load build-info.js first.
+// 'releases/latest', '.apk', or the name of the Android updater plugin of the github flavor) or when
+// www/src/index.html does not load build-info.js first. The Android flavor must match the synced channel:
+// mobile/android/app/build.gradle (checkVeyvoWebChannel<Flavor>) fails a github build of a play copy and
+// the other way round.
 // --out <dir> syncs into another folder instead of www/ (tests); it only replaces an empty folder or
 // an earlier sync output.
 import { cpSync, rmSync, mkdirSync, writeFileSync, readFileSync, readdirSync, existsSync, realpathSync } from 'node:fs';
@@ -28,7 +31,7 @@ const root = join(here, '..', '..');
 let www = join(here, '..', 'www');
 let outDir = null;
 // What a store build must not contain anywhere in its JS (Play Device and Network Abuse policy).
-export const STORE_FORBIDDEN = [/api\.github\.com/, /releases\/latest/, /\.apk\b/i];
+export const STORE_FORBIDDEN = [/api\.github\.com/, /releases\/latest/, /\.apk\b/i, /VeyvoUpdater/];
 
 function fail(message) {
   console.error('sync-web: ' + message);

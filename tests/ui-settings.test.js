@@ -159,9 +159,47 @@ test('updater view states and Strava re-sign-in detection', () => {
   I18n.setLocale('cs');
   assert.match(UI.app.t('settings.updates.state.newer', { version: '0.4.1' }), /0\.4\.1/);
   assert.ok(I18n.has('settings.updates.state.newerText') && I18n.has('settings.updates.badge.newer'));
+  // what a status says about installing and failing
+  const ready = S.updateView({ type: 'ready', version: '0.5.1', install: 'needs-permission', declined: true, error: { code: 'update_storage', message: 'ENOSPC' } }, true);
+  assert.deepEqual([ready.key, ready.install, ready.declined, ready.error], ['ready', 'needs-permission', true, { code: 'update_storage', message: 'ENOSPC' }]);
+  const plain = S.updateView({ type: 'ready', version: '0.5.1' }, true);
+  assert.deepEqual([plain.install, plain.declined, plain.error, plain.portable, plain.code, plain.stage, plain.manual], [null, false, null, false, null, null, false]);
+  assert.equal(S.updateView({ type: 'ready', install: 'later' }, true).install, null, 'unknown install modes are dropped');
+  const failed = S.updateView({ type: 'error', code: 'update_signature', message: 'x', stage: 'download', manual: true, version: '0.5.1' }, true);
+  assert.deepEqual([failed.key, failed.code, failed.stage, failed.manual], ['error', 'update_signature', 'download', true]);
+  assert.equal(S.updateView({ type: 'error', stage: 'later' }, true).stage, null);
+  const installing = S.updateView({ type: 'installing', version: '0.5.1' }, true);
+  assert.deepEqual([installing.key, installing.version], ['installing', '0.5.1']);
+  assert.equal(S.updateView({ type: 'newer', version: '0.5.1', pageUrl: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.5.1', portable: true }, true).portable, true);
+  for (const type of ['confirming', 'declined', 'restart', 'unknown']) assert.equal(S.updateView({ type }, true).key, 'error', type + ' is not a status');
+  for (const locale of ['cs', 'en']) {
+    for (const key of ['auto', 'autoSubDesktop', 'autoSubAndroid', 'autoSubAndroidConfirm', 'autoOff', 'downloadInstall', 'install', 'howBrowser', 'howPortable', 'badge.installing',
+      'state.availableBrowser', 'state.availableManual', 'state.readyTextAuto', 'state.readyAuto', 'state.readyNow', 'state.readyTap', 'state.readyPermission',
+      'state.declined', 'state.installing', 'state.installingText', 'state.failed', 'state.newerTextPortable']) {
+      assert.ok(I18n.has('settings.updates.' + key, locale), locale + ' settings.updates.' + key);
+    }
+    for (const key of ['downloadInstall', 'readyAuto', 'readyTap', 'install', 'installing', 'updated', 'released', 'openRelease', 'permission.title', 'permission.body',
+      'permission.bodyConfirm', 'permission.open', 'permission.later', 'permission.missing']) {
+      assert.ok(I18n.has('ui.updates.' + key, locale), locale + ' ui.updates.' + key);
+    }
+    // the explainer for Android 8-11 keeps the first two sentences and only changes the promise
+    const body = I18n.t('ui.updates.permission.body', null, locale), confirmBody = I18n.t('ui.updates.permission.bodyConfirm', null, locale);
+    const two = text => text.split(/(?<=\.) /).slice(0, 2).join(' ');
+    assert.equal(two(confirmBody), two(body), locale);
+    assert.notEqual(confirmBody, body);
+  }
+  assert.match(UI.app.t('settings.updates.state.installing', { version: '0.5.1' }), /0\.5\.1/);
+  assert.deepEqual(I18n.audit('ui'), { missing: { cs: [], en: [] }, incompletePlurals: [], placeholderMismatch: [] });
   assert.equal(S.isReauthError('Synchronizace Stravy selhala (401).'), true);
   assert.equal(S.isReauthError('Authorization Error'), true);
   assert.equal(S.isReauthError('Nepodařilo se připojit.'), false);
+});
+
+test('Android update checks: the 30-minute timer checks only while the app is on screen', () => {
+  // Capacitor keeps WebView timers running in the background; a due check there would download ~6 MB
+  const source = require('node:fs').readFileSync(require('node:path').join(__dirname, '..', 'src', 'ui', 'app.js'), 'utf8');
+  assert.match(source, /updateTimer = setInterval\(\(\) => \{ if \(!doc\.hidden\) maybeCheckUpdates\(\); \}, UPDATE_FOREGROUND_MS\);/);
+  assert.doesNotMatch(source, /setInterval\(maybeCheckUpdates/);
 });
 
 test('Czech typography in settings texts: units and one-letter words stay bound', () => {

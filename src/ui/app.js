@@ -16,7 +16,9 @@
  *   app.confirm({ title, body, confirmLabel, danger }) -> Promise<boolean>
  *   app.setTheme('dark' | 'light'), app.setLanguage('cs' | 'en'), app.t(key, params)
  *   app.strava.{ supported, status(), sync({ manual }), connect(secret), disconnect(), refresh() }
- *   app.updates.{ supported, status(), check(), install() }
+ *   app.updates.{ supported, status(), auto, mode, installMode, silentCapable, check(), install(), setAuto(on) }
+ *                                                 install() is the next step: download a found version, ask for
+ *                                                 the Android install permission once, install a ready one
  *   app.build                                     { channel: 'github' | 'play' | 'appstore', store } (VeyvoPlatform.build)
  *   app.on('state' | 'navigate' | 'today' | 'theme' | 'language' | 'strava' | 'updates' | 'backup' | 'dialog' | 'ready', cb) -> off
  */
@@ -66,7 +68,23 @@
         ready: 'Verze {version} je stažená a připravená.',
         restart: 'Restartovat',
         available: 'Je dostupná nová verze {version}.',
-        download: 'Stáhnout'
+        download: 'Stáhnout',
+        downloadInstall: 'Stáhnout a nainstalovat',
+        readyAuto: 'Verze {version} je připravená. Nainstaluje se sama, až VEYVO na chvíli opustíš.',
+        readyTap: 'Verze {version} je připravená k instalaci.',
+        install: 'Nainstalovat',
+        installing: 'Instaluji verzi {version}. VEYVO se za chvíli zavře, pak ho znovu otevři.',
+        updated: 'Aktualizováno na verzi {version}.',
+        released: 'Vyšla verze {version}.',
+        openRelease: 'Otevřít vydání',
+        permission: {
+          title: 'Povol instalaci aktualizací',
+          body: 'Android se jednou zeptá, jestli VEYVO smí instalovat aplikace. V nastavení, které se otevře, zapni povolení pro VEYVO a vrať se zpět. Další verze se pak nainstalují samy.',
+          bodyConfirm: 'Android se jednou zeptá, jestli VEYVO smí instalovat aplikace. V nastavení, které se otevře, zapni povolení pro VEYVO a vrať se zpět. Každou další verzi pak jen potvrdíš.',
+          open: 'Otevřít nastavení',
+          later: 'Teď ne',
+          missing: 'Bez povolení se aktualizace nenainstaluje. Najdeš ji v Nastavení › Aktualizace.'
+        }
       },
       backup: { failed: 'Denní zálohu se nepodařilo uložit: {message}' },
       boot: {
@@ -120,7 +138,23 @@
         ready: 'Version {version} is downloaded and ready.',
         restart: 'Restart',
         available: 'Version {version} is available.',
-        download: 'Download'
+        download: 'Download',
+        downloadInstall: 'Download and install',
+        readyAuto: 'Version {version} is ready. It installs on its own once you leave VEYVO for a while.',
+        readyTap: 'Version {version} is ready to install.',
+        install: 'Install',
+        installing: 'Installing version {version}. VEYVO closes in a moment; open it again afterwards.',
+        updated: 'Updated to version {version}.',
+        released: 'Version {version} is out.',
+        openRelease: 'Open the release',
+        permission: {
+          title: 'Allow updates to install',
+          body: 'Android asks once whether VEYVO may install apps. In the settings that open next, turn on the permission for VEYVO and come back. Later versions then install on their own.',
+          bodyConfirm: 'Android asks once whether VEYVO may install apps. In the settings that open next, turn on the permission for VEYVO and come back. After that you only confirm each new version.',
+          open: 'Open settings',
+          later: 'Not now',
+          missing: 'Without the permission the update cannot install. You will find it in Settings › Updates.'
+        }
       },
       backup: { failed: 'The daily backup could not be saved: {message}' },
       boot: {
@@ -155,6 +189,7 @@
   let derivedCache = null;
   let loadReport = null;
   let midnightTimer = null;
+  let lastSaveAt = 0;         // Date.now() of the last successful Store.save (an Android install waits for the flush)
   const pages = new Map();
   const dialogDefs = new Map();
   const componentDefs = new Map();
@@ -173,6 +208,7 @@
   })();
   function readLS(key) { try { return storage.getItem(key); } catch (e) { return null; } }
   function writeLS(key, value) { try { storage.setItem(key, value); } catch (e) { /* storage full: not critical here */ } }
+  function removeLS(key) { try { storage.removeItem(key); } catch (e) { /* storage unavailable */ } }
 
   function emit(type, detail) {
     (listeners.get(type) || []).slice().forEach(cb => { try { cb(detail); } catch (err) { console.error('VeyvoUI.app listener', type, err); } });
@@ -209,7 +245,7 @@
     midnightTimer = setTimeout(checkToday, Math.min(next - now, 2147483000));
   }
   function checkToday() {
-    if (ready) dailyUpdateCheck();
+    if (ready) maybeCheckUpdates();
     const key = computeToday();
     if (key !== todayKey) {
       todayKey = key;
@@ -359,6 +395,7 @@
       return { ok: false, error: 'derive-failed' };
     }
     const saved = Store.save(storage, next);
+    if (saved.ok) lastSaveAt = Date.now();
     if (!saved.ok) {
       // Nothing was written: keep the stored state, show only the error (no success or Undo toast),
       // and let the caller keep its form open so a retry cannot add the change twice.
@@ -628,8 +665,9 @@
   // ================================================================ dialogs
   /**
    * create({ title, eyebrow, body, actions, size: 'sm'|'md'|'lg', kind: 'modal'|'sheet', className,
-   *          dismissible = true, initialFocus, onClose(result), beforeClose(result) -> false to keep open })
-   * -> handle { el, panel, head, body, foot, titleEl, close(result), setTitle(text), setBusy(bool), isOpen() }
+   *          dismissible = true, initialFocus, onClose(result), beforeClose(result) -> false to keep open,
+   *          isBusy() -> true while it holds unsaved input (an Android update then waits) })
+   * -> handle { el, panel, head, body, foot, titleEl, close(result), setTitle(text), setBusy(bool), isOpen(), isBusy() }
    * Native <dialog>.showModal(): page inert, Esc closes, focus returns to the opener. Desktop: centred
    * modal or right side sheet. Phone (<= 760 px): bottom sheet (sheets are full height).
    */
@@ -651,6 +689,10 @@
     const handle = {
       el, panel, head, body, foot, titleEl,
       isOpen: () => !closed,
+      isBusy() {
+        if (closed || typeof o.isBusy !== 'function') return false;
+        try { return !!o.isBusy(); } catch (err) { return false; }
+      },
       setTitle(text) { titleEl.textContent = text; },
       setBusy(busy) { panel.setAttribute('aria-busy', busy ? 'true' : 'false'); $$('button', foot).forEach(b => { b.disabled = !!busy; }); },
       close(result) {
@@ -688,6 +730,9 @@
     return handle;
   }
 
+  /** True while an open dialog holds unsaved input (a run being typed, an unsaved profile). */
+  function anyDialogBusy() { return dialogStack.some(d => d.isBusy()); }
+
   const dialogsApi = {
     /** register(name, { open(params, app) -> handle | Promise }) */
     register(name, def) {
@@ -708,6 +753,8 @@
     close(result) { const top = dialogStack[dialogStack.length - 1]; if (top) top.close(result); },
     closeAll() { dialogStack.slice().reverse().forEach(d => d.close()); },
     isOpen: () => dialogStack.length > 0,
+    /** true while an open dialog holds unsaved input (createDialog's isBusy) */
+    isBusy: anyDialogBusy,
     top: () => dialogStack[dialogStack.length - 1] || null
   };
 
@@ -931,56 +978,298 @@
   }
 
   // ================================================================ updates
+  // Windows: electron/main.js runs the schedule and electron-updater; this side shows its statuses.
+  // Android (GitHub build): this side schedules the checks (at launch, on return to the app and every
+  // 30 min in the foreground, each one only when veyvo-update-next is due: every 4 h, sooner after a
+  // failure); the app's native updater downloads, verifies and installs.
   let updateStatus = null;
-  const UPDATE_CHECK_KEY = 'veyvo-update-check';    // Android: the day of the last successful daily check
-  const UPDATE_STATUS_KEY = 'veyvo-update-status';  // Android: { type, version, pageUrl, checkedAt, installed } of that check
+  let updateAuto = true, updateMode = null, updateInstall = null, updateSilentCapable = false;
+  let beforeChecking = null;      // what a 'checking' replaced: a quiet failed check brings it back
+  let updateCheck = null;         // the running Android check (a Promise) or null
+  let installFlowRunning = false;
+  let installWatchUntil = 0;      // install-stage failures toast while installFlow runs and shortly after it
+  let updateTimer = null;
+  const UPDATE_STATUS_KEY = 'veyvo-update-status';       // Android: { type, version, pageUrl, checkedAt, installed } of the last answer
+  const UPDATE_NEXT_KEY = 'veyvo-update-next';           // Android: epoch ms of the next automatic check
+  const UPDATE_FAILURES_KEY = 'veyvo-update-failures';   // Android: failed checks in a row
+  const UPDATE_TOASTED_KEY = 'veyvo-update-toasted';     // { '<type>|<version>': 'YYYY-MM-DD' }: one toast a day each
+  const LAST_VERSION_KEY = 'veyvo-last-version';         // the version that ran last ("Aktualizováno na verzi …")
+  const LEGACY_UPDATE_CHECK_KEY = 'veyvo-update-check';  // 0.4: the day of the last daily check (removed)
   const UPDATE_RESULTS = ['current', 'available', 'newer'];
-  let updateChecking = false;
+  const UPDATE_KEEP = ['current', 'newer', 'available', 'progress', 'ready', 'installing'];
+  const INSTALL_MODES = ['restart', 'silent', 'needs-permission', 'confirm'];
+  const UPDATE_FOREGROUND_MS = 30 * 60 * 1000;
+  const INSTALL_WATCH_MS = 3 * 60 * 1000;
+  const TOASTED_MAX = 10;
+
   function readUpdateRecord() {
     try { const rec = JSON.parse(readLS(UPDATE_STATUS_KEY) || 'null'); return rec && typeof rec === 'object' && UPDATE_RESULTS.indexOf(rec.type) >= 0 ? rec : null; } catch (e) { return null; }
   }
-  /** Android: ask GitHub once a day; the day only counts once a check really answered (offline: retry later). */
-  function dailyUpdateCheck() {
+
+  /** Android: starts an automatic check when veyvo-update-next is due (and none is running). */
+  function maybeCheckUpdates() {
     const U = Platform.updates;
-    if (Platform.kind !== 'android' || !U || !U.supported || updateChecking || readLS(UPDATE_CHECK_KEY) === todayKey) return;
-    updateChecking = true;
-    const day = todayKey;
-    Promise.resolve().then(() => U.check()).then(info => {
-      // offline, or a release without its APK yet: checked again on the next launch / return to the app
-      if (Platform.util.updateCheckCounts(info)) writeLS(UPDATE_CHECK_KEY, day);
-    }, () => null).then(() => { updateChecking = false; });
+    if (Platform.kind !== 'android' || !U || !U.supported || updateCheck) return;
+    const raw = readLS(UPDATE_NEXT_KEY);
+    const next = raw === null || raw === '' ? NaN : Number(raw);
+    if (!Platform.util.updateDue({ next, now: Date.now() })) return;
+    runUpdateCheck(false);
   }
+
+  /** check result -> the schedule's input ('ok' | 'newer' | 'rate_limited' | 'error'). */
+  function updateCheckResult(info) {
+    if (!info || typeof info !== 'object') return 'error';
+    if (info.error) return info.error.code === 'rate_limited' ? 'rate_limited' : 'error';
+    if (info.newer && !info.available) return 'newer';
+    return 'ok';
+  }
+  function scheduleNextCheck(info) {
+    const result = updateCheckResult(info);
+    let failures = Number(readLS(UPDATE_FAILURES_KEY)) || 0;
+    if (result === 'error') failures = Math.min(failures + 1, 99);
+    else if (result !== 'rate_limited') failures = 0;
+    writeLS(UPDATE_FAILURES_KEY, String(failures));
+    writeLS(UPDATE_NEXT_KEY, String(Date.now() + Platform.util.nextUpdateDelay({ result, failures, random: Math.random() })));
+  }
+  /** Android: one check at a time (a manual one joins and upgrades a running automatic one); never rejects. */
+  function runUpdateCheck(manual) {
+    const U = Platform.updates;
+    if (!U || !U.supported) return Promise.resolve(null);
+    if (updateCheck) {
+      if (manual) Promise.resolve().then(() => U.check({ manual: true })).catch(() => null);
+      return updateCheck;
+    }
+    const running = Promise.resolve().then(() => U.check({ manual: !!manual }))
+      .catch(err => ({ available: false, newer: false, error: { code: (err && err.code) || 'failed', message: String((err && err.message) || '') } }))
+      .then(info => { scheduleNextCheck(info); return info; })
+      .then(info => { updateCheck = null; return info; }, err => { updateCheck = null; console.error('VeyvoUI.app update check', err); return null; });
+    updateCheck = running;
+    return running;
+  }
+
+  function applyUpdateState(s) {
+    if (!s || typeof s !== 'object') return;
+    if (typeof s.auto === 'boolean') updateAuto = s.auto;
+    if (typeof s.mode === 'string') updateMode = s.mode;
+    if (s.install === null || INSTALL_MODES.indexOf(s.install) >= 0) updateInstall = s.install;
+    updateSilentCapable = s.silentCapable === true;
+  }
+  function setLocalUpdateStatus(st) {
+    updateStatus = st || null;
+    emit('updates', updateStatus);
+  }
+
+  /** true once per '<type>|<version>' and day (veyvo-update-toasted keeps the newest TOASTED_MAX). */
+  function toastOnce(type, version) {
+    const key = type + '|' + (version || '');
+    let seen = null;
+    try { seen = JSON.parse(readLS(UPDATE_TOASTED_KEY) || 'null'); } catch (e) { seen = null; }
+    if (!seen || typeof seen !== 'object' || Array.isArray(seen)) seen = {};
+    if (seen[key] === todayKey) return false;
+    delete seen[key];
+    seen[key] = todayKey;
+    const kept = {};
+    Object.keys(seen).slice(-TOASTED_MAX).forEach(k => { if (typeof seen[k] === 'string') kept[k] = seen[k]; });
+    writeLS(UPDATE_TOASTED_KEY, JSON.stringify(kept));
+    return true;
+  }
+  function installWatchActive() { return installFlowRunning || Date.now() < installWatchUntil; }
+
+  function onUpdateStatus(st) {
+    if (!st || typeof st !== 'object' || typeof st.type !== 'string') return;
+    const prev = updateStatus;
+    // A failed background check keeps the last answer (offline for a moment is not news).
+    if (st.type === 'error' && st.stage === 'check' && !st.manual) {
+      const kept = prev && UPDATE_KEEP.indexOf(prev.type) >= 0 ? prev
+        : (prev && prev.type === 'checking' && beforeChecking && UPDATE_KEEP.indexOf(beforeChecking.type) >= 0 ? beforeChecking : null);
+      if (kept) {
+        beforeChecking = null;
+        if (kept !== prev) setLocalUpdateStatus(kept);
+        return;
+      }
+    }
+    if (st.type === 'checking') { if (prev && prev.type !== 'checking') beforeChecking = prev; }
+    else beforeChecking = null;
+    updateStatus = Object.assign({}, st, st.checkedAt || ['current', 'available', 'newer', 'error', 'ready'].indexOf(st.type) < 0 ? {} : { checkedAt: new Date().toISOString() });
+    if (st.type === 'ready' && INSTALL_MODES.indexOf(st.install) >= 0) updateInstall = st.install;
+    if (Platform.kind === 'android' && UPDATE_RESULTS.indexOf(updateStatus.type) >= 0) {
+      const rec = { type: updateStatus.type, version: updateStatus.version || null, pageUrl: updateStatus.pageUrl || null, checkedAt: updateStatus.checkedAt };
+      Platform.version().catch(() => null).then(v => writeLS(UPDATE_STATUS_KEY, JSON.stringify(Object.assign(rec, { installed: v || null }))));
+    }
+    emit('updates', updateStatus);
+    updateToast(st);
+  }
+
+  /** The toasts: each type and version once a day; install failures only while installFlow is running. */
+  function updateToast(st) {
+    const android = Platform.kind === 'android';
+    const version = st.version || '';
+    const next = () => installFlow().catch(err => toast(errorText(err), { kind: 'error' }));
+    if (st.type === 'error' && st.stage === 'install') {
+      if (installWatchActive()) { installWatchUntil = 0; toast(errorText(st), { kind: 'error', duration: 9000 }); }
+      return;
+    }
+    if (st.type === 'ready') {
+      if (android && st.error && installWatchActive()) { installWatchUntil = 0; toast(errorText(st.error), { kind: 'error', duration: 9000 }); return; }
+      if (st.error || st.declined) installWatchUntil = 0;
+      if (!toastOnce('ready', version)) return;
+      if (!android) {
+        toast(t('ui.updates.ready', { version }), { duration: 15000, icon: 'download', action: { label: t('ui.updates.restart'), run: next } });
+        return;
+      }
+      const silent = st.install === 'silent' && updateAuto && !st.declined && !st.error;
+      toast(t(silent ? 'ui.updates.readyAuto' : 'ui.updates.readyTap', { version }), { duration: 15000, icon: 'download', action: { label: t('ui.updates.install'), run: next } });
+    } else if (st.type === 'available' && (st.manual || (android && updateMode === 'browser'))) {
+      if (!toastOnce('available', version)) return;
+      // Android's own updater downloads and then installs (the app closes): say both
+      const label = android && updateMode === 'native' ? 'ui.updates.downloadInstall' : 'ui.updates.download';
+      toast(t('ui.updates.available', { version }), { duration: 12000, icon: 'download', action: { label: t(label), run: next } });
+    } else if (st.type === 'newer' && st.portable && st.pageUrl) {
+      if (!toastOnce('newer', version)) return;
+      const pageUrl = st.pageUrl;
+      toast(t('ui.updates.released', { version }), { duration: 12000, icon: 'download', action: { label: t('ui.updates.openRelease'), run: () => Platform.openExternal(pageUrl).catch(err => toast(errorText(err), { kind: 'error' })) } });
+    }
+  }
+
+  /**
+   * installFlow(): the next step of an update, from a toast or Settings. A found version downloads
+   * first (Windows: in the background, ready arrives as a status; Android browser mode: the download
+   * opens). Android then asks for the one-time install permission when needed (an explainer first),
+   * shows "Instaluji…", waits until the last save is on disk and lets the native updater install.
+   * Rejects with a coded error for the caller to show; an Android install failure is shown here.
+   */
+  /** A dialog holds unsaved input: the install (which closes the app) waits for a tap instead. */
+  function waitForDialog(ready) {
+    toast(t('ui.updates.readyTap', { version: ready.version || '' }), {
+      duration: 15000, icon: 'download',
+      action: { label: t('ui.updates.install'), run: () => installFlow().catch(err => toast(errorText(err), { kind: 'error' })) }
+    });
+  }
+
+  async function installFlow() {
+    const U = Platform.updates;
+    if (installFlowRunning) return;
+    installFlowRunning = true;
+    try {
+      const android = Platform.kind === 'android';
+      let stepped = false;
+      if (updateStatus && updateStatus.type === 'available') {
+        await U.install();
+        stepped = true;
+        if (!android) return;
+      }
+      if (!android) { await U.install(); return; }
+      let s = await U.state();
+      applyUpdateState(s);
+      const ready = s && s.status && s.status.type === 'ready' ? s.status : null;
+      if (!ready) { if (!stepped) await U.install(); return; }
+      // the download took a while and the run dialog now holds typed input: do not close the app over it
+      if (stepped && anyDialogBusy()) { waitForDialog(ready); return; }
+      if (s.install === 'needs-permission') {
+        // "Later versions then install on their own" holds only where the background install can run
+        const ok = await confirm({
+          title: t('ui.updates.permission.title'), body: t(s.silentCapable && s.auto ? 'ui.updates.permission.body' : 'ui.updates.permission.bodyConfirm'),
+          confirmLabel: t('ui.updates.permission.open'), cancelLabel: t('ui.updates.permission.later')
+        });
+        if (!ok) return;
+        const granted = await U.allowInstalls();
+        if (!granted || !granted.granted) { toast(t('ui.updates.permission.missing'), { duration: 9000 }); return; }
+        s = await U.state();
+        applyUpdateState(s);
+      }
+      const previous = updateStatus;
+      setLocalUpdateStatus({ type: 'installing', version: ready.version });
+      toast(t('ui.updates.installing', { version: ready.version || '' }), { duration: 12000, icon: 'refresh' });
+      // localStorage reaches the disk a moment after a save: never let the installer kill the app before that
+      const margin = Platform.util.UPDATE_TIMING.flushMarginMs;
+      const wait = Math.max(0, lastSaveAt + margin - Date.now());
+      if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+      if (anyDialogBusy()) {
+        if (!updateStatus || updateStatus.type === 'installing') setLocalUpdateStatus(previous);
+        waitForDialog(ready);
+        return;
+      }
+      try {
+        await U.install();
+        installWatchUntil = Date.now() + INSTALL_WATCH_MS;
+      } catch (err) {
+        // The platform may have said what happened already: error{stage:'install'} when the file failed its
+        // re-check and is gone (updateToast showed it), or ready when the file is kept for another try.
+        const told = updateStatus && updateStatus.type === 'error' && updateStatus.stage === 'install';
+        if (!updateStatus || updateStatus.type === 'installing') setLocalUpdateStatus(previous);
+        if (!told) toast(errorText(err), { kind: 'error' });
+      }
+    } finally {
+      installFlowRunning = false;
+    }
+  }
+
+  /** setAuto(on): the per-device "Automatické aktualizace" switch (rejects when the platform refuses). */
+  function setUpdateAuto(enabled) {
+    return Promise.resolve().then(() => Platform.updates.setAuto(enabled)).then(r => {
+      updateAuto = r && typeof r.auto === 'boolean' ? r.auto : enabled === true;
+      emit('updates', updateStatus);
+      // switched on while a found version waits for a tap: fetch it now
+      if (Platform.kind === 'android' && updateAuto && updateStatus && updateStatus.type === 'available' && updateStatus.manual) runUpdateCheck(false);
+      return { auto: updateAuto };
+    });
+  }
+
+  /** "Aktualizováno na verzi X" once after the app updated itself; the next Android check runs at once. */
+  function showUpdatedToast() {
+    return Platform.version().catch(() => null).then(current => {
+      if (typeof current !== 'string' || !current) return;
+      const rec = readUpdateRecord();
+      const prev = readLS(LAST_VERSION_KEY) || (rec && typeof rec.installed === 'string' ? rec.installed : null);
+      if (prev && Platform.util.isNewerVersion(current, prev)) {
+        setTimeout(() => toast(t('ui.updates.updated', { version: current }), { kind: 'success', duration: 5000 }), 1200);
+        writeLS(UPDATE_NEXT_KEY, '0');
+      }
+      writeLS(LAST_VERSION_KEY, current);
+    });
+  }
+
+  /** Tells the native updater whether a dialog holds unsaved input (a background install then waits). */
+  function reportUpdateBusy() {
+    const U = Platform.updates;
+    if (U && U.supported && typeof U.setBusy === 'function') { try { U.setBusy(anyDialogBusy()); } catch (err) { /* not critical */ } }
+  }
+
   function initUpdates() {
+    removeLS(LEGACY_UPDATE_CHECK_KEY);
     const U = Platform.updates;
     if (!U || !U.supported) return;
-    U.onStatus(st => {
-      updateStatus = st ? Object.assign({}, st, st.checkedAt || ['current', 'available', 'newer', 'error', 'ready'].indexOf(st.type) < 0 ? {} : { checkedAt: new Date().toISOString() }) : null;
-      if (Platform.kind === 'android' && updateStatus && UPDATE_RESULTS.indexOf(updateStatus.type) >= 0) {
-        const rec = { type: updateStatus.type, version: updateStatus.version || null, pageUrl: updateStatus.pageUrl || null, checkedAt: updateStatus.checkedAt };
-        Platform.version().catch(() => null).then(v => writeLS(UPDATE_STATUS_KEY, JSON.stringify(Object.assign(rec, { installed: v || null }))));
+    const android = Platform.kind === 'android';
+    U.onStatus(onUpdateStatus);
+    // What the updater already knows (a downloaded version, Windows' last answer) shows without a toast;
+    // on Android otherwise the last answer while it still fits this install.
+    Promise.resolve().then(() => U.state()).catch(() => null).then(s => {
+      applyUpdateState(s);
+      if (s && s.status) return Object.assign({}, s.status, { restored: true });
+      const rec = android ? readUpdateRecord() : null;
+      return rec ? Platform.version().catch(() => null).then(v => Platform.util.restoredUpdateStatus(rec, v)) : null;
+    }).then(restored => {
+      if (restored) {
+        // An Android 'available' from the last session is only looked up again (so its download works after
+        // a restart), never shown: it has no `manual`, so it would read "downloading" with the Check button
+        // off, and its download link is gone. A failed re-check then leaves the previous status.
+        const recheck = android && restored.type === 'available';
+        if (!recheck) {
+          if (!updateStatus) updateStatus = restored;
+          else if (updateStatus.type === 'checking' && !beforeChecking) beforeChecking = restored;
+        }
+        if (recheck) runUpdateCheck(false);
       }
       emit('updates', updateStatus);
-      if (!st) return;
-      if (st.type === 'ready') {
-        toast(t('ui.updates.ready', { version: st.version || '' }), { duration: 15000, icon: 'download', action: { label: t('ui.updates.restart'), run: () => U.install().catch(err => toast(errorText(err), { kind: 'error' })) } });
-      } else if (st.type === 'available' && Platform.kind === 'android') {
-        toast(t('ui.updates.available', { version: st.version || '' }), { duration: 12000, icon: 'download', action: { label: t('ui.updates.download'), run: () => U.install().catch(err => toast(errorText(err), { kind: 'error' })) } });
-      }
-    });
-    if (Platform.kind === 'android') {
-      // Settings shows the last answer after a restart (not "not checked yet") while it still fits this install.
-      const rec = readUpdateRecord();
-      if (rec) {
-        Platform.version().catch(() => null).then(v => {
-          const restored = Platform.util.restoredUpdateStatus(rec, v);
-          if (updateStatus || !restored) return;
-          // an APK found earlier is looked up again, so "Stáhnout" has its download link after a restart
-          if (restored.type === 'available') { U.check().catch(() => null); return; }
-          updateStatus = restored;
-          emit('updates', updateStatus);
-        });
-      }
-      dailyUpdateCheck();
+    }).catch(err => console.error('VeyvoUI.app updates', err));
+    // the launch check reads veyvo-update-next after showUpdatedToast wrote it: an update just installed
+    // checks again at once
+    const updated = showUpdatedToast();
+    if (android) {
+      updated.catch(() => null).then(() => maybeCheckUpdates());
+      // foreground only: Capacitor keeps WebView timers running in the background; the return-to-app
+      // triggers (visibilitychange, focus, appStateChange) catch a check that came due meanwhile
+      updateTimer = setInterval(() => { if (!doc.hidden) maybeCheckUpdates(); }, UPDATE_FOREGROUND_MS);
     }
   }
 
@@ -1259,7 +1548,7 @@
       if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey || dom.isTyping(e) || dialogStack.length) return;
       if (e.key === 'n' || e.key === 'N') { e.preventDefault(); actionsApi.run('log-run', {}); }
     });
-    doc.addEventListener('visibilitychange', () => { if (!doc.hidden) checkToday(); });
+    doc.addEventListener('visibilitychange', () => { if (!doc.hidden) checkToday(); else reportUpdateBusy(); });
     root.addEventListener('focus', checkToday);
     let resizeTimer = null;
     root.addEventListener('resize', () => { clearTimeout(resizeTimer); resizeTimer = setTimeout(positionLane, 80); });
@@ -1277,6 +1566,9 @@
       else if (currentPage !== 'home') navigate('home');
       else if (typeof App.exitApp === 'function') App.exitApp();
     });
+    // a second signal next to visibilitychange: back in the app -> due checks; leaving it -> the busy flag
+    Promise.resolve().then(() => App.addListener('appStateChange', ev => { if (ev && ev.isActive) checkToday(); else reportUpdateBusy(); }))
+      .catch(() => { /* an older shell without the event */ });
   }
 
   function showLoadNotices(report) {
@@ -1336,7 +1628,8 @@
     }
     if (loadReport.needsSave) {
       const saved = Store.save(storage, state);
-      if (!saved.ok) loadReport = Object.assign({}, loadReport, { saveError: saved.error });
+      if (saved.ok) lastSaveAt = Date.now();
+      else loadReport = Object.assign({}, loadReport, { saveError: saved.error });
     }
     if (typeof Platform.registerMessages === 'function') Platform.registerMessages(I18n);
     I18n.setLocale(state.language);
@@ -1392,8 +1685,17 @@
     updates: {
       get supported() { return !!(Platform.updates && Platform.updates.supported); },
       status: () => updateStatus,
-      check: () => Platform.updates.check(),
-      install: () => Platform.updates.install()
+      /** the per-device "Automatické aktualizace" switch (Windows and the Android updater) */
+      get auto() { return updateAuto; },
+      /** 'desktop' | 'portable' | 'development' | 'native' | 'browser' | 'none'; null until the updater answered (Android) */
+      get mode() { return updateMode || (!(Platform.updates && Platform.updates.supported) ? 'none' : Platform.kind === 'desktop' ? 'desktop' : null); },
+      /** how a ready update installs: 'restart' | 'silent' | 'needs-permission' | 'confirm' | null */
+      get installMode() { return updateInstall; },
+      /** Android 12+: updates can install without a system dialog once the permission is given */
+      get silentCapable() { return updateSilentCapable; },
+      check: () => (Platform.kind === 'android' ? runUpdateCheck(true) : Platform.updates.check({ manual: true })),
+      install: () => installFlow(),
+      setAuto: setUpdateAuto
     },
     storage: { get: readLS, set: writeLS },
     /** backupStatus(): { ok, path | error, at } of the latest daily backup this session, or null. */

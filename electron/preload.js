@@ -18,9 +18,11 @@ function subscribe(channel, callback) {
 contextBridge.exposeInMainWorld('veyvo', {
   // Updater + Strava channels (names kept from 0.3)
   version: () => invoke('app-version'),
-  checkForUpdates: () => invoke('updater-check'),
+  checkForUpdates: options => invoke('updater-check', { manual: Boolean(options && options.manual === true) }),
   installUpdate: () => invoke('updater-install'),
   onUpdaterStatus: callback => subscribe('updater-status', callback),
+  updaterState: () => invoke('updater-state'),                 // -> { auto, mode, install, status }
+  setAutoUpdate: enabled => invoke('updater-set-auto', enabled), // boolean -> { auto }
   stravaStatus: () => invoke('strava-status'),
   connectStrava: secret => invoke('strava-connect', secret),
   syncStrava: () => invoke('strava-sync'),

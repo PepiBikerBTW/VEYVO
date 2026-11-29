@@ -4,8 +4,9 @@
 // and after a restart (and back); theme switch + title bar colours, persisted; Settings days editor
 // -> plan week and the nav badge; legacy 0.3 localStorage (Czech types, ISO dates) -> correct
 // totals; the window drag strip is draggable and never covers interactive controls; the updater
-// card (progress, restart); the phone layout (tab bar, 44 px targets, no sideways scroll); no
-// console errors.
+// card (manual check, progress, ready once a day, restart, the auto switch, not_published, portable
+// release link, English texts, "Aktualizováno na verzi" after an update); the phone layout (tab bar,
+// 44 px targets, no sideways scroll); no console errors.
 'use strict';
 const { run } = require('./ui-harness.cjs');
 
@@ -183,19 +184,97 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
   await t.exec(`VeyvoUI.app.dialogs.open('settings', { section: 'updates' }); await T.wait(() => document.querySelector('dialog[open] [data-key="set-up-check"]'), 3000, 'updates section');`);
   t.ipc.reset('updater-check');
   await t.exec(`T.click('dialog[open] [data-key="set-up-check"]'); await T.sleep(100);`);
-  t.equal(t.ipc.calls['updater-check'].length, 1, '"Zkontrolovat" asks main for an update check');
+  t.equal(t.ipc.calls['updater-check'], [[{ manual: true }]], '"Zkontrolovat" asks main for a manual update check');
+  t.match(await t.js("T.text(T.dialog())"), /každé 4 hodiny/, 'the note explains the 4-hour schedule');
+  t.ok(await t.js("T.$('dialog[open] [data-key=\"set-up-auto\"]').checked"), 'the "Automatické aktualizace" switch is on by default');
   t.win.webContents.send('updater-status', { type: 'progress', percent: 42, transferred: 42 * 1048576 / 100 * 80, total: 80 * 1048576 });
   await t.js("T.wait(() => document.querySelector('dialog[open] [role=\"progressbar\"][aria-valuenow=\"42\"]'), 3000, 'progress bar 42 %')");
   t.ok(true, 'download progress shows 42 %');
-  t.win.webContents.send('updater-status', { type: 'ready', version: '0.4.1' });
+  t.win.webContents.send('updater-status', { type: 'ready', version: '0.4.1', install: 'restart', auto: true });
   await t.js("T.wait(() => document.querySelector('dialog[open] [data-key=\"set-up-install\"]'), 3000, 'restart button')");
   t.match(await t.js('T.toast()'), /0\.4\.1/, 'a toast announces the downloaded version');
+  t.match(await t.js("T.text(T.dialog())"), /Jinak se nainstaluje sama, až VEYVO zavřeš/, 'auto on: it also installs on its own when VEYVO closes');
+  await t.exec(`T.click('#toast-root .toast .toast-close'); await T.wait(() => !T.toast(), 2000, 'toast closed');`);
+  t.win.webContents.send('updater-status', { type: 'ready', version: '0.4.1', install: 'restart', auto: true });
+  t.equal(await t.js("T.sleep(300).then(() => T.toast())"), '', 'the same ready version is announced once a day, not twice');
   t.ipc.reset('updater-install');
   await t.exec(`T.click('dialog[open] [data-key="set-up-install"]'); await T.sleep(100);`);
   t.equal(t.ipc.calls['updater-install'].length, 1, '"Restartovat" installs the update');
+
+  // the per-device switch: off -> main is told, the card says what that means
+  t.ipc.reset('updater-set-auto');
+  // from the keyboard: focus stays on the switch through the write and its re-renders
+  await t.exec(`T.$('dialog[open] [data-key="set-up-auto"]').focus(); T.click('dialog[open] [data-key="set-up-auto"]'); await T.wait(() => /Vypnuto: VEYVO o nové verzi jen dá vědět/.test(T.text(T.dialog())), 3000, 'auto off text'); await T.sleep(100);`);
+  t.equal(await t.js("document.activeElement && document.activeElement.getAttribute('data-key')"), 'set-up-auto', 'the switch keeps keyboard focus after the toggle');
+  t.equal(await t.js("T.$('dialog[open] [data-key=\"set-up-auto\"]').disabled"), false, 'the switch is never disabled (aria-disabled while writing)');
+  t.equal(t.ipc.calls['updater-set-auto'], [[false]], 'the switch sends updater-set-auto false');
+  t.equal(await t.js("[T.$('dialog[open] [data-key=\"set-up-auto\"]').checked, VeyvoUI.app.updates.auto]"), [false, false], 'the switch stays off');
+  t.match(await t.js("T.text(T.dialog())"), /Restartuj VEYVO a nainstaluje se verze 0\.4\.1\./, 'auto off: only the restart installs it');
+  // a refused write puts the switch back and says why
+  t.ipc.set('updater-set-auto', () => { throw new Error('[failed] disk full'); });
+  await t.exec(`T.click('dialog[open] [data-key="set-up-auto"]'); await T.wait(() => /Něco se nepovedlo/.test(T.toast()), 3000, 'set-auto failure toast'); await T.sleep(50);`);
+  t.equal(await t.js("T.$('dialog[open] [data-key=\"set-up-auto\"]').checked"), false, 'a failed write reverts the switch');
+  t.ipc.reset('updater-set-auto');
+
+  // a release that is still being published: the platform text, no raw electron-updater message
+  t.win.webContents.send('updater-status', { type: 'error', code: 'not_published', message: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND: Cannot find latest.yml in the latest release artifacts', stage: 'check', manual: true });
+  await t.js("T.wait(() => /Nová verze se ještě připravuje/.test(T.text(T.dialog())), 3000, 'not_published text')");
+  t.equal(await t.js("[!!T.$('dialog[open] .set-err-detail'), /latest\\.yml/.test(T.text(T.dialog())), T.text('dialog[open] .set-ustate-t')]"), [false, false, 'Kontrola se nezdařila'], 'not_published: friendly text, no raw detail');
+  // an unknown failure keeps its raw first line under the generic text
+  t.win.webContents.send('updater-status', { type: 'error', code: 'failed', message: 'sha512 checksum mismatch', stage: 'download', manual: false });
+  await t.js("T.wait(() => T.$('dialog[open] .set-err-detail'), 3000, 'raw detail')");
+  t.equal(await t.js("[T.text('dialog[open] .set-ustate-t'), T.text('dialog[open] .set-err-detail')]"), ['Aktualizace se nepovedla', 'sha512 checksum mismatch'], 'a failed download: its own title and the raw detail');
+  // a quiet background failure does not replace what the last check said
+  t.win.webContents.send('updater-status', { type: 'current', version: '0.4.0-test' });
+  await t.js("T.wait(() => /Máš nejnovější verzi/.test(T.text(T.dialog())), 3000, 'current')");
+  t.win.webContents.send('updater-status', { type: 'error', code: 'network', message: 'net::ERR_INTERNET_DISCONNECTED', stage: 'check', manual: false });
+  t.match(await t.js("T.sleep(200).then(() => T.text(T.dialog()))"), /Máš nejnovější verzi/, 'a background check error keeps "up to date"');
   await t.key('Escape');
   await t.js("T.wait(() => T.dialogs() === 0, 3000, 'Esc closes Settings')");
   t.ok(true, 'Esc closes Settings');
+
+  // the portable exe cannot update itself: no switch, a new version links its release page
+  const pageUrl = 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.2';
+  // restarted offline: main restores the last newer (it may lack the portable flag)
+  t.ipc.set('updater-state', () => ({ auto: false, mode: 'portable', install: null, status: { type: 'newer', version: '0.4.2', pageUrl, checkedAt: '2026-11-28T08:00:00.000Z', restored: true } }));
+  await t.reload();
+  await t.exec(`VeyvoUI.app.dialogs.open('settings', { section: 'updates' }); await T.wait(() => /Přenosná verze se sama aktualizovat neumí/.test(T.text(T.dialog())), 3000, 'portable note');`);
+  t.equal(await t.js("[VeyvoUI.app.updates.mode, !!T.$('dialog[open] [data-key=\"set-up-auto\"]')]"), ['portable', false], 'portable: no auto switch');
+  t.equal(await t.js("[/VEYVO-Portable/.test(T.text(T.dialog())), /APK|Android/.test(T.text(T.dialog()))]"), [true, false], 'a restored newer on Windows says replace the portable file, never the Android APK text');
+  await t.js('T.closeDialogs()');
+  t.ipc.set('updater-state', () => ({ auto: false, mode: 'portable', install: null, status: null }));
+  await t.reload();
+  await t.exec(`VeyvoUI.app.dialogs.open('settings', { section: 'updates' }); await T.wait(() => /Přenosná verze se sama aktualizovat neumí/.test(T.text(T.dialog())), 3000, 'portable note');`);
+  t.win.webContents.send('updater-status', { type: 'newer', version: '0.4.2', pageUrl, portable: true });
+  await t.js("T.wait(() => T.$('dialog[open] [data-key=\"set-up-release\"]'), 3000, 'release button')");
+  t.match(await t.js("T.text(T.dialog())"), /VEYVO-Portable/, 'portable: replace the file, the data stays');
+  t.match(await t.js('T.toast()'), /Vyšla verze 0\.4\.2/, 'a toast says the new version is out');
+  t.ipc.reset('open-external');
+  await t.exec(`T.click('dialog[open] [data-key="set-up-release"]'); await T.sleep(100);`);
+  t.equal(t.ipc.calls['open-external'], [[pageUrl]], '"Otevřít vydání" opens the release page');
+  await t.js('T.closeDialogs()');
+  t.ipc.reset('updater-state');
+
+  // English: the new states stay English
+  await t.exec(`T.$$('#toast-root .toast-close').forEach(b => b.click()); await T.sleep(250);
+    VeyvoUI.app.setLanguage('en'); VeyvoUI.app.dialogs.open('settings', { section: 'updates' }); await T.wait(() => T.$('dialog[open] [data-key="set-up-check"]'), 3000, 'updates en');`);
+  for (const status of [{ type: 'ready', version: '0.4.1', install: 'restart', auto: true }, { type: 'available', version: '0.4.1', manual: true },
+    { type: 'error', code: 'rate_limited', message: 'HTTP 403', stage: 'check', manual: true }, { type: 'newer', version: '0.4.1', pageUrl: 'https://github.com/PepiBikerBTW/VEYVO/releases/tag/v0.4.1', portable: true }]) {
+    t.win.webContents.send('updater-status', status);
+    const text = await t.js("T.sleep(150).then(() => T.dialog().innerText)");
+    const hit = text.match(CZECH);
+    t.ok(!hit, 'English Settings › Updates (' + status.type + ') has no Czech' + (hit ? ' (found "' + text.slice(Math.max(0, hit.index - 40), hit.index + 40) + '")' : ''));
+  }
+  await t.js('T.closeDialogs()');
+  await t.exec(`VeyvoUI.app.setLanguage('cs'); await T.sleep(100);`);
+
+  // the first launch of a newer version says so once
+  await t.exec(`localStorage.setItem('veyvo-last-version', '0.3.9'); 0`);
+  await t.reload();
+  t.match(await t.js("T.wait(() => /Aktualizováno/.test(T.toast()) && T.toast(), 4000, 'updated toast')"), /Aktualizováno na verzi 0\.4\.0-test/, 'after an update: "Aktualizováno na verzi 0.4.0-test"');
+  t.equal(await t.js("localStorage.getItem('veyvo-last-version')"), '0.4.0-test', 'the running version is remembered');
+  await t.reload();
+  t.ok(!/Aktualizováno/.test(await t.js("T.sleep(1600).then(() => T.toast())")), 'and only once');
 
   // ------------------------------------------------------------ 8. minimum window and phone layout
   // Touch targets: a control counts with its 44 px wrapper (stepper, visually hidden input + label).
