@@ -179,3 +179,134 @@ test('empty states never point to Strava where it does not exist (Android), and 
   const gps = derive({ today: '2026-11-27', locale: 'cs', runs: runsOf(BASE.slice(0, 8).concat([['2026-11-24', 'test5k', 5.08, 1262, 9]])) });
   assert.match(Home.paceBasis(gps), /pětky/);
 });
+
+// ---------------------------------------------------------------- 0.6: plan sessions (contract docs/plan-engine.md §4, §7.4)
+const Charts = globalThis.VeyvoUI.charts;
+/** A plan Session in the contract shape (VeyvoPlanner.materialize output). */
+function session(date, type, runType, key, km, name) {
+  return {
+    id: 'plan-' + date, date, type, runType, key, phase: 'base', nameKey: 'planner.session.' + type + '.name', params: {},
+    workout: { id: 'plan-' + date, name, date, source: 'plan', steps: [{ type: 'step', intensity: 'active', duration: { distanceM: km * 1000 }, target: null }] },
+    plannedKm: km, plannedMinutes: Math.round(km * 6), loadAU: 200, reasons: []
+  };
+}
+/** derive() plus a materialized plan for the week of 2026-11-30 (Tue key session, Thu easy, Sun long). */
+function derivePlan(opts) {
+  const d = derive(opts);
+  const tue = session('2026-12-01', 'tenKPace', 'intervals', true, 8, 'Úseky 5× 1 km v tempu na 10 km');
+  const thu = session('2026-12-03', 'easy', 'easy', false, 6, 'Lehký běh 6 km');
+  const sun = session('2026-12-06', 'long', 'long', false, 12, 'Dlouhý běh 12 km');
+  const byDate = { [tue.date]: tue, [thu.date]: thu, [sun.date]: sun };
+  const days = [];
+  for (let i = 0; i < 7; i++) { const date = Runs.addDays('2026-11-30', i); days.push({ date, session: byDate[date] || null, runIds: [], status: byDate[date] ? 'planned' : 'rest' }); }
+  const next = [tue, thu, sun].find(s => s.date > d.today) || null;
+  d.plan = {
+    status: 'active', currentWeek: 0, events: [],
+    weeks: [{ start: '2026-11-30', index: 0, phase: 'base', kind: 'build', targetKm: 26, doneKm: 0, reasons: [], days }],
+    today: byDate[d.today] || null, next
+  };
+  d.weekStrip = d.weekStrip.map(day => Object.assign({}, day, { planSession: byDate[day.date] || null }));
+  const first = byDate[d.today] || next;
+  d.nextSession = first ? { source: 'plan', date: first.date, workout: first.workout, session: first } : null;
+  d.proposals = [];
+  return d;
+}
+
+test('focus session: an active plan replaces the engine (source plan), with the run dialog prefill', () => {
+  I18n.setLocale('cs');
+  const d = derivePlan({ today: '2026-12-01' });
+  const s = Home.focusSession(d);
+  assert.deepEqual([s.source, s.kind, s.date, s.isToday, s.canLog, s.key], ['plan', 'plan', '2026-12-01', true, true, true]);
+  assert.equal(s.name, 'Úseky 5× 1 km v tempu na 10 km');
+  assert.match(Home.headline(d, s).main, /^Dnes běžíš: Úseky 5×\s1\skm v\stempu na 10\skm\.$/);
+  assert.deepEqual(Home.figure(s), { value: '8', unit: 'km', km: 8 });
+  assert.deepEqual(Home.logPrefill(s), { type: 'intervals', distance: 8, planSessionId: 'plan-2026-12-01' });
+  // only plan sessions count as planned this week, never the engine's run
+  assert.equal(Home.weekPlannedKm(d, s), 26);
+  // a run logged today: the focus moves to the next plan session
+  const logged = derivePlan({ today: '2026-12-01', runs: runsOf(BASE.concat([['2026-12-01', 'intervals', 8.1, 2700, 8]])) });
+  const n = Home.focusSession(logged);
+  assert.deepEqual([n.source, n.date, n.isFuture, n.key], ['plan', '2026-12-03', true, false]);
+  assert.equal(Home.weekPlannedKm(logged, n), 18);
+});
+
+test('focus session: a library session booked on the plan day still wins; no plan keeps the 0.5 engine', () => {
+  I18n.setLocale('cs');
+  const d = derivePlan({ today: '2026-12-01', planned: [{ date: '2026-12-01', templateId: 'easy' }] });
+  assert.equal(Home.focusSession(d).source, 'planned');
+  const finished = derivePlan({ today: '2026-12-01' });
+  finished.plan.status = 'finished';
+  assert.equal(Home.focusSession(finished).source, 'plan', 'after the race the plan still has its recovery days (the same as the plan board)');
+  finished.plan.today = finished.plan.next = null;
+  finished.nextSession = null;
+  assert.equal(Home.focusSession(finished).source, 'today', 'then the engine takes over (Tuesday is a running day)');
+  assert.equal(Home.activePlan(finished), null);
+  assert.equal(Home.focusSession(derive({ today: '2026-11-27' })).source, 'engine');
+  // only the 5 km of a time trial is logged, and walk-to-run sessions are shown in minutes
+  assert.equal(Home.logPrefill({ kind: 'plan', type: 'test5k', sessionType: 'timeTrial', distanceKm: 9.4, session: { id: 'plan-x' } }).distance, 5);
+  assert.deepEqual(Home.figure({ kind: 'plan', sessionType: 'runWalk', distanceKm: 3.1, minutes: 30 }).value, '30');
+  // a plan without a single logged run: the headline names its first session (M6)
+  const fresh = derivePlan({ today: '2026-12-01', runs: [] });
+  fresh.hasRuns = false;
+  assert.equal(Home.headline(fresh, Home.focusSession(fresh)).main, I18n.t('home.headline.planReady'));
+});
+
+test('plan helpers: session lookup, week of a date, countdown, fitness block line, pending proposals', () => {
+  I18n.setLocale('cs');
+  const d = derivePlan({ today: '2026-12-01' });
+  assert.equal(Home.planSessionOn(d, '2026-12-06').type, 'long');
+  assert.equal(Home.planSessionOn(d, '2026-12-02'), null);
+  assert.deepEqual([Home.planWeekOf(d, '2026-12-04').index, Home.planWeekOf(d, '2026-12-04').phase], [0, 'base']);
+  assert.match(Home.countdown('2027-04-11', '2026-12-01'), /^závod za 18\stýdnů$/);
+  assert.match(Home.countdown('2026-12-04', '2026-12-01'), /^závod za 3\sdny$/);
+  assert.equal(Home.countdown('2026-12-01', '2026-12-01'), 'závod je dnes');
+  assert.equal(Home.countdown(null, '2026-12-01'), null);
+  // fitness goal: block from the current week, the next time trial from the plan
+  const fit = derivePlan({ today: '2026-12-01' });
+  fit.plan.currentWeek = 5;
+  assert.equal(Home.fitnessLine(fit), 'Blok 2');
+  fit.plan.weeks[0].days[5].session = session('2026-12-05', 'timeTrial', 'test5k', true, 5, 'Kontrolní test 5 km');
+  assert.match(Home.fitnessLine(fit), /^Blok 2, další test 5\.\s?12\.$/);
+  assert.deepEqual(Home.goalInfo({ profile: { goalType: 'race', raceDate: '2027-04-11' } }, {}), { type: 'race', raceDate: '2027-04-11' });
+  assert.deepEqual(Home.goalInfo({ profile: { goalType: 'fitness', raceDate: null } }, {}), { type: 'fitness', raceDate: null });
+  // proposals: declined keys are gone; pace kinds give "Nová tempa k potvrzení"
+  d.proposals = [{ key: 'anchor:r1', kind: 'anchorUp' }, { key: 'realign:x', kind: 'realign' }];
+  assert.equal(Home.proposalKind(Home.pendingProposals(d, { training: { dismissed: [] } })), 'pace');
+  assert.equal(Home.proposalKind(Home.pendingProposals(d, { training: { dismissed: [{ key: 'anchor:r1', at: '2026-12-01' }] } })), 'other');
+  assert.equal(Home.proposalKind([]), null);
+  assert.equal(I18n.t('home.plan.proposal.pace'), 'Nová tempa k potvrzení');
+});
+
+test('charts: prediction band model (80 % contains 50 % and the point, goal widens the domain, projection row)', () => {
+  // the contract's reference runner: half 1:58:27, 50 % 1:55:29–2:03:11
+  const p = { meters: 21097.5, seconds: 7107, p50: [6929, 7391], p80: [6720, 7616], lowConfidence: false, projection: { seconds: 6900, p50: [6730, 7175], p80: [6525, 7395] } };
+  const m = Charts.bandModel(p, { goalSeconds: 6600 });
+  assert.deepEqual(m.rows.map(r => r.id), ['now', 'projection']);
+  assert.deepEqual(m.rows[0].p50, [6929, 7391]);
+  assert.ok(m.domain[0] < 6600 && m.domain[1] > 7616, 'the goal and both 80 % ranges fit');
+  assert.equal(Charts.bandModel(p, { projection: false }).rows.length, 1);
+  // swapped and inconsistent edges are normalised, never drawn inside out
+  const odd = Charts.bandModel({ seconds: 1300, p50: [1350, 1250], p80: [1260, 1340] });
+  assert.deepEqual(odd.rows[0].p50, [1250, 1350]);
+  assert.deepEqual(odd.rows[0].p80, [1250, 1350]);
+  for (const bad of [null, {}, { seconds: 1300 }, { seconds: 1300, p50: [1, NaN], p80: [1, 2] }, { seconds: -5, p50: [1, 2], p80: [1, 2] }]) assert.equal(Charts.bandModel(bad), null);
+  for (const loc of ['cs', 'en']) {
+    for (const key of ['band.title', 'band.row', 'band.goal', 'band.low', 'band.empty', 'phase.title', 'phase.caption', 'phase.names.walkToRun']) assert.ok(I18n.has('charts.' + key, loc), key + ' ' + loc);
+  }
+});
+
+test('charts: phase lane model groups the weeks by phase, lists recovery and tune-up weeks', () => {
+  const rows = [['base', 'build'], ['base', 'build'], ['base', 'recovery'], ['build', 'build'], ['build', 'build', true], ['taper', 'taper'], ['race', 'race']];
+  const weeks = rows.map(([phase, kind, tuneUp]) => Object.assign({ start: '2026-11-30', phase, kind }, tuneUp ? { tuneUp: true } : {}));
+  const m = Charts.phaseModel(weeks, 3);
+  assert.deepEqual(m.segments.map(s => [s.phase, s.from, s.to, s.len, s.current]), [['base', 0, 2, 3, false], ['build', 3, 4, 2, true], ['taper', 5, 5, 1, false], ['race', 6, 6, 1, false]]);
+  assert.deepEqual([m.n, m.state, m.recovery, m.tuneUp], [7, 'active', [3], [5]]);
+  assert.equal(Charts.phaseModel(weeks, -1).state, 'before');
+  assert.equal(Charts.phaseModel(weeks, 7).state, 'done');
+  assert.equal(Charts.phaseModel([], 0).state, 'empty');
+  I18n.setLocale('cs');
+  assert.equal(Charts.phaseName('specific'), 'Specifická příprava');
+  I18n.setLocale('en');
+  assert.equal(Charts.phaseName('bridge'), 'Getting ready');
+  I18n.setLocale('cs');
+});

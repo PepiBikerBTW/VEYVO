@@ -367,10 +367,10 @@
     let meters = null, seconds = null;
     const pm = UI && UI.planModel;
     if (pm && typeof pm.workoutStats === 'function') {
-      const s = pm.workoutStats(w, d.paces);
+      const s = pm.workoutStats(w, d.paces || d.estimatePaces);
       if (s) { meters = s.distance ? s.distance.meters : null; seconds = s.time ? s.time.seconds : null; }
     } else if (Workouts && typeof Workouts.estimate === 'function') {
-      const est = Workouts.estimate(w, { easyPaceSecPerKm: easyMid(d.paces) });
+      const est = Workouts.estimate(w, { easyPaceSecPerKm: easyMid(d.paces || d.estimatePaces) });
       if (est && est.complete) { meters = est.distanceM || null; seconds = est.seconds || null; }
     }
     if (!meters || !seconds) return null;

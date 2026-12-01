@@ -1,12 +1,25 @@
 # Store launch: owner checklist
 
-The steps only the owner can do, in order, for Google Play and the Apple App Store. Status: 2026-11-27. Decisions so far: publisher **Josef Kožíšek** (individual, Czech Republic); **free at launch with no in-app purchases and no ads**; **EU non-trader** in both stores; the iPhone app is built and uploaded **on your own Mac with Xcode** ([ios-release.md](../ios-release.md)); run import comes from **Apple Health on iPhone now** and **Health Connect on Android in a later version**, not in the first Play release.
+The steps only the owner can do, in order, for Google Play and the Apple App Store. Status: 2026-11-30, for 0.6.0. Decisions so far: publisher **Josef Kožíšek** (individual, Czech Republic); **free at launch with no in-app purchases and no ads**; **EU non-trader** in both stores; the iPhone app is built and uploaded **on your own Mac with Xcode** ([ios-release.md](../ios-release.md)); run import comes from **Apple Health on iPhone now** and **Health Connect on Android in a later version**, not in the first Play release.
 
 Google Play is the critical path because of its 14-day closed test. Run both stores in parallel and start Play first. A realistic first public Play release is mid-January 2027 (the test runs over Christmas); the App Store can be earlier if review accepts the app the first time.
 
 Texts to paste are in this folder: [play-listing.cs.md](play-listing.cs.md), [play-listing.en.md](play-listing.en.md), [appstore-listing.cs.md](appstore-listing.cs.md), [appstore-listing.en.md](appstore-listing.en.md), [declarations.md](declarations.md), [tester-invite.md](tester-invite.md). Graphics are in [graphics/](graphics/).
 
 ---
+
+## 0. New in 0.6.0 (training plan and health questions)
+
+- [ ] **Publish the policy before the app.** The site (privacy, support) already describes 0.6.0 and is effective from 1 December 2026; push it to `main` before or together with the 0.6.0 release and read it once on your phone.
+- [ ] **Check in the 0.6.0 build that the texts are true** (they are written for the finished state):
+  - with runs imported from Apple Health, a workout sent to intervals.icu has no heart rate in its steps or its description;
+  - a "yes" in the health questions, also when answered later in Settings › Plan and health, leaves no all-out test in the plan and shows the doctor note on the plan;
+  - Delete all data also removes the plan and the health answers;
+  - with a plan, the target time does not change the paces.
+- [ ] **Screenshots and site images predate 0.6.** Render the store graphics again (`tests/visual/store-graphics.cjs`) and replace `site/img/*` so they show the plan.
+- [ ] Decide on **Data safety**: the drafted answer adds *Health info* to *Fitness info* because a sent workout can contain a heart-rate limit ([declarations.md](declarations.md#data-safety)).
+- [ ] App Store Connect: **Regulated medical device status: No** for every region (required for new Health & Fitness apps, [declarations.md](declarations.md#regulated-medical-device-status)).
+- [ ] If forms were already filled in for an older version, paste again: both listings, Data safety, Health apps declaration, content rating notes, age rating, App Review note.
 
 ## 1. Before the accounts
 
@@ -56,7 +69,7 @@ Texts to paste are in this folder: [play-listing.cs.md](play-listing.cs.md), [pl
 - [ ] Archive, validate and upload; add yourself as an internal TestFlight tester and install the build from TestFlight.
 - [ ] Create the App Store Connect record: English (U.S.) primary from [appstore-listing.en.md](appstore-listing.en.md), Czech from [appstore-listing.cs.md](appstore-listing.cs.md), Health & Fitness, price Free, support / marketing / privacy URLs, copyright `2026 Josef Kožíšek`, screenshots (6.9-inch set required, 6.3-inch set optional).
 - [ ] **Before submitting, compare the description with the uploaded build**: Apple Health import, Apple Watch and intervals.icu must work as described, or delete that paragraph (guideline 2.3.1).
-- [ ] App Privacy **Data Not Collected**, age rating questionnaire, App Review information (no sign-in, your phone in `+420` format, email) and the App Review note, all from [declarations.md](declarations.md). Then *Submit for Review* (Apple: 90 % within 48 hours; slower around 20–27 December).
+- [ ] App Privacy **Data Not Collected**, age rating questionnaire, regulated medical device status **No**, App Review information (no sign-in, your phone in `+420` format, email) and the App Review note, all from [declarations.md](declarations.md). Then *Submit for Review* (Apple: 90 % within 48 hours; slower around 20–27 December).
 - [ ] Budget 1–3 review rounds: guideline 4.2 (apps built on a web view) is the main risk. Answer in App Store Connect, point to the native features in the review note, fix and resubmit.
 
 ## 8. Later: paid extras (what changes when you start charging)
@@ -79,7 +92,7 @@ Free with no purchases lets you be a **non-trader**. Selling paid extras makes V
 - **VAT:** Apple and Google sell to consumers and handle consumer VAT, but you receive services from their Irish companies, which can make you an *identifikovaná osoba* for VAT. Have this confirmed for your situation.
 - Keep the store payout reports; they are your sales records.
 
-Code: purchases are not implemented. A future `pro` flag can be added to the state when paid extras are designed; nothing in the 0.4 code depends on it.
+Code: purchases are not implemented. A future `pro` flag can be added to the state when paid extras are designed; nothing in the code depends on it.
 
 ## 9. Later: Health Connect on Android
 

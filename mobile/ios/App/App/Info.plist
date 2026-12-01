@@ -32,7 +32,7 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSHealthShareUsageDescription</key>
-	<string>VEYVO reads your running workouts from Apple Health (date, distance, duration and heart rate) and adds them to your running log on this iPhone. The data stays on your device.</string>
+	<string>VEYVO reads your running workouts from Apple Health (date, distance, duration and heart rate) and adds them to your running log on this iPhone, where they also shape your training plan. VEYVO does not send them anywhere.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

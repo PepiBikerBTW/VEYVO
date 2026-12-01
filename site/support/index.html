@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>Podpora – VEYVO</title>
-  <meta name="description" content="Podpora VEYVO: zápis a načítání běhů, trénink do hodinek podle značky, zálohy, smazání dat a kontakt. VEYVO support: logging and importing runs, watch export per brand, backups and contact.">
+  <meta name="description" content="Podpora VEYVO: zápis a načítání běhů, tréninkový plán, trénink do hodinek podle značky, zálohy, smazání dat a kontakt. VEYVO support: logging and importing runs, the training plan, watch export per brand, backups and contact.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0D0E11" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)">
@@ -54,9 +54,38 @@
       <details>
         <summary>Umí VEYVO načítat běhy automaticky?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><strong>iPhone:</strong> VEYVO umí načíst běhy z&nbsp;aplikace Zdraví (Apple Health), když mu to povolíš. Přístup je jen pro čtení a&nbsp;data zůstávají v&nbsp;iPhonu. Zrušíš ho v&nbsp;<span class="path">Nastavení iPhonu › Soukromí a&nbsp;zabezpečení › Zdraví › VEYVO</span>.</p>
+          <p><strong>iPhone:</strong> VEYVO umí načíst běhy z&nbsp;aplikace Zdraví (Apple Health), když mu to povolíš. Přístup je jen pro čtení a&nbsp;VEYVO načtené běhy nikam neposílá. Zrušíš ho v&nbsp;<span class="path">Nastavení iPhonu › Soukromí a&nbsp;zabezpečení › Zdraví › VEYVO</span>.</p>
           <p><strong>Android:</strong> zatím běhy zapisuješ ručně. Načítání přes Health Connect plánujeme pro některou z&nbsp;dalších verzí.</p>
           <p><strong>Windows:</strong> aplikace pro Windows umí načítat běhy z&nbsp;tvého účtu Strava (<span class="path">Nastavení › Propojení</span>). Když stejný běh zapíšeš i&nbsp;ručně, VEYVO oba záznamy spojí a&nbsp;platí tvůj zapsaný čas a&nbsp;vzdálenost.</p>
+        </div>
+      </details>
+    </div>
+
+    <h2>Tréninkový plán</h2>
+    <div class="faq">
+      <details>
+        <summary>Jak vytvořím plán?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>Plán nabídne úvodní průvodce, později ho vytvoříš na stránce <span class="path">Plán</span> nebo v&nbsp;<span class="path">Nastavení › Plán a&nbsp;zdraví</span>. Vybereš cíl (5 km, 10 km, půlmaraton, maraton, vlastní vzdálenost nebo Kondici bez závodu), dny, kdy můžeš běhat, a&nbsp;odpovíš na pár otázek o&nbsp;svém běhání. VEYVO z&nbsp;toho v&nbsp;zařízení sestaví týdny a&nbsp;tréninky. Když ještě neuběhneš 30 minut bez zastavení, plán začne střídáním běhu a&nbsp;chůze.</p>
+          <p>Plán se upravuje podle toho, co opravdu naběháš. Trénink můžeš přesunout, vynechat nebo vybrat lehčí verzi a&nbsp;celý plán kdykoli ukončit.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Odkud plán bere tempa?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>Z&nbsp;tvé současné výkonnosti, ne z&nbsp;cílového času: ze závodu nebo testu naplno za posledních 6 měsíců, jinak z&nbsp;krátkého testu na začátku plánu. Nová tempa ti VEYVO nejdřív navrhne a&nbsp;platí, až je potvrdíš; dají se i&nbsp;vrátit. Dokud výkonnost nezná, vede tě podle pocitu. Lehké běhy může hlídat i&nbsp;tepový limit, pokud máš u&nbsp;běhů tep nebo vyplněný rok narození.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Jak přesný je odhad času?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>Je to rozpětí, ne slib. VEYVO ukazuje pravděpodobné a&nbsp;širší rozpětí podle tvého závodu nebo testu a&nbsp;týdenního objemu. Počasí, trať, den závodu i&nbsp;málo dat výsledek posunou. Hodnota „Pokud splníš plán“ je projekce, která není ověřená. Jak odhady vyšly na tvých závodech, uvidíš ve <span class="path">Výkonnost › Přesnost odhadů</span>.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Proč se VEYVO ptá na zdraví?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>Než plán zařadí test nebo trénink naplno, zeptá se na sedm věcí, třeba na bolest na hrudi nebo nedávnou nemoc. Když na některou odpovíš ano, sestaví plán bez nich a&nbsp;doporučí poradit se s&nbsp;lékařem. Tvůj cílový závod v&nbsp;plánu zůstane. Není to lékařské vyšetření a&nbsp;odpověď „ne“ neznamená, že je zátěž bezpečná. Odpovědi platí rok a&nbsp;změníš je v&nbsp;<span class="path">Nastavení › Plán a&nbsp;zdraví</span>. VEYVO je nikam neposílá.</p>
         </div>
       </details>
     </div>
@@ -83,6 +112,7 @@
         <div class="answer">
           <p>Na <a href="https://intervals.icu">intervals.icu</a> se přihlas a&nbsp;otevři <span class="path">Settings › Developer Settings</span>. Zkopíruj API key a&nbsp;vlož ho ve VEYVO v&nbsp;okně Do hodinek nebo v&nbsp;<span class="path">Nastavení › Propojení</span>.</p>
           <p>Jednou v&nbsp;intervals.icu: v&nbsp;Settings propoj účet svých hodinek a&nbsp;zapni nahrávání plánovaných tréninků (Upload planned workouts). Nastav si i&nbsp;prahové tempo pro běh, jinak se cílová tempa do hodinek nepřenesou.</p>
+          <p>VEYVO pošle jen trénink, který odešleš: datum, název, popis, kroky, cílová tempa a&nbsp;případné tepové limity. Tepové limity spočítané z&nbsp;běhů z&nbsp;Apple Health neposílá.</p>
           <p>Klíč zůstává jen ve tvém zařízení. Odebereš ho v&nbsp;<span class="path">Nastavení › Propojení › Odebrat klíč</span>. intervals.icu je služba třetí strany a&nbsp;platí pro ni její vlastní podmínky.</p>
         </div>
       </details>
@@ -93,7 +123,7 @@
       <details>
         <summary>Kde jsou moje data a&nbsp;jak je zálohovat?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p>Všechno je jen v&nbsp;tvém zařízení, VEYVO nemá účet ani cloud. Zálohu do souboru uložíš v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Exportovat zálohu</span>. Je to jeden soubor JSON se všemi daty, ulož si ho na bezpečné místo.</p>
+          <p>VEYVO ukládá data do tvého zařízení, nemá účet ani cloud. Pokud máš zapnutou zálohu telefonu (Google, iCloud nebo počítač), mohou být i&nbsp;v&nbsp;ní. Zálohu do souboru uložíš v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Exportovat zálohu</span>. Je to jeden nešifrovaný soubor JSON se všemi daty včetně zdravotních odpovědí, ulož si ho na bezpečné místo.</p>
           <p>VEYVO navíc jednou denně ukládá automatickou zálohu v&nbsp;zařízení (drží posledních 14) a&nbsp;před nahrazením nebo smazáním dat ještě samostatnou kopii. Najdeš je v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Automatické zálohy</span>. Automatické zálohy jsou ve stejném zařízení, takže při ztrátě telefonu nepomůžou; pro jistotu si občas exportuj zálohu do souboru.</p>
         </div>
       </details>
@@ -107,7 +137,7 @@
       <details>
         <summary>Jak smažu svoje data?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><span class="path">Nastavení › Data a&nbsp;zálohy › Smazat všechna data</span> smaže běhy, regeneraci, plán, profil i&nbsp;nastavení Před během. VEYVO předtím uloží bezpečnostní kopii mezi Automatické zálohy, aby šlo smazání vrátit. Úplně všechno včetně automatických záloh smaže odinstalace aplikace. Podrobnosti jsou v&nbsp;<a href="../privacy/#cs-smazani">zásadách ochrany osobních údajů</a>.</p>
+          <p><span class="path">Nastavení › Data a&nbsp;zálohy › Smazat všechna data</span> smaže běhy, regeneraci, plán a&nbsp;jeho historii, zdravotní odpovědi, odhady, profil i&nbsp;nastavení Před během. VEYVO předtím uloží bezpečnostní kopii mezi Automatické zálohy, aby šlo smazání vrátit. V&nbsp;zařízení s&nbsp;Androidem nebo iOS smaže úplně všechno včetně automatických záloh odinstalace aplikace. Kopie v&nbsp;záloze telefonu se maže zvlášť, v&nbsp;nastavení zálohy. Podrobnosti jsou v&nbsp;<a href="../privacy/#cs-smazani">zásadách ochrany osobních údajů</a>.</p>
         </div>
       </details>
     </div>
@@ -123,8 +153,8 @@
         <div class="answer"><p>V&nbsp;<span class="path">Nastavení › Vzhled a&nbsp;jazyk</span>. Čeština a&nbsp;angličtina se přepnou hned a&nbsp;volba zůstane uložená.</p></div>
       </details>
       <details>
-        <summary>Odkud VEYVO bere tempa a&nbsp;doporučení?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
-        <div class="answer"><p>Jen z&nbsp;toho, co zapíšeš: tempa vycházejí z&nbsp;tvého nejlepšího běhu na 5&nbsp;km a&nbsp;cílového času, další běh z&nbsp;posledního běhu, úsilí a&nbsp;dnů, kdy můžeš běhat. Rady na stránce Před během jsou obecné a&nbsp;mají odkazy na zdroje. VEYVO nenahrazuje trenéra ani lékaře.</p></div>
+        <summary>Odkud VEYVO bere doporučení?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer"><p>Jen z&nbsp;toho, co zapíšeš nebo načteš, a&nbsp;z&nbsp;tvých odpovědí. S&nbsp;plánem vychází další trénink z&nbsp;plánu, bez něj z&nbsp;posledního běhu, úsilí a&nbsp;dnů, kdy můžeš běhat. Před klíčovým tréninkem se VEYVO zeptá na nemoc, bolest a&nbsp;zotavení a&nbsp;podle odpovědí navrhne trénovat podle plánu, zkrátit, přesunout, běžet lehce nebo mít volno. Rady na stránce Před během jsou obecné a&nbsp;mají odkazy na zdroje. VEYVO nenahrazuje trenéra ani lékaře.</p></div>
       </details>
     </div>
 
@@ -151,9 +181,38 @@
       <details>
         <summary>Can VEYVO import runs automatically?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><strong>iPhone:</strong> VEYVO can import your runs from Apple Health if you allow it. Access is read-only and the data stays on your iPhone. Withdraw it in <span class="path">iPhone Settings › Privacy &amp; Security › Health › VEYVO</span>.</p>
+          <p><strong>iPhone:</strong> VEYVO can import your runs from Apple Health if you allow it. Access is read-only and VEYVO does not send the imported runs anywhere. Withdraw it in <span class="path">iPhone Settings › Privacy &amp; Security › Health › VEYVO</span>.</p>
           <p><strong>Android:</strong> for now you log runs by hand. Importing through Health Connect is planned for a later version.</p>
           <p><strong>Windows:</strong> the Windows app can import runs from your Strava account (<span class="path">Settings › Connections</span>). When you also log the same run by hand, VEYVO merges the two and keeps the time and distance you typed.</p>
+        </div>
+      </details>
+    </div>
+
+    <h2>Training plan</h2>
+    <div class="faq">
+      <details>
+        <summary>How do I create a plan?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>The welcome guide offers a plan; later you create one on the <span class="path">Plan</span> page or in <span class="path">Settings › Plan and health</span>. Pick a goal (5 km, 10 km, a half marathon, a marathon, your own distance, or Get fitter without a race) and the days you can run, and answer a few questions about your running. VEYVO builds the weeks and sessions on your device. If you cannot run for 30 minutes without stopping yet, the plan starts with run-walk sessions.</p>
+          <p>The plan adapts to what you actually run. You can move or skip a session, pick an easier version, and end the plan at any time.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Where do the plan's paces come from?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>From your current fitness, not from your target time: a race or all-out test from the last 6 months, otherwise a short test at the start of the plan. VEYVO suggests new paces first; they apply once you confirm them, and you can go back. Until it knows your fitness, it guides you by feel. A heart-rate limit can also guide easy runs if your runs have heart rate or you entered your year of birth.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How accurate is the time estimate?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>It is a range, not a promise. VEYVO shows a likely and a wider range from your race or test and your weekly volume. Weather, the course, the day itself and little data all shift the result. The "if you complete the plan" value is a projection that has not been verified. See how the estimates turned out in your races under <span class="path">Progress › Prediction accuracy</span>.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Why does VEYVO ask about my health?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>Before the plan includes an all-out test or session, it asks seven questions, for example about chest pain or a recent illness. If you answer yes to any of them, it builds the plan without those and suggests talking to a doctor. A race you chose as your goal stays in the plan. This is not a medical examination, and answering "no" does not mean hard effort is safe. The answers are valid for a year and you can change them in <span class="path">Settings › Plan and health</span>. VEYVO does not send them anywhere.</p>
         </div>
       </details>
     </div>
@@ -180,6 +239,7 @@
         <div class="answer">
           <p>Sign in at <a href="https://intervals.icu">intervals.icu</a> and open <span class="path">Settings › Developer Settings</span>. Copy the API key and paste it into VEYVO in the Send to watch sheet or in <span class="path">Settings › Connections</span>.</p>
           <p>Once, in intervals.icu: connect your watch account in Settings and turn on Upload planned workouts. Also set a Run threshold pace, otherwise pace targets do not reach the watch.</p>
+          <p>VEYVO sends only the workout you choose to send: its date, name, description, steps, target paces and any heart-rate limits. It does not send heart-rate limits calculated from Apple Health runs.</p>
           <p>The key stays on your device only. Remove it in <span class="path">Settings › Connections › Remove key</span>. intervals.icu is a third-party service with its own terms.</p>
         </div>
       </details>
@@ -190,7 +250,7 @@
       <details>
         <summary>Where is my data and how do I back it up?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p>Everything stays on your device; VEYVO has no account and no cloud. Save a backup to a file in <span class="path">Settings › Data and backups › Export backup</span>. It is one JSON file with all your data; keep it somewhere safe.</p>
+          <p>VEYVO stores your data on your device; it has no account and no cloud. Your phone's own backup (Google, iCloud or a computer) may include it if you turned that on. Save a backup to a file in <span class="path">Settings › Data and backups › Export backup</span>. It is one unencrypted JSON file with all your data, health answers included; keep it somewhere safe.</p>
           <p>VEYVO also saves an automatic backup on the device once a day (it keeps the last 14) and a separate copy before data is replaced or deleted. You find them in <span class="path">Settings › Data and backups › Automatic backups</span>. They live on the same device, so they will not help if you lose the phone; export a backup file now and then.</p>
         </div>
       </details>
@@ -204,7 +264,7 @@
       <details>
         <summary>How do I delete my data?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><span class="path">Settings › Data and backups › Delete all data</span> deletes runs, recovery, plan, profile and your Before the run settings. VEYVO first keeps a safety copy among the Automatic backups so the deletion can be undone. Uninstalling the app removes everything, automatic backups included. Details are in the <a href="../privacy/#en-deletion">privacy policy</a>.</p>
+          <p><span class="path">Settings › Data and backups › Delete all data</span> deletes runs, recovery, the plan and its history, health answers, estimates, profile and your Before the run settings. VEYVO first keeps a safety copy among the Automatic backups so the deletion can be undone. On Android and iPhone, uninstalling the app removes everything on the device, automatic backups included. A copy in your phone's backup is deleted separately, in the backup settings. Details are in the <a href="../privacy/#en-deletion">privacy policy</a>.</p>
         </div>
       </details>
     </div>
@@ -220,8 +280,8 @@
         <div class="answer"><p>In <span class="path">Settings › Appearance and language</span>. Czech and English switch right away and the choice stays saved.</p></div>
       </details>
       <details>
-        <summary>Where do the paces and suggestions come from?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
-        <div class="answer"><p>Only from what you log: paces come from your best 5 km run and your goal time, the next run from your last run, its effort and the days you can run. The tips on the Before the run page are general guidance with links to their sources. VEYVO does not replace a coach or a doctor.</p></div>
+        <summary>Where do the suggestions come from?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer"><p>Only from what you log or import and from your answers. With a plan, the next session comes from the plan; without one, from your last run, its effort and the days you can run. Before a key session VEYVO asks about illness, pain and recovery, and suggests training as planned, shortening, moving, an easy run or rest. The tips on the Before the run page are general guidance with links to their sources. VEYVO does not replace a coach or a doctor.</p></div>
       </details>
     </div>
 
@@ -238,8 +298,8 @@
     <div class="health">
       <svg class="ic"><use href="#i-info"/></svg>
       <div>
-        <p class="l-cs">VEYVO není zdravotnický prostředek a&nbsp;nediagnostikuje, neléčí, nevyléčí ani nepředchází žádnému onemocnění. Rady k&nbsp;tréninku, regeneraci a&nbsp;jídlu jsou obecné. Před náročnějším tréninkem nebo při zdravotních potížích se poraď s&nbsp;lékařem.</p>
-        <p class="l-en" lang="en">VEYVO is not a medical device and does not diagnose, treat, cure or prevent any medical condition. Its training, recovery and nutrition tips are general guidance. Talk to a doctor or another healthcare professional before harder training or if you have health concerns.</p>
+        <p class="l-cs">VEYVO není zdravotnický prostředek a&nbsp;nediagnostikuje, neléčí, nevyléčí ani nepředchází žádnému onemocnění. Tréninkový plán a&nbsp;rady k&nbsp;tréninku, regeneraci a&nbsp;jídlu jsou obecné, odhady časů jsou orientační a&nbsp;výsledek nezaručují. Před náročnějším tréninkem nebo při zdravotních potížích se poraď s&nbsp;lékařem.</p>
+        <p class="l-en" lang="en">VEYVO is not a medical device and does not diagnose, treat, cure or prevent any medical condition. Its training plan and its training, recovery and nutrition tips are general guidance; time estimates are approximate and promise no result. Talk to a doctor or another healthcare professional before harder training or if you have health concerns.</p>
       </div>
     </div>
     <div class="foot-links">

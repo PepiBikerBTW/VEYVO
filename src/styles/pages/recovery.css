@@ -151,3 +151,42 @@
 .rec-anim .rec-grid > :nth-child(2), .rec-anim .rec-strip > :nth-child(2) { --i: 1; }
 .rec-anim .rec-grid > :nth-child(3), .rec-anim .rec-strip > :nth-child(3) { --i: 2; }
 .rec-anim.is-open:not(.rec-in-dialog) { animation: veyvo-fade-in var(--dur-3) var(--ease-out) both; }
+
+/* ---------------------------------------------------------------- 0.6 readiness check (variant 'readiness') */
+.rec-ready.is-open:not(.rec-in-dialog) { box-shadow: inset 2px 0 0 var(--accent); }
+.rec-ready-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .8fr);
+  gap: 14px 28px; align-items: start;
+}
+.rec-ready-yns { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+.rec-ready-yn { display: flex; align-items: center; gap: 8px; }
+.rec-ready-yn .rec-l { color: var(--text-faint); min-width: 52px; }
+.rec-opt { color: var(--text-faint); }
+.rec-ready-verdict {
+  display: flex; flex-direction: column; gap: 8px;
+  padding: 10px 12px; border-radius: var(--r-md);
+  background: var(--surface-2); border: 1px solid var(--line-soft);
+  font-size: 13.5px; line-height: 1.4; color: var(--text-muted);
+}
+.rec-ready-verdict p { margin: 0; }
+.rec-ready-verdict.is-empty { background: transparent; border-style: dashed; color: var(--text-faint); }
+.rec-ready-verdict.is-green { background: var(--good-soft); border-color: transparent; }
+.rec-ready-verdict.is-yellow { background: var(--warn-soft); border-color: transparent; }
+.rec-ready-verdict.is-red { background: var(--danger-soft); border-color: transparent; }
+.rec-ready-line { display: flex; align-items: center; gap: 8px; }
+.rec-ready-line b { color: var(--text); font-weight: 600; }
+.rec-ready-dot { flex: none; width: 10px; height: 10px; border-radius: 2px; background: var(--text-faint); }
+.is-green .rec-ready-dot { background: var(--good); }
+.is-yellow .rec-ready-dot { background: var(--warn); }
+.is-red .rec-ready-dot { background: var(--danger); }
+.rec-ready-why { font-size: 12.5px; color: var(--text-muted); }
+.rec-ready-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.rec-ready-choice[aria-pressed="true"] { color: var(--text); }
+@container (max-width: 700px) {
+  .rec-ready-grid { grid-template-columns: minmax(0, 1fr); gap: 16px; }
+}
+@media (max-width: 760px) {
+  .rec .scale > button { height: 44px; }
+  .rec-ready-choices .btn { flex: 1; }
+}

@@ -176,12 +176,15 @@ test('app.build follows VeyvoPlatform.build: the play shell hides Strava and the
 
 test('Settings in a store build: no Aktualizace section, no Strava group, the privacy policy link', () => {
   const S = UI.settings;
-  assert.deepEqual([...S.sectionsFor(app.build)], ['profile', 'appearance', 'connections', 'data', 'about']);
-  assert.deepEqual([...S.sectionsFor(GITHUB)], ['profile', 'appearance', 'connections', 'data', 'updates', 'about']);
+  // 0.6: "Plán a zdraví" (training) is in every build; only Aktualizace is github-only
+  assert.deepEqual([...S.sectionsFor(app.build)], ['profile', 'training', 'appearance', 'connections', 'data', 'about']);
+  assert.deepEqual([...S.sectionsFor(GITHUB)], ['profile', 'training', 'appearance', 'connections', 'data', 'updates', 'about']);
+  assert.deepEqual([...S.sectionsFor({ channel: 'appstore', store: true })], ['profile', 'training', 'appearance', 'connections', 'data', 'about']);
   const shown = S.sectionsFor(app.build);
   assert.equal(S.sectionOf('updates', shown), 'about', 'a link to Aktualizace lands on O aplikaci (the version)');
   assert.equal(S.sectionOf('update', shown), 'about');
   assert.equal(S.sectionOf('strava', shown), 'connections');
+  assert.equal(S.sectionOf('plan', shown), 'training', 'the plan settings exist in a store build too');
   assert.equal(S.sectionOf('updates'), 'updates', 'the github build still has it');
   assert.deepEqual(S.connectionsFor(app.build), ['intervals']);
   assert.deepEqual(S.connectionsFor(GITHUB), ['strava', 'intervals']);
@@ -248,6 +251,16 @@ const NOT_IN_STORE = {
   // a plain browser only (Android has CapacitorHttp)
   'workout.intervals.unavailable': 'web only'
 };
+
+test('0.6 plan, health and onboarding texts are store-safe in every build (no Windows, APK, GitHub)', () => {
+  const FORBIDDEN = /Windows|\bAPK\b|GitHub/i;
+  const prefixes = ['settings.training.', 'settings.regen.', 'settings.lead.training', 'settings.section.training', 'settings.profile.', 'settings.data.versionHint', 'onboarding.'];
+  for (const locale of ['cs', 'en']) {
+    const keys = I18n.keys().filter(k => prefixes.some(p => k.startsWith(p)));
+    assert.ok(keys.length > 40, locale + ': the 0.6 keys are registered');
+    for (const key of keys) assert.doesNotMatch(String(I18n.t(key, { n: 2 }, locale)), FORBIDDEN, key + ' ' + locale);
+  }
+});
 
 test('every text naming Windows, APK or GitHub is one a store build never shows', () => {
   Platform.registerMessages(I18n);

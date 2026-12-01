@@ -18,7 +18,7 @@ Requirements for testers: an Android phone with Android 7.0 or newer and Google 
 
 Ahoj,
 
-dělám běžeckou aplikaci **VEYVO**: běžecký deník a plán tréninku. Zapíšeš běh a VEYVO spočítá tempo, ukáže, kolik ti chybí do cíle, navrhne další trénink a pošle ho do hodinek. Je zdarma, bez účtu a bez reklam a data zůstávají v telefonu.
+dělám běžeckou aplikaci **VEYVO**: běžecký deník a plán tréninku. Zapíšeš běh a VEYVO spočítá tempo, ukáže, kolik ti chybí do cíle, sestaví tréninkový plán a pošle trénink do hodinek. Je zdarma, bez účtu a bez reklam a data jsou v telefonu.
 
 Než ji Google pustí do obchodu Google Play, musí ji **aspoň 12 lidí testovat 14 dní v kuse**. Budu moc rád, když mezi nimi budeš.
 
@@ -29,17 +29,18 @@ Než ji Google pustí do obchodu Google Play, musí ji **aspoň 12 lidí testova
 4. **Nech aplikaci nainstalovanou aspoň 14 dní a z testování se neodhlašuj.** Jinak se Googlu počítání dnů zastaví.
 
 **Co vyzkoušet během těch 14 dní (stačí párkrát):**
+- vytvoř si plán (cíl, dny, pár otázek včetně zdravotních; nemusíš podle něj trénovat) a řekni mi, co v něm nedává smysl;
 - zapiš pár běhů (třeba 5 km za 27:30) a podívej se na Přehled, Plán a Výkonnost;
 - vyplň regeneraci (spánek, únava, bolest svalů) třemi klepnutími na Přehledu;
-- v Plánu přidej trénink z knihovny a pošli ho přes **Do hodinek** do svých hodinek nebo jako soubor či text;
+- v Plánu vyber trénink z plánu nebo z knihovny a pošli ho přes **Do hodinek** do svých hodinek nebo jako soubor či text;
 - otevři **Před během** a projdi časový plán a kontrolní seznam;
 - v Nastavení přepni jazyk a motiv a ulož si zálohu do souboru.
 
 **Zpětná vazba:** odpověz na tenhle e-mail, nebo napiš soukromou zpětnou vazbu přímo v Google Play u VEYVO. Pomůže, když přidáš model telefonu a co jsi zrovna dělal. Každý postřeh se počítá, i „tohle mi nedává smysl“.
 
-Aplikace po tobě nechce žádný účet ani platbu a nic neodesílá mně: běhy zůstávají jen v tvém telefonu. Zásady ochrany osobních údajů: https://pepibikerbtw.github.io/VEYVO/privacy/
+Aplikace po tobě nechce žádný účet ani platbu a nic neodesílá mně: běhy, plán i zdravotní odpovědi jsou v tvém telefonu. Zálohu dat, snímky zdravotních odpovědí ani jiné zdravotní údaje mi prosím neposílej. Zásady ochrany osobních údajů: https://pepibikerbtw.github.io/VEYVO/privacy/
 
-VEYVO není zdravotnický prostředek; rady k tréninku a jídlu jsou obecné.
+VEYVO není zdravotnický prostředek; plán a rady k tréninku a jídlu jsou obecné. Před náročnějším tréninkem nebo při zdravotních potížích se poraď s lékařem.
 
 Díky moc!
 Pepa (Josef Kožíšek)
@@ -52,7 +53,7 @@ Pepa (Josef Kožíšek)
 
 Hi,
 
-I am building **VEYVO**, a running journal and training plan. Log a run and VEYVO works out your pace, shows how far you are from your goal, suggests the next session and sends it to your watch. It is free, with no account and no ads, and your data stays on your phone.
+I am building **VEYVO**, a running journal and training plan. Log a run and VEYVO works out your pace, shows how far you are from your goal, builds a training plan and sends workouts to your watch. It is free, with no account and no ads, and your data is on your phone.
 
 Before Google lets it into the Google Play store, **at least 12 people have to test it for 14 days in a row**. I would be very grateful if you were one of them.
 
@@ -63,17 +64,18 @@ Before Google lets it into the Google Play store, **at least 12 people have to t
 4. **Keep the app installed for at least 14 days and do not leave the test.** Otherwise Google's day count stops.
 
 **What to try during those 14 days (a few times is enough):**
+- create a plan (goal, days, a few questions including health ones; you do not have to train by it) and tell me what makes no sense in it;
 - log a few runs (for example 5 km in 27:30) and look at Overview, Plan and Progress;
 - fill in recovery (sleep, fatigue, muscle soreness) with three taps on Overview;
-- in Plan, add a session from the library and use **Send to watch** to get it onto your watch, or as a file or text;
+- in Plan, pick a session from the plan or the library and use **Send to watch** to get it onto your watch, or as a file or text;
 - open **Before the run** and go through the timeline and the checklist;
 - in Settings, switch the language and the theme, and save a backup to a file.
 
 **Feedback:** reply to this email, or send private feedback on the VEYVO page in Google Play. It helps to add your phone model and what you were doing. Every note counts, even "this makes no sense to me".
 
-The app asks for no account and no payment and sends nothing to me: your runs stay on your phone. Privacy policy: https://pepibikerbtw.github.io/VEYVO/privacy/
+The app asks for no account and no payment and sends nothing to me: your runs, plan and health answers are on your phone. Please do not send me a data backup, screenshots of your health answers or other health details. Privacy policy: https://pepibikerbtw.github.io/VEYVO/privacy/
 
-VEYVO is not a medical device; its training and food tips are general guidance.
+VEYVO is not a medical device; its plan and its training and food tips are general guidance. Talk to a doctor before harder training or if you have health concerns.
 
 Thank you!
 Pepa (Josef Kožíšek)

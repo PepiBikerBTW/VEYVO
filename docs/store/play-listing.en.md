@@ -2,7 +2,7 @@
 
 Paste into Play Console: *Grow users › Store presence › Main store listing* (default language en-US; add cs-CZ from [play-listing.cs.md](play-listing.cs.md) as a translation). The `text` blocks are pasted exactly as they are; `node docs/store/count-chars.cjs` (and `npm test`) checks the lengths.
 
-For the **first Google Play release** (`play` channel): no Strava, no GitHub updates, no Health Connect. When Health Connect run import arrives, update this description, Data safety and the Health apps declaration (see [declarations.md](declarations.md)).
+For the **first Google Play release** (0.6.0, `play` channel): no Strava, no GitHub updates, no Health Connect. When Health Connect run import arrives, update this description, Data safety and the Health apps declaration (see [declarations.md](declarations.md)).
 
 ## App name (max 30 characters)
 <!-- field: name | max: 30 -->
@@ -19,18 +19,22 @@ A running journal and training plan, no account. Send workouts to your watch.
 ## Full description (max 4000 characters)
 <!-- field: full | max: 4000 -->
 ```text
-VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and suggests the next session for the days you can run. Then send the workout to your watch. No account needed: everything stays on your phone.
+VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and builds a plan for the days you can run. Then send the workout to your watch. No account needed: your data is on your phone and VEYVO does not send it anywhere on its own.
 
 Overview
 • Today's suggestion: run or rest, and when your next session is
 • Your next run with its distance and pace range
 • A goal for 5 km, 10 km, a half marathon, a marathon or your own distance: your best time, the target and what is left
-• Recovery in three taps: sleep, fatigue and muscle soreness. When fatigue or soreness is high, VEYVO suggests rest.
+• Recovery: sleep, fatigue and muscle soreness. Before a key session also illness, pain and an optional morning heart rate. From your answers VEYVO suggests training as planned, shortening, moving, an easy run or rest.
 
 My plan
-• A week built around the days you pick
+• A plan built from your goal, race date, running days and how much you run now: 5 km, 10 km, half marathon, marathon, or general fitness without a race
+• New to running? The plan can start with run-walk sessions
+• An overview of weeks and phases; move, skip or ease sessions
+• A few health questions before the plan includes an all-out test
 • A session library: easy run, long run, 6 × 400 m, 5 × 1 km, 3 × 2 km at threshold pace and a 5 km test
-• Paces based on your best 5 km run and your goal time
+• Plan paces come from a race or a test, not from your target time, and apply once you confirm them
+• A race time estimate shown as a range, not a promise
 
 Progress
 • A chart of the pace of every run with your goal line
@@ -51,14 +55,14 @@ A timeline for food and drink before you run, a fuel estimate for runs longer th
 
 Your data
 • No account, no ads, no analytics, no tracking
-• Your data stays on your phone and the app works offline
+• Your data is on your phone and the app works offline
 • An automatic daily backup on the phone, plus a backup file you can restore on another device
 • The intervals.icu link is optional and uses your own API key
 • Czech and English, dark and light theme
 
 VEYVO is free.
 
-VEYVO is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Its training, recovery and nutrition tips are general guidance. Consult a healthcare professional before starting a training or nutrition program.
+VEYVO is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Its training plan and its training, recovery and nutrition tips are general guidance and promise no result. Consult a healthcare professional before starting a training or nutrition program.
 
 Garmin, Apple Watch, COROS, Suunto, Huawei, Amazfit, Polar, Samsung, Pixel Watch, Zwift, TrainingPeaks and intervals.icu are trademarks of their respective owners. VEYVO is not affiliated with or endorsed by them.
 ```
@@ -67,7 +71,7 @@ Garmin, Apple Watch, COROS, Suunto, Huawei, Amazfit, Polar, Samsung, Pixel Watch
 Play Console: *Release › (track) › Create release › Release notes*, language `<en-US>`.
 <!-- field: release-notes | max: 500 -->
 ```text
-First release on Google Play. A run journal, a training plan built around the days you can run, progress from your own runs, workouts for your watch through intervals.icu or as a file, and tips before you run. In Czech and English, with no account and no ads.
+First release on Google Play. A run journal, a training plan for 5 km to a marathon or general fitness, time estimates shown as a range, progress from your own runs, workouts for your watch through intervals.icu or as a file, and tips before you run. In Czech and English, with no account and no ads.
 ```
 
 ## Category and contact details
@@ -89,4 +93,4 @@ First release on Google Play. A run journal, a training plan built around the da
 | Feature graphic | `play-feature-en.png` | 1024 × 500, 24-bit PNG |
 | Phone screenshots (order 1–6) | `play-phone-en-1-overview.png` … `play-phone-en-6-result.png` | 1080 × 2400, 24-bit PNG |
 
-The screenshots come from the real app (`play` build) with demo data: the developer's own nine runs from 27 Oct to 24 Nov 2026, with today set to 27 Nov 2026. `tests/visual/store-graphics.cjs` recreates them (see the script header). A YouTube video is optional; there is none yet.
+The screenshots come from the real app (`play` build) with demo data: the developer's own nine runs from 27 Oct to 24 Nov 2026, with today set to 27 Nov 2026. **They predate 0.6** and do not show the generated plan: render them again before submitting. `tests/visual/store-graphics.cjs` recreates them (see the script header). A YouTube video is optional; there is none yet.

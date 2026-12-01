@@ -322,6 +322,13 @@
     return Object.keys(found).sort().join(',');
   }
 
+  /** Sorted keys whose entry is a plural object ({ one, few, many, other }) in any locale, optionally in one namespace. */
+  function pluralKeys(namespace) {
+    return keys(namespace).filter(function (k) {
+      return LOCALES.some(function (l) { const e = own(dictionaries[l], k); return !!e && typeof e === 'object'; });
+    });
+  }
+
   /**
    * audit(namespace?) -> { missing: { cs: [...], en: [...] }, incompletePlurals: [{ key, locale,
    * missing }], placeholderMismatch: [key] }. Use in tests to keep both languages complete.
@@ -471,6 +478,7 @@
     onMissing: onMissing,
     apply: apply,
     keys: keys,
+    pluralKeys: pluralKeys,
     audit: audit,
     escapeHtml: escapeHtml
   };

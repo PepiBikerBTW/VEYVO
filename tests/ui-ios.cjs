@@ -137,11 +137,25 @@ run('VEYVO UI on iPhone: Apple Zdraví import, Apple Watch through WorkoutKit', 
   t.ok(!/Samsung|Pixel/.test(sheetText), 'no Samsung / Pixel Watch tiles in the iPhone build (guideline 2.3.10)');
   await t.exec("await T.closeDialogs();");
 
-  // ------------------------------------------------------------ 4. O aplikaci
+  // ------------------------------------------------------------ 4. O aplikaci (section 5 is the 0.6 plan)
   await t.exec("VeyvoUI.app.dialogs.open('settings', { section: 'about' }); await T.wait(() => /Apple Zdraví VEYVO jen čte/.test(T.text(T.dialog())), 3000, 'privacy line');");
   const about = await t.js("T.text(T.dialog())");
   t.match(about, /iPhone/, 'the platform is iPhone');
   t.ok(!/Android|Windows|GitHub|\bAPK\b/.test(about), 'O aplikaci names no other platform');
+  await t.exec("await T.closeDialogs();");
+
+  // ------------------------------------------------------------ 5. a seeded plan: renders, and Apple Watch schedules its session
+  await t.exec("VeyvoIosStub.set('wkSupported', true);");
+  await t.seed({ 'veyvo-state': t.plans.halfRunner }, 'plan');
+  await t.dayTo('2026-12-01', 'plan');
+  const plan = await t.exec("const d = T.derived(); return { status: d.plan.status, id: d.plan.today.workout.id, name: d.plan.today.workout.name, steps: d.plan.today.workout.steps.length, check: d.planCheck.violations, text: T.pageText() };");
+  t.equal([plan.status, plan.id, plan.check], ['active', 'plan-2026-12-01', []], 'the seeded plan is active on 1. 12.');
+  t.ok(plan.text.replace(/\s+/g, ' ').includes(plan.name.replace(/\s+/g, ' ')), 'the plan page shows today\'s session (' + plan.name + ')');
+  t.ok(!/Android|Windows|GitHub|\bAPK\b/.test(plan.text), 'the plan page names no other platform');
+  await t.exec("T.click('[data-key=\"plan-next-watch\"]'); await T.wait(() => T.$('dialog[open] [data-key=\"ws-watch-plan\"]'), 3000, 'Apple Watch flow for the plan session'); T.click('dialog[open] [data-key=\"ws-watch-plan\"]'); await T.wait(() => /Naplánováno na/.test(T.text(T.dialog())), 3000, 'scheduled');");
+  const planCall = await t.js("VeyvoIosStub.calls().filter(c => c.name === 'VeyvoWorkoutKit.schedule').slice(-1)[0].options");
+  const planModel = JSON.parse(planCall.workoutJson);
+  t.equal([planCall.date, planModel.id, planModel.steps.length], ['2026-12-01', plan.id, plan.steps], 'Apple Watch schedules the plan session on its day');
   await t.exec("await T.closeDialogs();");
   t.noErrors();
 }, {

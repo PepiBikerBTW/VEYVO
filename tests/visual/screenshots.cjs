@@ -5,7 +5,7 @@
 //   $ELECTRON --ozone-platform=headless --no-sandbox tests/visual/screenshots.cjs --out /tmp/shots \
 //       [--page home,plan,progress,nutrition,kit] [--theme dark,light] [--lang cs,en]
 //       [--size 1480x940,1120x720,412x915]   (aliases: desktop, min, phone)
-//       [--seed demo|empty|legacy|<file.json>] [--platform desktop|android|ios|web] [--strava off|connected|error]
+//       [--seed demo|plan|empty|legacy|<file.json>]  (plan = halfRunner of tests/fixtures/plan-states.js; use --today 2026-12-01) [--platform desktop|android|ios|web] [--strava off|connected|error]
 //       [--today YYYY-MM-DD] [--full] [--dialog name[:{"json":"params"}]] [--eval "<js>"]
 //       [--wait 700] [--anim] [--name prefix] [--index <other index.html>] [--scale 3] [--settle 450] [--css "<extra css>"]
 //       [--channel github|play|appstore]
@@ -128,6 +128,8 @@ function legacyState(theme, lang) {
 function seedFor(theme, lang) {
   if (seedKind === 'empty') return { 'veyvo-state': JSON.stringify(Object.assign(demoState(theme, lang), { runHistory: [], recoveryLogs: [], profile: { name: '', goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6], onboarded: false } })) };
   if (seedKind === 'legacy') return { 'veyvo-state': JSON.stringify(legacyState(theme, lang)) };
+  // 0.6: the reference half-marathon plan (its dates are fixed: --today 2026-12-01 is Tuesday of plan week 1)
+  if (seedKind === 'plan') return { 'veyvo-state': JSON.stringify(Object.assign(require('../fixtures/plan-states.js').halfRunner, { theme, language: lang })) };
   if (seedKind === 'none') return {};
   if (seedKind !== 'demo') return JSON.parse(fs.readFileSync(path.resolve(seedKind), 'utf8'));
   return { 'veyvo-state': JSON.stringify(demoState(theme, lang)) };

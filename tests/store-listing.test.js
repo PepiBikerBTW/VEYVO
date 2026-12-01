@@ -123,6 +123,76 @@ test('privacy policy: the URL the app opens, publisher, contact, effective date,
   }
 });
 
+// 0.6.0: the generated plan, the health questions and what may leave the device.
+const plain = html => html.replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ');
+const siteParts = () => {
+  const html = fs.readFileSync(path.join(SITE, 'privacy', 'index.html'), 'utf8');
+  return { cs: plain(html.slice(html.indexOf('id="cs"'), html.indexOf('id="en"'))), en: plain(html.slice(html.indexOf('id="en"'), html.indexOf('<footer'))) };
+};
+
+test('privacy policy names every kind of data the 0.6 state stores, in both languages', () => {
+  const need = {
+    cs: ['datum závodu', 'rok narození', 'maximální tep', 'jak ti běh šel', 'dokončený', 'bolest (místo a síla)', 'náročnost trati', 'naplno',
+      'nemoc, bolest, jak se cítíš zotavený a ranní tep', 'vygenerovaný plán', 'historii ukončených plánů', 'kolik km týdně běháš', 'zranění',
+      'srdeční onemocnění', 'bolest na hrudi', 'omdlení', 'kostmi, klouby', 'omezení od lékaře', 'těhotenství', 'nedávná nemoc',
+      'odhad kondice', 'odhady závodních časů uložené před závodem'],
+    en: ['race date', 'year of birth', 'maximum heart rate', 'how the run felt', 'completed', 'pain (place and level)', 'how hard the course was', 'all-out effort',
+      'illness, pain, how recovered you feel and your morning heart rate', 'generated plan', 'history of ended plans', 'how many km a week', 'injury',
+      'heart condition', 'chest pain', 'fainting', 'bone, joint', 'limits set by a doctor', 'pregnancy', 'recent illness',
+      'fitness estimate', 'race time predictions saved before a race']
+  };
+  const parts = siteParts();
+  for (const lang of ['cs', 'en']) for (const word of need[lang]) assert.ok(parts[lang].includes(word), lang + ': ' + word);
+});
+
+test('privacy policy: what is sent, system backups and deletion', () => {
+  const { cs, en } = siteParts();
+  assert.ok(cs.includes('VEYVO je nikam neposílá') && en.includes('VEYVO does not send them anywhere'), 'health data is not sent');
+  assert.ok(cs.includes('Tepové limity spočítané z běhů z Apple Health VEYVO neposílá') &&
+    en.includes('VEYVO does not send heart-rate limits calculated from Apple Health runs'), 'Health-derived limits');
+  assert.ok(cs.includes('název, popis tréninku, kroky, cílová tempa') && en.includes('its date, name, description, steps, target paces'), 'what intervals.icu receives');
+  assert.ok(cs.includes('zahrnout data aplikací včetně VEYVO do této zálohy, tedy i zdravotní odpovědi') &&
+    en.includes("VEYVO's too, in that backup, including your health answers"), 'system backups');
+  assert.ok(cs.includes('smaže běhy, regeneraci, plán a jeho historii, zdravotní odpovědi') && en.includes('the plan and its history, health answers'), 'Delete all data');
+  assert.ok(cs.includes('odstraní i kopie ze změny formátu dat') && cs.includes('Automatické zálohy a bezpečnostní kopie mohou smazané údaje') && en.includes('also removes the copies from a data format change') && en.includes('Automatic backups and safety copies can still hold deleted data'), 'copies');
+  // The backup rules the policy describes (the API key stays out of the Android cloud backup).
+  assert.match(read('mobile/android/app/src/main/AndroidManifest.xml'), /allowBackup="true"/);
+  assert.match(read('mobile/android/app/src/main/res/xml/data_extraction_rules.xml'), /<exclude domain="sharedpref" path="CapacitorStorage\.xml"/);
+  assert.match(read('mobile/android/app/src/main/res/xml/backup_rules.xml'), /<exclude domain="sharedpref" path="CapacitorStorage\.xml"/);
+});
+
+test('no page or listing says that everything stays on the device, or takes paces from the goal time', () => {
+  const texts = PAGES.map(p => ['site/' + p, plain(fs.readFileSync(path.join(SITE, p), 'utf8'))]);
+  for (const rel of PLAY.concat(APPSTORE)) for (const [id, text] of Object.entries(fields(rel))) texts.push([rel + ' ' + id, text]);
+  texts.push(['App Review note', fields('docs/store/declarations.md')['app-review-notes']]);
+  const banned = [
+    /všechno (zůstává|je) (jen )?v/i, /everything stays on/i, /data zůstávají v/i, /data stays on (the|your)/i, /never leaves the device/i,
+    /tempa vycházejí z tvého nejlepšího běhu/i, /paces (based on|come from) your best 5 km/i
+  ];
+  for (const [where, text] of texts) for (const re of banned) assert.doesNotMatch(text, re, where);
+});
+
+test('listings describe the generated plan modestly: source of paces, ranges, general guidance', () => {
+  for (const [rel, key] of PLAY.map(r => [r, 'full']).concat(APPSTORE.map(r => [r, 'description']))) {
+    const text = fields(rel)[key];
+    const need = langOf(rel) === 'cs'
+      ? ['ze závodu nebo testu, ne z cílového času', 'jako rozpětí, ne jako slib', 'zdravotní otázky', 'výsledek nezaručují', 'střídáním běhu a chůze']
+      : ['come from a race or a test, not from your target time', 'as a range, not a promise', 'health questions', 'promise no result', 'run-walk'];
+    for (const word of need) assert.ok(text.includes(word), rel + ': ' + word);
+    assert.doesNotMatch(text, /prevents? injur|injury[- ]free|předchází zranění|bez zranění|\bguarantees?\b|zaručeně|diagnostikuje z/i, rel + ': promises');
+  }
+});
+
+test('declarations cover 0.6: health questions, Medical answers, device status, intervals.icu content', () => {
+  const text = read('docs/store/declarations.md');
+  assert.doesNotMatch(text, /VEYVO 0\.4/);
+  for (const word of ['VEYVO 0.6.0', 'Why "Medical" stays No', 'Regulated medical device status', 'caffeine', 'Heart-rate limits derived from Apple Health runs are not sent', 'Health info']) {
+    assert.ok(text.includes(word), word);
+  }
+  const note = fields('docs/store/declarations.md')['app-review-notes'];
+  for (const word of ['Plan setup', 'health questions', 'not a diagnosis', 'ranges']) assert.ok(note.includes(word), 'App Review note: ' + word);
+});
+
 test('the public contact email appears only in the privacy policy, the support page, the store listings and the iOS release guide', () => {
   const allowed = new Set([
     'site/privacy/index.html', 'site/support/index.html',

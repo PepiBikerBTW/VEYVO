@@ -185,3 +185,161 @@ test('prefill and logDate for "Zapsat výsledek"', () => {
   assert.equal(plan.runTypeOf('intervals1k'), 'intervals');
   assert.equal(plan.runTypeOf('unknown'), 'easy');
 });
+
+// ---------------------------------------------------------------- 0.6 plan page helpers (docs/plan-engine.md)
+
+const FX = require('./fixtures/plan-states.js');
+
+test('plan texts: English has no Czech, banned words never appear', () => {
+  const czech = /[áčďéěíňóřšťúůýžÁČĎÉĚÍŇÓŘŠŤÚŮÝŽ]/;
+  const strings = (value, out) => { if (typeof value === 'string') out.push(value); else if (value && typeof value === 'object') Object.values(value).forEach(v => strings(v, out)); return out; };
+  for (const s of strings(plan.MESSAGES.en, [])) assert.doesNotMatch(s, czech, 'English: ' + s);
+  for (const s of strings(plan.MESSAGES, [])) assert.doesNotMatch(s, /výběh|indiánsk|VDOT/i, s);
+  assert.equal(plan.MESSAGES.cs.flag.outOfRange, 'mimo ověřený rozsah');
+  assert.equal(plan.MESSAGES.cs.proposal.accept, 'Potvrdit nová tempa');
+  assert.equal(plan.MESSAGES.cs.proposal.decline, 'Ponechat současná');
+  I18n.setLocale('cs');
+  assert.equal(I18n.t('plan.header.weeksLeft', { n: 19 }), 'za 19 týdnů');
+  assert.equal(I18n.t('plan.header.weeksLeft', { n: 2 }), 'za 2 týdny');
+});
+
+/** A Materialized plan (contract §4 shape) for halfRunner week 1, as derived.plan would hold it. */
+function halfMaterialized() {
+  const s = FX.halfRunner;
+  const sess = (date, type, runType, key, km, workout) => ({ id: 'plan-' + date, date, type, runType, key, phase: 'base', nameKey: 'planner.session.' + type + '.name', params: { km }, workout, plannedKm: km, plannedMinutes: 50, loadAU: 200, reasons: [] });
+  const B = Workouts.build;
+  const easyW = { id: 'plan-2026-12-01', name: 'Lehký běh 8 km', source: 'plan', date: '2026-12-01', steps: [B.step('active', B.distance(8000), B.pace(363, 402))] };
+  return {
+    status: 'active', currentWeek: 0, today: null, next: null, events: [],
+    weeks: s.training.plan.weeks.map((w, i) => ({
+      start: w.start, index: i, phase: w.phase, kind: w.kind, targetKm: w.plannedKm, doneKm: i === 0 ? 0 : 0,
+      reasons: i === 0 ? [{ code: 'volumeFollows', params: { target: 40, done: 37 } }] : [],
+      days: i === 0 ? [
+        { date: '2026-11-30', session: null, runIds: [], status: 'rest' },
+        { date: '2026-12-01', session: sess('2026-12-01', 'easy', 'easy', false, 8, easyW), runIds: [], status: 'today' },
+        { date: '2026-12-03', session: sess('2026-12-03', 'tempo', 'tempo', true, 9, null), runIds: [], status: 'planned' }
+      ] : []
+    }))
+  };
+}
+
+test('weekView: plan sessions overlay the week, the engine suggestion is not shown, targets and reasons carried', () => {
+  const s = FX.halfRunner;
+  const runs = Runs.sortRuns(s.runHistory);
+  const mat = halfMaterialized();
+  const nextRun = Training.nextRunAfterRun(runs[runs.length - 1], s.profile.days, '2026-12-01', null);
+  const week = plan.weekView(runs, { todayKey: '2026-12-01', profile: s.profile, nextRun, planned: [], offset: 0, plan: mat });
+  assert.equal(week.monday, '2026-11-30');
+  assert.deepEqual(week.plan, { index: 0, phase: 'base', kind: 'build', targetKm: 40, doneKm: 0, reasons: [{ code: 'volumeFollows', params: { target: 40, done: 37 } }], tuneUp: false });
+  const by = Object.fromEntries(week.days.map(d => [d.date, d]));
+  assert.equal(by['2026-12-01'].status, 'today');
+  assert.equal(by['2026-12-01'].plan.session.type, 'easy');
+  assert.equal(by['2026-12-01'].canLog, true);
+  assert.equal(by['2026-12-03'].status, 'planned');
+  assert.equal(by['2026-12-03'].plan.session.key, true);
+  assert.ok(week.days.every(d => !d.engine), 'with a plan the engine suggestion is not drawn');
+  assert.equal(week.summary.plannedCount, 2);
+  // a first test in the pre-week (R12) is drawn on its day although no stored week holds it
+  const pre = Object.assign({}, mat, { next: { id: 'plan-2026-11-29', date: '2026-11-29', type: 'timeTrial', runType: 'test5k', key: true, workout: null } });
+  const preWeek = plan.weekView(runs.filter(r => r.date < '2026-11-29'), { todayKey: '2026-11-27', profile: s.profile, nextRun: null, planned: [], offset: 0, plan: pre });
+  assert.equal(preWeek.days.find(d => d.date === '2026-11-29').plan.session.type, 'timeTrial');
+  assert.equal(preWeek.days.find(d => d.date === '2026-11-29').status, 'planned');
+  // previous week: outside the plan -> no overlay, the history stays
+  const prev = plan.weekView(runs, { todayKey: '2026-12-01', profile: s.profile, nextRun, planned: [], offset: -1, plan: mat });
+  assert.equal(prev.plan, null);
+  assert.ok(prev.summary.count >= 5);
+  // a library session booked on a plan day wins that day
+  const booked = plan.weekView(runs, { todayKey: '2026-12-01', profile: s.profile, nextRun, planned: [{ date: '2026-12-03', templateId: 'threshold', template: null, workout: null }], offset: 0, plan: mat });
+  assert.equal(booked.days.find(d => d.date === '2026-12-03').status, 'session');
+  // no plan: identical to buildWeek
+  assert.deepEqual(plan.weekView(runs, { todayKey: '2026-12-01', profile: s.profile, nextRun, planned: [], offset: 0, plan: null }).days.map(d => d.status),
+    plan.buildWeek(runs, { todayKey: '2026-12-01', profile: s.profile, nextRun, planned: [], offset: 0 }).days.map(d => d.status));
+});
+
+test('paceRows / proposalRows: E, M, HM, 10K, T, I, R from zones; the from -> to table for E/T/I/M', () => {
+  const zones = { score: 38.31, easy: { fast: 363, slow: 402 }, marathon: 374, half: 337, tenK: 317, fifteenK: 328, threshold: 317, interval: { fast: 285, slow: 291 }, rep: 264, hr: null };
+  assert.deepEqual(plan.paceRows(zones).map(r => [r.key, r.fast, r.slow]), [
+    ['easy', 363, 402], ['marathon', 374, null], ['half', 337, null], ['tenK', 317, null], ['threshold', 317, null], ['interval', 285, 291], ['rep', 264, null]
+  ]);
+  assert.deepEqual(plan.paceRows(null), []);
+  const after = Object.assign({}, zones, { easy: { fast: 350, slow: 388 }, threshold: 305 });
+  const rows = plan.proposalRows({ zonesBefore: zones, zonesAfter: after });
+  assert.deepEqual(rows.map(r => r.key), ['easy', 'threshold', 'interval', 'marathon']);
+  assert.equal(rows[1].from.fast, 317);
+  assert.equal(rows[1].to.fast, 305);
+});
+
+test('sessionStats: the planner numbers are the only distance and time of a plan session (M1)', () => {
+  const B = Workouts.build;
+  const open = { type: 'easy', plannedKm: 8.5, plannedMinutes: 54, workout: { id: 'plan-x', name: 'x', source: 'plan', steps: [B.step('active', B.distance(8500), B.open(), 'Lehce')] } };
+  assert.deepEqual(plan.sessionStats(open), { distance: { meters: 8500, approx: false }, time: { seconds: 3240, approx: true }, target: null, hr: null });
+  const hr = { type: 'easy', plannedKm: 6, plannedMinutes: 40, workout: { id: 'plan-y', name: 'y', steps: [B.step('active', B.time(2400), B.hr(60, 146))] } };
+  assert.deepEqual(plan.sessionStats(hr), { distance: { meters: 6000, approx: true }, time: { seconds: 2400, approx: false }, target: null, hr: 146 });
+  // a labelled easy step of a library or engine workout is never timed as an all-out one
+  const lib = JSON.parse(JSON.stringify(tpl('easy').workout));
+  lib.steps = [B.step('active', B.distance(8500), B.open(), 'Lehce')];
+  const stats = plan.workoutStats(lib, PACES);
+  assert.ok(stats.time.seconds / 8.5 > PACES.easy.fastSecPerKm, 'easy pace, not the 5 km pace');
+  assert.equal(plan.sessionStats({ workout: null }), null);
+});
+
+test('libraryFor: no hard sessions for a beginner or after a "yes", no 5 km test when it must not be offered (C1, C2)', () => {
+  const list = Workouts.library(PACES, { locale: 'cs' });
+  const ids = o => plan.libraryFor(list, o).map(x => x.id);
+  const all = list.map(x => x.id);
+  assert.deepEqual(ids({}), all);
+  assert.deepEqual(ids({ advice: { allowed: true, reasons: [] }, safety: { doctor: false, intensity: 'full' } }), all);
+  assert.deepEqual(ids({ advice: { reasons: ['beginner', 'screening'] }, safety: { doctor: false } }), ['easy', 'long']);
+  assert.deepEqual(ids({ advice: { reasons: ['screening'] }, safety: { doctor: true, intensity: 'easy' } }), ['easy', 'long']);
+  const moderate = ids({ advice: { reasons: ['screening'] }, safety: { doctor: true, intensity: 'moderate' } });
+  assert.ok(moderate.includes('threshold') && !moderate.includes('test5k') && !moderate.includes('intervals400'));
+  // a test that cannot be run now stays visible, locked, with the reason
+  assert.ok(ids({ advice: { reasons: ['planTest'] }, safety: {} }).includes('test5k'));
+  assert.deepEqual(['planTest', 'volume', 'break', 'race', 'readiness', 'pain', 'recentHard', 'screening'].map(r => plan.lockOf('test5k', { allowed: false, reasons: [r] })),
+    ['planTest', 'volume', 'break', 'race', 'readiness', 'pain', 'recentHard', 'screening']);
+  assert.equal(plan.lockOf('test5k', { allowed: false, reasons: ['volume', 'screening'] }), 'screening', 'what the runner can do something about comes first');
+  assert.equal(plan.lockOf('test5k', { allowed: false, reasons: ['newReason'] }), 'other', 'an unknown reason still locks it');
+  assert.equal(plan.lockOf('test5k', { allowed: true, reasons: [] }), null);
+  assert.equal(plan.lockOf('threshold', { allowed: false, reasons: ['screening'] }), null);
+  assert.ok(ids({ advice: { reasons: ['screening'] }, safety: { doctor: false } }).includes('test5k'), 'unanswered: shown, but locked behind the questions');
+});
+
+test('revertTarget: only after an accepted change, back to the previous score', () => {
+  assert.equal(plan.revertTarget(FX.halfRunner.training), null, 'only the initial entry');
+  const tr = { fitness: [{ at: '2026-11-29', score: 38.31, source: 'initial' }, { at: '2027-01-03', score: 40.2, source: 'test' }] };
+  assert.deepEqual(plan.revertTarget(tr), { from: 40.2, to: 38.31, at: '2027-01-03' });
+  tr.fitness.push({ at: '2027-01-04', score: 38.31, source: 'revert' });
+  assert.equal(plan.revertTarget(tr), null, 'no revert of a revert');
+});
+
+test('mainSet: the repeat block first, else the longest active step; sessionPrefill carries planSessionId', () => {
+  const B = Workouts.build;
+  const w = { id: 'plan-2026-12-03', name: 'Úseky 5× 1 km', source: 'plan', steps: [
+    B.step('warmup', B.time(600)),
+    B.repeat(5, [B.step('active', B.distance(1000), B.pace(310, 316)), B.step('recovery', B.time(120))]),
+    B.step('cooldown', B.time(600))] };
+  assert.equal(plan.mainSet(w).kind, 'repeat');
+  assert.equal(plan.mainSet(w).count, 5);
+  assert.equal(plan.mainSet({ steps: [B.step('active', B.distance(8000))] }), null, 'a single-step run has no separate main set');
+  const tt = { steps: [B.step('warmup', B.time(600)), B.repeat(4, [B.step('active', B.time(20)), B.step('recovery', B.time(40))]), B.step('active', B.distance(5000), null, 'Naplno'), B.step('cooldown', B.time(600))] };
+  assert.equal(plan.mainSet(tt).label, 'Naplno', 'the 5 km all-out, not the strides');
+  assert.deepEqual(plan.sessionPrefill({ id: 'plan-2026-11-29', type: 'timeTrial', runType: 'test5k', plannedKm: 8 }), { type: 'test5k', planSessionId: 'plan-2026-11-29', distance: 5 });
+  assert.deepEqual(plan.sessionPrefill({ id: 'plan-2026-12-01', type: 'easy', runType: 'easy', plannedKm: 8.04 }), { type: 'easy', planSessionId: 'plan-2026-12-01', distance: 8 });
+  assert.deepEqual(plan.sessionPrefill(null), { type: 'easy' });
+});
+
+test('planHeaderInfo: weeks to the race; Kondice in 4-week blocks; activePlan; displayParams', () => {
+  const half = FX.halfRunner;
+  assert.deepEqual(plan.planHeaderInfo(half.training.plan, { currentWeek: 0 }, '2026-12-01'),
+    { type: 'race', meters: 21097.5, raceDate: '2027-04-11', current: 0, total: 19, over: false, weeksLeft: 18 });
+  assert.equal(plan.planHeaderInfo(half.training.plan, { currentWeek: 18, finish: { over: true } }, '2027-05-01').over, true);
+  const late = plan.planHeaderInfo(FX.fitnessGoal.training.plan, { currentWeek: 14, weeks: new Array(16), progress: { week: 15, of: null, block: 4, blockWeek: 3 } }, '2027-03-10');
+  assert.deepEqual([late.total, late.block, late.weekInBlock], [16, 4, 3], 'a rolling plan counts on past its stored weeks (M13)');
+  const fit = FX.fitnessGoal;
+  const info = plan.planHeaderInfo(fit.training.plan, { currentWeek: 6 }, '2027-01-13');
+  assert.deepEqual([info.type, info.block, info.weekInBlock], ['fitness', 2, 3], '"Kondice · blok 2, týden 3"');
+  assert.ok(plan.activePlan(half));
+  assert.equal(plan.activePlan(FX.ownerV2), null);
+  assert.deepEqual(plan.displayParams({ target: 22.5, done: 20, date: '2026-12-03', code: 'x' }, k => 'D' + k, v => 'N' + v),
+    { target: 'N22.5', done: 20, date: 'D2026-12-03', code: 'x' });
+});

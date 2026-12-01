@@ -31,13 +31,29 @@
   const MAX_INTERMEDIATE_CHECKPOINTS = 5;
   const MAX_LADDER_MARKS = 1000;
   const MAX_SECONDS = 172800;
+  // The same activity logged twice: |delta km| < max(0.15, 3 %), |delta s| < max(90, 3 %).
   const DUPLICATE_KM = 0.15;
   const DUPLICATE_SECONDS = 90;
+  const DUPLICATE_SHARE = 0.03;
+  const SAME_START_MIN = 10;       // two recordings of one run start at most this far apart ...
+  const SAME_OVERLAP = 0.5;        // ... or share at least this much of the shorter one
 
   // ---------- calendar keys ----------
 
+  // The same few thousand dates are checked many times per render: a small memo of the answers.
+  const DATE_KEYS = new Map();
+  const DATE_KEYS_MAX = 20000;
   function isDateKey(value) {
-    if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+    if (typeof value !== 'string' || value.length !== 10) return false;
+    const known = DATE_KEYS.get(value);
+    if (known !== undefined) return known;
+    const ok = checkDateKey(value);
+    if (DATE_KEYS.size >= DATE_KEYS_MAX) DATE_KEYS.clear();
+    DATE_KEYS.set(value, ok);
+    return ok;
+  }
+  function checkDateKey(value) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
     const [y, m, d] = value.split('-').map(Number);
     const date = new Date(Date.UTC(y, m - 1, d));
     return date.getUTCFullYear() === y && date.getUTCMonth() === m - 1 && date.getUTCDate() === d;
@@ -496,11 +512,133 @@
     });
   }
 
-  // ---------- Strava dedupe ----------
+  // ---------- one run logged twice ----------
+
+  function closeEnough(dKm, dSec, km, seconds) {
+    return dKm < Math.max(DUPLICATE_KM, DUPLICATE_SHARE * km) && dSec < Math.max(DUPLICATE_SECONDS, DUPLICATE_SHARE * seconds);
+  }
+  /** 'strava' | 'health' | 'manual': who recorded the run (a manual run that absorbed its Health copy is manual). */
+  function recorderOf(run) {
+    const s = sourceOf(run);
+    return s === 'manual' && (run.source === 'health' || /^health-/.test(String(run.id))) ? 'health' : s;
+  }
+  function minuteOf(e) { return daysBetween('2000-01-01', e.date) * 1440 + Number(e.startTime.slice(0, 2)) * 60 + Number(e.startTime.slice(3)); }
+  /** Both start times known: do the two recordings cover the same time? null when one is unknown. */
+  function sameTime(a, b) {
+    if (!a.startTime || !b.startTime) return null;
+    const sa = minuteOf(a), sb = minuteOf(b), la = a.seconds / 60, lb = b.seconds / 60;
+    const shared = Math.min(sa + la, sb + lb) - Math.max(sa, sb);
+    if (shared >= SAME_OVERLAP * Math.min(la, lb)) return true;
+    const dKm = Math.abs(a.distance - b.distance), dSec = Math.abs(a.seconds - b.seconds);
+    return Math.abs(sa - sb) <= SAME_START_MIN && closeEnough(dKm, dSec, Math.max(a.distance, b.distance), Math.max(a.seconds, b.seconds));
+  }
+  /** Days where the same run may have been logged: its own, and the neighbour when the recording may touch midnight. */
+  function nearDates(e) {
+    if (!e.startTime) return [e.date];
+    const start = Number(e.startTime.slice(0, 2)) * 60 + Number(e.startTime.slice(3));
+    const out = [e.date];
+    if (start <= 360) out.push(addDays(e.date, -1));
+    if (start + e.seconds / 60 >= 1080) out.push(addDays(e.date, 1));
+    return out;
+  }
+  const FEEDBACK = Object.freeze(['planSessionId', 'feel', 'completion', 'pain', 'course', 'allOut', 'effort']);
+  const isBlank = v => v === undefined || v === null || v === '';
+  /** The record that counts: a believable pace, the plan link, typed by hand, more feedback, the longer one. */
+  function better(a, b) {
+    const rank = e => [plausible(e) ? 1 : 0, e.run.planSessionId ? 1 : 0, recorderOf(e.run) === 'manual' ? 1 : 0,
+      FEEDBACK.filter(f => !isBlank(e.run[f])).length, e.distance, recorderOf(e.run) === 'strava' ? 1 : 0];
+    const x = rank(a), y = rank(b);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return y[i] - x[i];
+    return a.date.localeCompare(b.date) || a.startTime.localeCompare(b.startTime) || a.index - b.index;
+  }
+
+  /**
+   * duplicateRuns(runs) -> Map(id of a run that must not count -> id of the run that counts instead).
+   * Nobody runs two runs at once, so two recordings (watch + phone, Strava twice, Strava + Health) whose
+   * known times overlap are one run whatever their distances say. With a start time missing, a run typed
+   * by hand and an import of the same day are one run when distance and time agree within 3 %
+   * (max(0.15 km, 3 %), max(90 s, 3 %)); one typed run then stands for one import only. Two typed runs, and
+   * a run marked separate, always count. Nothing is deleted or merged: both records stay in the log.
+   */
+  function duplicateRuns(runs) {
+    const out = new Map();
+    const list = entries(runs);
+    if (list.length < 2) return out;
+    const groups = new Map(); // date of the head -> [{ head, members }]
+    const score = (a, b) => Math.abs(a.distance - b.distance) / DUPLICATE_KM + Math.abs(a.seconds - b.seconds) / DUPLICATE_SECONDS;
+    // 1. recordings of the same time
+    for (const e of list.filter(x => x.run.separate !== true).sort(better)) {
+      let best = null, bestScore = Infinity;
+      if (e.startTime) {
+        for (const date of nearDates(e)) {
+          for (const g of groups.get(date) || []) {
+            if (!g.members.some(m => sameTime(m, e) === true)) continue;
+            const s = score(g.head, e);
+            if (s < bestScore) { best = g; bestScore = s; }
+          }
+        }
+      }
+      if (best) { best.members.push(e); continue; }
+      if (!groups.has(e.date)) groups.set(e.date, []);
+      groups.get(e.date).push({ head: e, members: [e] });
+    }
+    // 2. a typed run and the closest import of the day, one per app
+    for (const day of groups.values()) {
+      const pairs = [];
+      const typed = day.filter(g => g.members.some(m => recorderOf(m.run) === 'manual'));
+      for (const g of typed) {
+        for (const other of day) {
+          if (typed.indexOf(other) >= 0 || g.members.some(m => other.members.some(o => sameTime(m, o) === false))) continue;
+          const own = g.members.find(m => recorderOf(m.run) === 'manual');
+          const close = other.members.filter(o => closeEnough(Math.abs(own.distance - o.distance), Math.abs(own.seconds - o.seconds), Math.max(own.distance, o.distance), Math.max(own.seconds, o.seconds)));
+          if (close.length) pairs.push({ g, other, score: Math.min.apply(null, close.map(o => score(own, o))) });
+        }
+      }
+      const taken = new Set();
+      for (const p of pairs.sort((x, y) => x.score - y.score)) {
+        if (taken.has(p.other) || p.other.members.some(o => p.g.members.some(m => recorderOf(m.run) === recorderOf(o.run)))) continue;
+        taken.add(p.other);
+        p.g.members.push(...p.other.members);
+        p.g.members.sort(better);
+        p.g.head = p.g.members[0];
+        p.other.members = [];
+      }
+      for (const g of day) for (const m of g.members) if (m !== g.head) out.set(m.id, g.head.id);
+    }
+    return out;
+  }
+
+  /**
+   * countedRuns(runs, duplicates?) -> the valid runs in chronological order, each real run once (duplicateRuns):
+   * what totals, statistics and the plan engine read. The record that counts keeps its own distance, time and
+   * heart rate; feedback (effort, feel, completion, pain, course, all-out, plan session) it does not have is
+   * taken from its copy, so a pain logged on either one is never lost. Every other object is the original.
+   */
+  function countedRuns(runs, duplicates) {
+    const list = entries(runs);
+    const dup = duplicates || duplicateRuns(runs);
+    if (!dup.size) return list.map(e => e.run);
+    const fill = new Map();
+    for (const e of list) {
+      if (!dup.has(e.id)) continue;
+      const to = dup.get(e.id), extra = fill.get(to) || {};
+      for (const f of FEEDBACK) if (isBlank(extra[f]) && !isBlank(e.run[f])) extra[f] = e.run[f];
+      fill.set(to, extra);
+    }
+    return list.filter(e => !dup.has(e.id)).map(e => {
+      const extra = fill.get(e.id);
+      const missing = extra ? Object.keys(extra).filter(f => isBlank(e.run[f])) : [];
+      if (!missing.length) return e.run;
+      const run = Object.assign({}, e.run);
+      for (const f of missing) run[f] = extra[f];
+      return run;
+    });
+  }
 
   /**
    * Existing run that is the same activity as candidate: same Strava activity id, or the other
-   * source (manual vs Strava, both ways) on the same date with |delta km| < 0.15 and |delta s| < 90.
+   * source (manual vs Strava, both ways) on the same date with |delta km| < max(0.15, 3 %) and
+   * |delta s| < max(90, 3 %). It only offers a merge; VeyvoStore merges imports by its own narrower rule.
    * The closest match wins. The candidate object itself (or a record with its id) is skipped.
    */
   function findDuplicate(runs, candidate) {
@@ -519,7 +657,7 @@
       if (candidateId !== null && run.id !== undefined && run.id !== null && String(run.id) === candidateId) continue;
       if (sourceOf(run) === source || runDate(run) !== date) continue;
       const dKm = round(Math.abs(runDistance(run) - distance), 6), dSec = Math.abs(runSeconds(run) - seconds);
-      if (dKm >= DUPLICATE_KM || dSec >= DUPLICATE_SECONDS) continue;
+      if (!closeEnough(dKm, dSec, distance, seconds)) continue;
       const score = dKm / DUPLICATE_KM + dSec / DUPLICATE_SECONDS;
       if (score < bestScore) { best = run; bestScore = score; }
     }
@@ -579,8 +717,116 @@
     return streak;
   }
 
+  // ---------- pain (v3: structured run.pain, 0.5: the last line of the note) ----------
+
+  const PAIN_AREAS = Object.freeze(['knee', 'groin', 'calf', 'foot', 'other']);
+  // The words the 0.5 run dialog wrote into the note ('Bolest: koleno 4/10' / 'Pain: knee 4/10').
+  const PAIN_WORDS = Object.freeze({
+    cs: Object.freeze({ prefix: 'Bolest', word: Object.freeze({ knee: 'koleno', groin: 'tříslo', calf: 'lýtko / achilovka', foot: 'chodidlo', other: 'jiné místo' }) }),
+    en: Object.freeze({ prefix: 'Pain', word: Object.freeze({ knee: 'knee', groin: 'groin', calf: 'calf / achilles', foot: 'foot', other: 'other area' }) })
+  });
+  const PAIN_AREA_OF = (function () {
+    const map = Object.create(null);
+    for (const loc of ['cs', 'en']) for (const area of PAIN_AREAS) map[PAIN_WORDS[loc].word[area].toLowerCase()] = area;
+    return map;
+  })();
+  const PAIN_RE = new RegExp('^(?:' + PAIN_WORDS.cs.prefix + '|' + PAIN_WORDS.en.prefix + '):\\s*(.+?)(?:\\s+(\\d{1,2})\\s*/\\s*10)?\\s*$', 'i');
+
+  /**
+   * parsePainLine(note) -> { note, pain: { area, level } | null }. Splits the pain line the 0.5 run
+   * dialog wrote at the end of a note ('Bolest: koleno 4/10', 'Pain: calf / achilles') off it; the
+   * rest of the note comes back trimmed. A note without such a last line gives pain null.
+   */
+  function parsePainLine(note) {
+    const text = typeof note === 'string' ? note : '';
+    const lines = text.replace(/\r\n?/g, '\n').split('\n');
+    let i = lines.length - 1;
+    while (i >= 0 && !lines[i].trim()) i--;
+    if (i < 0) return { note: text.trim(), pain: null };
+    const m = PAIN_RE.exec(lines[i].replace(/ /g, ' ').trim());
+    const area = m ? PAIN_AREA_OF[m[1].trim().toLowerCase()] : null;
+    if (!area) return { note: text.trim(), pain: null };
+    const level = m[2] === undefined ? null : Math.min(10, Number(m[2]));
+    return { note: lines.slice(0, i).join('\n').trim(), pain: { area, level } };
+  }
+
+  /** The plain-text pain line ('Bolest: koleno 4/10') in the given locale ('' for no pain). */
+  function painLine(pain, locale) {
+    const m = PAIN_WORDS[locale === 'en' ? 'en' : 'cs'];
+    if (!pain || !m.word[pain.area]) return '';
+    return m.prefix + ': ' + m.word[pain.area] + (Number.isInteger(pain.level) ? ' ' + pain.level + '/10' : '');
+  }
+
+  /**
+   * painOf(run) -> { area, level } | null: the structured v3 run.pain, else the pain line a 0.5 note
+   * ends with, so the planner sees pain logged by either version.
+   */
+  function painOf(run) {
+    if (!run || typeof run !== 'object') return null;
+    const p = run.pain;
+    if (p && typeof p === 'object' && PAIN_AREAS.indexOf(p.area) >= 0) {
+      const level = Number.isInteger(p.level) && p.level >= 0 && p.level <= 10 ? p.level : null;
+      return { area: p.area, level };
+    }
+    return parsePainLine(run.note).pain;
+  }
+
+  // ---------- where a heart rate came from (privacy: Apple Health data goes to no third party) ----------
+
+  /**
+   * heartRateSource(run, field) -> 'health' | 'strava' | 'manual' | null (no such value). field:
+   * 'averageHeartrate' | 'maxHeartrate'. A run from Apple Health is 'health' whatever the value. So is a
+   * manual or Strava run that absorbed its Health copy (healthId), unless run.hrOwn lists the field as
+   * its own: Health may have filled it, and when that is not recorded the answer stays on the safe side.
+   * A run that lost its Health workout id (hrUnsure, or traces of it the store has not seen) counts as Health too.
+   */
+  function heartRateSource(run, field) {
+    if (!run || typeof run !== 'object') return null;
+    const bpm = Number(run[field]);
+    if (!(bpm > 0)) return null;
+    const own = Array.isArray(run.hrOwn) && run.hrOwn.includes(field);
+    if (run.source === 'health' || (typeof run.id === 'string' && /^health-/.test(run.id)) || ((run.healthId || run.hrUnsure === true || run.sourceName) && !own)) return 'health';
+    return sourceOf(run);
+  }
+
+  /**
+   * heartRateLimitsFrom(hr, runs) -> { max, lthr, shareable }: where the anchors of the heart-rate limits
+   * come from. hr: VeyvoFitness assessment.hr ({ max: { bpm, source, runId }, lthr: { bpm, source: runId },
+   * caps }). max: 'age' (Tanaka) or a heartRateSource; lthr: a heartRateSource; null without that anchor and
+   * 'unknown' when the anchor run cannot be found. shareable: no limit rests on Apple Health or unknown data.
+   */
+  function heartRateLimitsFrom(hr, runs) {
+    const list = Array.isArray(runs) ? runs : [];
+    const of = (id, field) => heartRateSource(list.find(r => r && r.id === id), field) || 'unknown';
+    const h = hr && typeof hr === 'object' ? hr : {};
+    const max = !h.max ? null : h.max.source === 'tanaka' ? 'age' : of(h.max.runId, 'maxHeartrate');
+    const lthr = !h.lthr ? null : of(h.lthr.source, 'averageHeartrate');
+    const open = v => v === null || v === 'age' || v === 'manual' || v === 'strava';
+    return { max, lthr, shareable: open(max) && open(lthr) };
+  }
+
+  // ---------- plausible goal times ----------
+
+  // World records (men, seconds): nobody plans to be faster, so a goal time below them is a typo.
+  const RECORDS = Object.freeze([[1, 132], [3, 437], [5, 755], [10, 1571], [21.0975, 3402], [42.195, 7235], [100, 21935]]);
+  /** The world record over a distance in km (log-log between the known ones), in seconds; null for no distance. */
+  function worldRecordSeconds(km) {
+    if (!(km > 0)) return null;
+    const first = RECORDS[0], last = RECORDS[RECORDS.length - 1];
+    if (km <= first[0]) return first[1] * km / first[0];
+    if (km >= last[0]) return last[1] * km / last[0];
+    const i = RECORDS.findIndex(r => km <= r[0]);
+    const a = RECORDS[i - 1], b = RECORDS[i];
+    const f = Math.log(km / a[0]) / Math.log(b[0] / a[0]);
+    return Math.round(a[1] * Math.pow(b[1] / a[1], f));
+  }
+
   const api = {
-    RUN_TYPES, DISTANCE_MILESTONES,
+    RUN_TYPES, DISTANCE_MILESTONES, worldRecordSeconds,
+    // heart-rate provenance
+    heartRateSource, heartRateLimitsFrom,
+    // pain
+    PAIN_AREAS, PAIN_WORDS, parsePainLine, painLine, painOf,
     // helpers
     isDateKey, addDays, daysBetween, weekdayIndex, weekStartOf, typeCode, isValidRun, sortRuns,
     // attempts
@@ -593,8 +839,8 @@
     records, runNotes, notesOf, milestones,
     // calendar
     weekStrip, currentStreakWeeks,
-    // Strava
-    findDuplicate, mergeStravaIntoManual
+    // one run logged twice
+    duplicateRuns, countedRuns, findDuplicate, mergeStravaIntoManual
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.VeyvoRuns = api;
 })(globalThis);

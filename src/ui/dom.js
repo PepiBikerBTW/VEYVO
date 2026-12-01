@@ -224,10 +224,11 @@
     weekRange(start, end, opts) { return F().weekRange(start, end, opts).replace(/ /g, NB); },
     /** plural via i18n: fmt.count('common.count.runs', 3) -> '3 běhy' */
     count(key, n) { return typo(I().t(key, { n })); },
-    /** profile goal label: '5 km pod 20:00' / '5 km under 20:00' (or just '10 km' without target) */
+    /** profile goal label: '5 km pod 20:00' / '5 km under 20:00' (or just '10 km' without target); 'Kondice' / 'Get fitter' for the 0.6 fitness goal */
     goal(profile) {
       const p = profile || {};
       if (!I()) return '';
+      if (p.goalType === 'fitness') return typo(I().t('ui.goalFitness'));
       const distance = F().km(p.goalDistanceKm || 5, { trim: true });
       if (!p.targetSeconds) return typo(I().t('ui.goalDistance', { distance }));
       return typo(I().t('ui.goal', { distance, time: F().duration(p.targetSeconds) }));

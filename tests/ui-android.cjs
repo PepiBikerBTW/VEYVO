@@ -196,6 +196,16 @@ run('VEYVO UI on Android: the native updater (download, permission, install, bus
   await hide(true);
   t.equal((await calls('setBusy')).at(-1).options, { busy: false }, 'without unsaved input: setBusy({ busy: false })');
   await hide(false);
+  // 0.6: a half-filled plan setup does the same
+  await t.exec("VeyvoUI.app.dialogs.open('planSetup', { reason: 'settings' }); await T.wait(() => T.$('dialog[open] [data-key=\"ps-dist:10\"]'), 3000, 'plan setup'); await T.sleep(50);");
+  await hide(true);
+  t.equal((await calls('setBusy')).at(-1).options, { busy: false }, 'an untouched plan setup does not block an update');
+  await hide(false);
+  await t.exec("T.click('dialog[open] [data-key=\"ps-dist:10\"]'); await T.sleep(50);");
+  await hide(true);
+  t.equal((await calls('setBusy')).at(-1).options, { busy: true }, 'a half-filled plan setup: setBusy({ busy: true })');
+  await hide(false);
+  await t.exec("VeyvoUI.app.dialogs.closeAll(); await T.sleep(100); const pd = T.dialog(); if (pd) { const yes = T.byText('dialog[open] .dlg-foot button', 'Zahodit'); if (yes) yes.click(); } await T.wait(() => T.dialogs() === 0, 3000, 'plan setup closed');");
 
   // ------------------------------------------------------------ 8. English
   await t.exec("T.$$('#toast-root .toast-close').forEach(b => b.click()); await T.sleep(250); VeyvoUI.app.setLanguage('en'); await T.sleep(100);");

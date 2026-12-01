@@ -163,3 +163,46 @@ test('milestones: derived from the runs (never empty with a 5 km result), newest
   assert.ok(items.some(i => i.code === 'firstFiveK'));
   assert.deepEqual(P.milestoneItems(derive({ runs: [] })), []);
 });
+
+// ---------------------------------------------------------------- 0.6 prediction accuracy card
+test('prediction accuracy: residuals, MAPE, median bias, 50 % / 80 % coverage and the shadow formulas; late entries excluded', () => {
+  const P = globalThis.VeyvoUI.progress;
+  const entry = (raceDate, seconds, p50, p80, result, extra) => Object.assign({
+    id: raceDate + '|10000', raceDate, meters: 10000, frozenAt: raceDate, late: false, seconds, p50, p80,
+    shadow: { riegel106: seconds * 1.03, danielsGilbert: seconds * 0.98 }, result
+  }, extra || {});
+  const entries = [
+    // 2 % slower than predicted, inside both bands
+    entry('2026-10-18', 3000, [2940, 3090], [2880, 3150], { runId: 'a', seconds: 3060, residual: Math.log(3060 / 3000), course: 'normal', allOut: true }),
+    // 5 % faster, outside the 50 % band, inside 80 %
+    entry('2027-03-07', 2000, [1950, 2060], [1880, 2120], { runId: 'b', seconds: 1900, residual: Math.log(1900 / 2000), course: 'fast', allOut: true }),
+    // logged without a frozen prediction in time: listed, never counted
+    entry('2026-09-01', 3200, [3100, 3300], [3000, 3400], { runId: 'c', seconds: 3500, residual: Math.log(3500 / 3200), course: 'normal', allOut: true }, { late: true }),
+    // still waiting for the race
+    entry('2027-04-11', 7107, [6929, 7391], [6720, 7616], null)
+  ];
+  const m = P.accuracyModel(entries);
+  assert.deepEqual(m.rows.map(r => r.raceDate), ['2027-04-11', '2027-03-07', '2026-10-18', '2026-09-01'], 'newest first');
+  assert.equal(m.n, 2);
+  // MAPE relative to the actual time, as app.js accuracyOf: (60 / 3060 + 100 / 1900) / 2
+  assert.ok(Math.abs(m.mape - (60 / 3060 + 100 / 1900) / 2 * 100) < 1e-9, String(m.mape));
+  assert.ok(Math.abs(m.medianBias - (-1.5)) < 1e-9, String(m.medianBias));
+  assert.deepEqual([m.coverage50, m.coverage80], [{ k: 1, n: 2 }, { k: 2, n: 2 }]);
+  // shadow: actual vs Riegel 1.06 (prediction x 1.03) and Daniels-Gilbert (x 0.98)
+  const riegel = (30 / 3060 + 160 / 1900) / 2 * 100;
+  assert.ok(Math.abs(m.shadow.riegel106 - riegel) < 1e-9);
+  assert.ok(m.shadow.danielsGilbert > 0);
+  const pending = m.rows[0];
+  assert.deepEqual([pending.result, pending.pct, pending.in50], [null, null, null]);
+  // nothing frozen yet
+  const none = P.accuracyModel([]);
+  assert.deepEqual([none.n, none.mape, none.medianBias, none.rows.length], [0, null, null, 0]);
+  // the card shows app.derived().accuracy's metrics when present (one definition app-wide)
+  const merged = P.withDerivedMetrics(m, { n: 2, mape: 3, medianBias: -1, coverage50: 0.5, coverage80: 1, shadow: { riegel106: 4, danielsGilbert: null } });
+  assert.deepEqual([merged.n, merged.mape, merged.medianBias, merged.coverage50, merged.coverage80, merged.shadow, merged.rows.length],
+    [2, 3, -1, { k: 1, n: 2 }, { k: 2, n: 2 }, { riegel106: 4, danielsGilbert: null }, 4]);
+  assert.equal(P.withDerivedMetrics(m, null), m);
+  for (const loc of ['cs', 'en']) for (const key of ['title', 'empty', 'correction', 'in50', 'in80', 'mape']) assert.ok(I18n.has('progress.accuracy.' + key, loc), key + ' ' + loc);
+  I18n.setLocale('cs');
+  assert.match(I18n.t('progress.accuracy.correction'), /^Osobní korekce se použije od 2\szávodů \(b\u00a0=\u00a0Σr\/\(n\+3\)\)\.$/);
+});

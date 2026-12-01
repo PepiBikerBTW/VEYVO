@@ -1,15 +1,17 @@
 # VEYVO
 
-VEYVO is a running journal for Windows and Android, in Czech and English. Log each run's distance, time and perceived effort (1–10). VEYVO plans the next easy run, tracks your goal (for example 5 km under 20:00), shows charts, records and milestones from your own runs, and exports structured workouts to your watch.
+VEYVO is a running journal for Windows and Android, in Czech and English. Log each run's distance, time and perceived effort (1–10). VEYVO builds a training plan for your goal (5 km to a marathon, or general fitness), tracks how far you are from it, shows charts, records and milestones from your own runs, and exports structured workouts to your watch.
 
 ## Features
 
-- **Přehled (overview):** today's headline, the goal gap, the next run, an inline recovery check-in, this week and recent runs.
-- **Můj plán (plan):** a week grid, the next workout as steps, and a session library (easy, 6×400 m, 5×1 km, 3×2 km threshold, long run, 5 km test) with paces derived from your goal and best 5 km.
+- **Přehled (overview):** today's headline, the goal gap, the next session, an inline recovery check-in, this week and recent runs.
+- **Můj plán (plan):** a plan generated on the device from the goal, race date, running days and current running (run-walk start for beginners, phases, recovery weeks, taper, race day), adapted to what was really run. Paces come from a race or test and apply once confirmed. Also the next workout as steps, moving, skipping or easing a session, a plan overview, and a session library (easy, 6×400 m, 5×1 km, 3×2 km threshold, long run, 5 km test). Rules: [docs/plan-engine.md](docs/plan-engine.md).
+- **Health questions and readiness:** seven questions before any all-out session, and a check-in (illness, pain, recovery, morning heart rate) before key sessions. General training guidance, not medical advice.
+- **Time estimates:** a likely and a wider range from a race or test and weekly volume, frozen before a race and compared with the result. A range, not a promise.
 - **Výkonnost (progress):** pace and weekly-volume charts, a run log with derived notes, personal records and milestones.
 - **Před během (pre-run):** source-based nutrition and preparation timeline, carb calculator, checklist and notes.
 - **Do hodinek (send to watch):** Garmin `.fit` (USB), Apple Watch `.workout` (via iPhone), COROS / Suunto / Huawei / Amazfit / wireless Garmin via intervals.icu, Zwift / TrainingPeaks `.zwo`, and text for everything else.
-- **Data:** stored locally on the device, automatic daily backups on Windows, export/import of backup files, optional Strava import (Windows).
+- **Data:** stored locally on the device, automatic daily backups on the device, export/import of backup files, optional Strava import (Windows).
 - **Updates:** the Windows app and the Android APK from GitHub look for a new version every 4 hours. They download and install it on their own, or only report it when automatic updates are off (Settings › Aktualizace). The portable Windows app only reports a new version. The Google Play and App Store versions update through the store.
 
 ## Development

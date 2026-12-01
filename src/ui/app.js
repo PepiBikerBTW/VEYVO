@@ -4,10 +4,15 @@
  * Full contract with examples: docs/ui-architecture.md.
  *
  *   app.start()                                   boot (ui/boot.js calls it once)
- *   app.state()                                   frozen v2 state snapshot (never mutate)
+ *   app.state()                                   frozen v3 state snapshot (never mutate)
  *   app.update(draft => { ... }, { reason, toast, undo, render })
  *   app.update(s => VeyvoStore.addRun(s, input, { today: app.today() }), { toast: '…', undo: true })
- *   app.derived()                                 memoized per state version + today + locale
+ *   app.derived()                                 memoized per state version + today + locale; 0.6 adds training,
+ *                                                 fitness, plan (materialized) / planError, proposals, readinessToday,
+ *                                                 prediction, accuracy, nextSession.source 'plan', weekStrip[i].planSession
+ *   app.plan.{ setGoal, setIntake, recordScreening, recordFirstMarathonAdvice, generate, create, createState,
+ *              checkTestDate, acceptProposal, declineProposal, revertPaces, addOverride, removeOverride, archive, runFeedback, readiness }
+ *                                                 plan engine actions (each one update() with toast + Undo)
  *   app.navigate('plan', { params })              page transition, title, nav, history
  *   app.pages.register(name, { title, render(container, ctx), actions?, eyebrow?, onLeave? })
  *   app.dialogs.register(name, { open(params, app) }) / app.dialogs.open(name, params) / .create({...})
@@ -38,6 +43,7 @@
       skip: 'Přeskočit na obsah',
       goal: '{distance} km pod {time}',
       goalDistance: 'Cíl {distance} km',
+      goalFitness: 'Kondice',
       nav: {
         label: 'Hlavní navigace', home: 'Přehled', plan: 'Můj plán', progress: 'Výkonnost', nutrition: 'Před během',
         settings: 'Nastavení', log: 'Zapsat běh', more: 'Více', nextRun: 'Další běh:'
@@ -108,6 +114,7 @@
       skip: 'Skip to content',
       goal: '{distance} km under {time}',
       goalDistance: 'Goal {distance} km',
+      goalFitness: 'Get fitter',
       nav: {
         label: 'Main navigation', home: 'Overview', plan: 'My plan', progress: 'Progress', nutrition: 'Before the run',
         settings: 'Settings', log: 'Log a run', more: 'More', nextRun: 'Next run:'
@@ -263,7 +270,11 @@
   /** computeDerived(state, today): every derived field (docs/ui-architecture.md section 4), pure. */
   function computeDerived(s, today) {
     const profile = s.profile, locale = I18n.getLocale();
-    const runs = Runs.sortRuns(s.runHistory);
+    // runs: each real run once (a run logged twice counts once), what the statistics and the engine read;
+    // allRuns / runsDesc: every record of the log; duplicates: { id that does not count: id that does }.
+    const allRuns = Runs.sortRuns(s.runHistory);
+    const dup = Runs.duplicateRuns(allRuns);
+    const runs = Runs.countedRuns(allRuns, dup);
     const pastRuns = runs.filter(r => r.date <= today);
     const latestRun = pastRuns.length ? pastRuns[pastRuns.length - 1] : (runs.length ? runs[runs.length - 1] : null);
     // Baseline for the engine's easy pace: the latest 5 km test, else the latest 5 km effort - only runs
@@ -283,10 +294,88 @@
     // Same rule as 0.3 (journal.js renderRecovery): fatigue >= 8 or soreness >= 7 -> rest first.
     const recoveryAdvice = recoveryToday && ((recoveryToday.fatigue || 0) >= 8 || (recoveryToday.soreness || 0) >= 7)
       ? { code: 'rest', fatigue: recoveryToday.fatigue, soreness: recoveryToday.soreness } : null;
-    const paces = Workouts.derivePaces({
-      best5kSeconds: records.fastest5k ? records.fastest5k.value : null,
-      targetSeconds: profile.goalDistanceKm === 5 ? profile.targetSeconds : null
-    });
+    // ---- 0.6 plan engine (docs/plan-engine.md §7.4). A throw in VeyvoFitness or VeyvoPlanner never
+    // bricks the app: the field becomes null with a code in fitnessError / planError.
+    const Fitness = root.VeyvoFitness, Planner = root.VeyvoPlanner;
+    const training = trainingOf(s);
+    let fitness = null, fitnessError = null;
+    if (Fitness && typeof Fitness.assess === 'function') {
+      try { fitness = Fitness.assess({ runs, profile, training, today }) || null; } catch (err) {
+        fitnessError = 'fitness-failed';
+        console.error('VeyvoUI.app: VeyvoFitness.assess failed', err);
+      }
+    }
+    const storedPlan = training.plan && training.plan.status === 'active' ? training.plan : null;
+    let plan = null, planError = null, planCheck = null;
+    if (storedPlan) {
+      if (!Planner || typeof Planner.materialize !== 'function') planError = 'planner-missing';
+      else {
+        try {
+          plan = Planner.materialize({
+            plan: storedPlan, assessment: fitness, runs, training, profile, recoveryLogs: s.recoveryLogs,
+            plannedWorkouts: s.plannedWorkouts || [], today, locale
+          }) || null;
+        } catch (err) {
+          plan = null;
+          planError = 'planner-failed';
+          console.error('VeyvoUI.app: VeyvoPlanner.materialize failed', err);
+        }
+        // runtime guard: the hard rules the planner promises (violations are reported, the plan still shows)
+        if (plan && typeof Planner.validatePlan === 'function') {
+          try { planCheck = Planner.validatePlan(plan, { runs }); } catch (err) { planCheck = null; }
+        }
+      }
+    }
+    let proposals = [];
+    if (Planner && typeof Planner.proposals === 'function' && fitness) {
+      try {
+        const declined = new Set(training.dismissed.map(x => x.key));
+        const list = Planner.proposals({ assessment: fitness, training, runs, plan: storedPlan, materialized: plan, recoveryLogs: s.recoveryLogs, today });
+        proposals = (Array.isArray(list) ? list : []).filter(p => p && typeof p.key === 'string' && !declined.has(p.key));
+      } catch (err) {
+        proposals = [];
+        planError = planError || 'proposals-failed';
+        console.error('VeyvoUI.app: VeyvoPlanner.proposals failed', err);
+      }
+    }
+    const sessionToday = plan && plan.today && plan.today.date === today ? plan.today : null;
+    let readinessToday = null;
+    if (Planner && typeof Planner.readiness === 'function' && (sessionToday || recoveryToday)) {
+      try { readinessToday = Planner.readiness({ recoveryLogs: s.recoveryLogs, runs, today, session: sessionToday, assessment: fitness, safety: training.safety }) || null; } catch (err) {
+        readinessToday = null;
+        console.error('VeyvoUI.app: VeyvoPlanner.readiness failed', err);
+      }
+    }
+    // Health answers as of today, and whether an all-out 5 km may be offered at all (§14.4).
+    const safety = safetyOf(training.safety, today);
+    let testAdvice = null;
+    if (Planner && typeof Planner.testAdvice === 'function') {
+      try {
+        testAdvice = Planner.testAdvice({ assessment: fitness, training, plan: storedPlan, materialized: plan, runs, recoveryLogs: s.recoveryLogs, today }) || null;
+      } catch (err) {
+        testAdvice = null;
+        console.error('VeyvoUI.app: VeyvoPlanner.testAdvice failed', err);
+      }
+    }
+    // After a "yes" in the health questions (or while a pain stops the plan) no finish-time prediction and no "goal is realistic": neither may
+    // read as encouragement to race. The engine below and the bookkeeping keep the full assessment.
+    const predictionHidden = safety.doctor || !!(plan && plan.health && plan.health.state === 'stop');
+    const shownFitness = predictionHidden && fitness ? Object.assign({}, fitness, { goal: null, predictions: {}, realism: null }) : fitness;
+    const prediction = shownFitness && shownFitness.goal ? shownFitness.goal : null;
+    const accuracy = accuracyOf(training.predictions);
+
+    // Paces (Workouts.library shape): from the last accepted fitness score (current performance, never the
+    // goal). Until one is accepted everything runs by feel (null), also for a 0.5 profile with a goal time.
+    let paces = null;
+    if (fitness && fitness.accepted && fitness.zones && Fitness && typeof Fitness.legacyPaces === 'function') {
+      try { paces = Fitness.legacyPaces(fitness.zones, { targetSeconds: profile.goalDistanceKm === 5 ? profile.targetSeconds : null }) || null; } catch (err) {
+        paces = null;
+        console.error('VeyvoUI.app: VeyvoFitness.legacyPaces failed', err);
+      }
+    }
+    // Only for "about 50 min" estimates of sessions run by feel: the runner's own best 5 km, never the goal, and
+    // never shown as a target.
+    const estimatePaces = paces ? null : Workouts.derivePaces({ best5kSeconds: records.fastest5k ? records.fastest5k.value : null, targetSeconds: null });
     const library = Workouts.library(paces, { locale });
     const planned = (s.plannedWorkouts || []).map(p => {
       const template = library.find(tpl => tpl.id === p.templateId) || null;
@@ -295,20 +384,37 @@
     const plannedForNext = nextRun && nextRun.date ? planned.find(p => p.date === nextRun.date && p.workout) : null;
     const nextWorkout = plannedForNext ? plannedForNext.workout : (nextRun ? Workouts.fromNextRun(nextRun, profile, { locale }) : null);
     // nextSession: the next thing to do, whichever comes first - a scheduled library session from
-    // today on (on a day without a logged run) or the engine's run. The runner's own plan wins a tie.
+    // today on (on a day without a logged run), else the active plan's session, else the engine's run.
+    // The runner's own booking wins a tie (priority: booked library session > plan > engine).
     const runDates = new Set(runs.map(r => r.date));
-    const upcoming = planned.find(p => p.workout && p.date >= today && !runDates.has(p.date)) || null;
-    const engineDate = nextRun && nextRun.kind !== 'rest' && nextRun.date ? nextRun.date : null;
+    // While the plan says stop (a pain that does not go away) nothing is offered; on an ill day nothing for today.
+    const healthState = plan && plan.health ? plan.health.state : null;
+    const stopped = healthState === 'stop';
+    const painRest = healthState === 'pain' && plan.health.code === 'painSevere';      // three days off after a severe pain
+    const restToday = stopped || healthState === 'ill' || painRest;
+    const upcoming = stopped ? null : planned.find(p => p.workout && (restToday ? p.date > today : p.date >= today) && !runDates.has(p.date)) || null;
+    const planNext = plan && !stopped ? [plan.today, plan.next].find(x => x && x.date && x.workout && x.date >= today && !runDates.has(x.date)) || null : null;
+    const engineDate = !restToday && nextRun && nextRun.kind !== 'rest' && nextRun.date ? nextRun.date : null;
     let nextSession = null;
-    if (upcoming && (!engineDate || upcoming.date <= engineDate)) nextSession = { source: 'planned', date: upcoming.date, templateId: upcoming.templateId, planned: upcoming, workout: upcoming.workout };
+    if (planNext) {
+      if (upcoming && upcoming.date <= planNext.date) nextSession = { source: 'planned', date: upcoming.date, templateId: upcoming.templateId, planned: upcoming, workout: upcoming.workout };
+      else nextSession = { source: 'plan', date: planNext.date, templateId: null, planned: null, session: planNext, workout: planNext.workout };
+    } else if (upcoming && (!engineDate || upcoming.date <= engineDate)) nextSession = { source: 'planned', date: upcoming.date, templateId: upcoming.templateId, planned: upcoming, workout: upcoming.workout };
     else if (engineDate && nextWorkout) nextSession = { source: 'engine', date: engineDate, templateId: plannedForNext ? plannedForNext.templateId : null, planned: plannedForNext, workout: nextWorkout };
+    const planSessions = new Map();
+    if (plan && Array.isArray(plan.weeks)) {
+      // the pre-week (a first test before startDate) and the post-race days are plan days too
+      const blocks = [plan.pre].concat(plan.weeks, [plan.postRace]);
+      for (const block of blocks) for (const day of (block && block.days) || []) if (day && day.session && day.date) planSessions.set(day.date, day.session);
+    }
     const weekStrip = Runs.weekStrip(runs, { todayKey: today, profile, nextRun }).map(day => {
       const p = planned.find(x => x.date === day.date);
-      return p ? Object.assign({}, day, { plannedWorkout: p }) : day;
+      const withPlan = Object.assign({}, day, { planSession: planSessions.get(day.date) || null });
+      return p ? Object.assign(withPlan, { plannedWorkout: p }) : withPlan;
     });
     return {
       today, locale, profile,
-      runs, runsDesc: runs.slice().reverse(), hasRuns: runs.length > 0,
+      runs, allRuns, runsDesc: allRuns.slice().reverse(), duplicates: Object.fromEntries(dup), hasRuns: runs.length > 0,
       latestRun, baselineRun,
       totals: Runs.totals(runs),
       last7: Runs.lastNDays(runs, today, 7),
@@ -320,8 +426,219 @@
       streak: Runs.currentStreakWeeks(runs, today, profile),
       nextRun, nextWorkout, nextSession, planned, weekStrip,
       recoveryToday, recoveryAdvice,
-      paces, library
+      paces, estimatePaces, library,
+      // 0.6 plan engine
+      training, fitness: shownFitness, predictionHidden, fitnessError, plan, planError, planCheck, proposals, readinessToday, prediction, accuracy,
+      safety, testAdvice
     };
+  }
+
+  /**
+   * safetyOf(training.safety, today) -> { answered, valid, cleared, expired, yes: [question ids], doctor, intensity }:
+   * the health answers as of today (docs/plan-engine.md §8, §14.4). doctor: show the persistent "talk to a doctor"
+   * note; intensity: 'full' | 'moderate' | 'easy'.
+   */
+  function safetyOf(safety, today) {
+    const P = root.VeyvoPlanner;
+    const out = { answered: false, valid: false, cleared: false, expired: false, yes: [], doctor: false, intensity: 'moderate' };
+    if (!P || typeof P.screeningStatus !== 'function') return out;
+    try {
+      Object.assign(out, P.screeningStatus(safety, today));
+      out.yes = P.screeningYes ? P.screeningYes(safety) : [];
+      out.intensity = P.intensityLevel ? P.intensityLevel(safety, today) : out.cleared ? 'full' : 'moderate';
+    } catch (err) { console.error('VeyvoUI.app: the health answers could not be read', err); }
+    out.doctor = !out.cleared && out.yes.length > 0;
+    return out;
+  }
+
+  /** state.training when it has the v3 shape (VeyvoStore.normalizeTraining), else the default subtree. */
+  function trainingOf(s) {
+    const raw = s && s.training;
+    try {
+      if (typeof Store.normalizeTraining === 'function') return Store.normalizeTraining(raw, null);
+    } catch (err) { console.error('VeyvoUI.app: training could not be read', err); }
+    return typeof Store.DEFAULT_TRAINING === 'function' ? Store.DEFAULT_TRAINING()
+      : { intake: {}, safety: { screening: null, firstMarathonAdvice: null }, plan: null, history: [], fitness: [], dismissed: [], overrides: [], predictions: [] };
+  }
+
+  const median = list => {
+    if (!list.length) return null;
+    const a = list.slice().sort((x, y) => x - y), m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  };
+  const meanOf = list => (list.length ? list.reduce((x, y) => x + y, 0) / list.length : null);
+  /**
+   * accuracyOf(predictions) -> { n, mape, medianBias, coverage50, coverage80, shadow, entries }: how
+   * the frozen predictions did against the races (docs/plan-engine.md §7.3). Only honest entries
+   * (frozen before the race, late false) count in the metrics; entries lists every one with a result.
+   *   mape: mean |actual − predicted| / actual in %; medianBias: median (actual / predicted − 1) in %
+   *   (positive = slower than predicted); coverage50/80: share of results inside the 50 % / 80 % range;
+   *   shadow: the same MAPE for the Riegel 1.06 and Daniels–Gilbert shadow predictors (null when unknown).
+   * All metrics are null while n is 0.
+   */
+  function accuracyOf(predictions) {
+    const list = (Array.isArray(predictions) ? predictions : []).filter(e => e && e.result && Number.isFinite(e.result.seconds) && Number.isFinite(e.seconds) && e.seconds > 0);
+    const entries = list.map(e => {
+      const actual = e.result.seconds;
+      const inRange = range => Array.isArray(range) && actual >= range[0] && actual <= range[1];
+      return {
+        id: e.id, raceDate: e.raceDate, meters: e.meters, predicted: e.seconds, actual, late: e.late === true,
+        residual: Number.isFinite(e.result.residual) ? e.result.residual : Math.log(actual / e.seconds),
+        errorPct: (actual / e.seconds - 1) * 100, in50: inRange(e.p50), in80: inRange(e.p80), runId: e.result.runId
+      };
+    });
+    const honest = list.filter(e => e.late !== true);
+    const n = honest.length;
+    const ape = (pred, e) => (Number.isFinite(pred) && pred > 0 ? Math.abs(e.result.seconds - pred) / e.result.seconds * 100 : null);
+    const shadowMape = key => {
+      const values = honest.map(e => ape(e.shadow && e.shadow[key], e)).filter(v => v !== null);
+      return values.length ? meanOf(values) : null;
+    };
+    const honestEntries = entries.filter(e => !e.late);
+    return {
+      n,
+      mape: n ? meanOf(honest.map(e => ape(e.seconds, e))) : null,
+      medianBias: n ? median(honestEntries.map(e => e.errorPct)) : null,
+      coverage50: n ? honestEntries.filter(e => e.in50).length / n : null,
+      coverage80: n ? honestEntries.filter(e => e.in80).length / n : null,
+      shadow: { riegel106: n ? shadowMape('riegel106') : null, danielsGilbert: n ? shadowMape('danielsGilbert') : null },
+      entries
+    };
+  }
+
+  // ================================================================ prediction bookkeeping (frozen before the race)
+  const TUNE_UP_METERS = { 10000: 5000, 21097.5: 10000, 42195: 21097.5 }; // PARAMS.tuneUp (docs/plan-engine.md §5.2)
+  const RACE_MATCH = { days: 3, tolerance: 0.03 };
+  const DUE_DAYS = 7;
+  const NEAR_DAYS = 30;
+
+  /**
+   * The result of a frozen prediction from the runs: VeyvoPlanner.matchRaceResult when loaded (one rule for
+   * the planner and the bookkeeping), else the same rule here. null while no race run matches. Only runs
+   * near the race, linked to it or already its result are looked at (a season of entries x years of runs).
+   */
+  function matchResult(entry, runs, today) {
+    const from = Runs.addDays(entry.raceDate, -NEAR_DAYS), to = Runs.addDays(entry.raceDate, NEAR_DAYS);
+    const linked = 'plan-' + entry.raceDate, known = entry.result ? entry.result.runId : null;
+    const near = runs.filter(r => (r.date >= from && r.date <= to) || r.planSessionId === linked || (known !== null && r.id === known));
+    const P = root.VeyvoPlanner;
+    if (P && typeof P.matchRaceResult === 'function') return P.matchRaceResult(entry, near, { today }) || null;
+    const run = raceRunFor(near, entry.raceDate, entry.meters);
+    return run ? resultOf(run, entry) : null;
+  }
+  const RESULT_KEYS = ['runId', 'seconds', 'residual', 'course', 'allOut'];
+  function sameResult(a, b) {
+    if (!a || !b) return !a && !b;
+    return RESULT_KEYS.every(k => (a[k] === undefined ? null : a[k]) === (b[k] === undefined ? null : b[k]));
+  }
+  /** The run that is this race's result: linked by planSessionId, else a 'race' within ±3 days at ±3 % of the distance. */
+  function raceRunFor(runs, raceDate, meters) {
+    const near = r => Math.abs(r.distance * 1000 - meters) <= meters * RACE_MATCH.tolerance;
+    const linked = runs.find(r => r.planSessionId === 'plan-' + raceDate && r.movingSeconds > 0 && near(r));
+    if (linked) return linked;
+    let best = null, bestGap = Infinity;
+    for (const r of runs) {
+      if (r.type !== 'race' || !Runs.isDateKey(r.date) || !(r.movingSeconds > 0)) continue;
+      const gap = Math.abs(Runs.daysBetween(raceDate, r.date));
+      if (gap > RACE_MATCH.days || !near(r)) continue;
+      if (gap < bestGap) { best = r; bestGap = gap; }
+    }
+    return best;
+  }
+  function resultOf(run, entry) {
+    return {
+      runId: run.id, seconds: run.movingSeconds, residual: Math.log(run.movingSeconds / entry.seconds),
+      course: ['fast', 'normal', 'hard', 'very'].indexOf(run.course) >= 0 ? run.course : null,
+      allOut: typeof run.allOut === 'boolean' ? run.allOut : null
+    };
+  }
+  /** Race days of the active plan: the goal race and the tune-up races (from the materialized sessions). */
+  function raceEventsOf(storedPlan, materialized) {
+    const out = [];
+    const g = storedPlan.goal || {};
+    if (g.type === 'race' && Runs.isDateKey(g.raceDate) && g.meters > 0) out.push({ kind: 'race', raceDate: g.raceDate, meters: g.meters });
+    for (const week of (materialized && materialized.weeks) || []) {
+      for (const day of (week && week.days) || []) {
+        const sn = day && day.session;
+        if (!sn || sn.type !== 'tuneUp' || !Runs.isDateKey(sn.date)) continue;
+        const p = sn.params || {};
+        const meters = [p.meters, p.distanceM, p.distanceMeters].find(v => Number.isFinite(v) && v > 0) || TUNE_UP_METERS[g.meters];
+        if (meters && !out.some(e => e.raceDate === sn.date)) out.push({ kind: 'tuneUp', raceDate: sn.date, meters });
+      }
+    }
+    return out;
+  }
+
+  /**
+   * predictionsDue(state, today, { materialized }?) -> { freeze: [PredictionLogEntry], attach: [{ id, result }] }.
+   * Pure. For each race and tune-up race of the active plan with raceDate − 7 <= today and no entry
+   * yet, a frozen VeyvoFitness.freezeRecord (assessed from the runs before the race; late: true when
+   * the result is already logged or the race is over). The result of every entry is matched again each
+   * time (linked by planSessionId, else a 'race' within ±3 days at ±3 % of the distance): attach has the
+   * entries whose result differs from the stored one - a run logged, corrected, or a better match - and
+   * { id, result: null } when the run is gone or no longer is that race. A passed race with no logged
+   * run gets no entry.
+   */
+  function predictionsDue(s, today, options) {
+    const out = { freeze: [], attach: [] };
+    if (!s || !Runs.isDateKey(today)) return out;
+    const Fitness = root.VeyvoFitness, Planner = root.VeyvoPlanner;
+    const training = trainingOf(s);
+    const runs = Runs.countedRuns(Array.isArray(s.runHistory) ? s.runHistory : []);
+    for (const entry of training.predictions) {
+      const result = matchResult(entry, runs, today);
+      if (!sameResult(entry.result, result)) out.attach.push({ id: entry.id, result });
+    }
+    const storedPlan = training.plan && training.plan.status === 'active' ? training.plan : null;
+    if (!storedPlan || !Fitness || typeof Fitness.freezeRecord !== 'function' || typeof Fitness.assess !== 'function') return out;
+    let materialized = options && options.materialized !== undefined ? options.materialized : null;
+    if (!materialized && Planner && typeof Planner.materialize === 'function') {
+      try {
+        const assessment = Fitness.assess({ runs, profile: s.profile, training, today });
+        materialized = Planner.materialize({ plan: storedPlan, assessment, runs, training, profile: s.profile, recoveryLogs: s.recoveryLogs || [], plannedWorkouts: s.plannedWorkouts || [], today, locale: I18n.getLocale() });
+      } catch (err) { materialized = null; }
+    }
+    if (safetyOf(training.safety, today).doctor) return out; // no new finish-time prediction after a "yes"
+    const have = new Set(training.predictions.map(e => e.id));
+    for (const ev of raceEventsOf(storedPlan, materialized)) {
+      const id = ev.raceDate + '|' + ev.meters;
+      if (have.has(id) || Runs.addDays(ev.raceDate, -DUE_DAYS) > today) continue;
+      const ran = matchResult({ raceDate: ev.raceDate, meters: ev.meters, seconds: 1, result: null }, runs, today) !== null;
+      if (ev.raceDate < today && !ran) continue;
+      const asOf = ev.raceDate < today ? ev.raceDate : today;
+      const assessment = Fitness.assess({ runs, profile: s.profile, training, today: asOf });
+      const entry = Fitness.freezeRecord({ assessment, goal: { meters: ev.meters }, raceDate: ev.raceDate, today, rulesVersion: storedPlan.rulesVersion, late: ran || ev.raceDate < today });
+      if (!entry) continue;
+      have.add(entry.id);
+      out.freeze.push(entry);
+      const result = ran ? matchResult(entry, runs, today) : null;
+      if (result) out.attach.push({ id: entry.id, result });
+    }
+    return out;
+  }
+
+  let freezeTimer = null;
+  /** Writes what predictionsDue finds (render: 'shell', no toast, no undo: bookkeeping). */
+  function maybeFreezePredictions() {
+    clearTimeout(freezeTimer);
+    freezeTimer = null;
+    if (!state || !todayKey || typeof Store.freezePrediction !== 'function') return;
+    let due;
+    try {
+      const d = derived();
+      due = predictionsDue(state, todayKey, { materialized: d.plan });
+    } catch (err) { console.error('VeyvoUI.app: predictionsDue failed', err); return; }
+    if (!due.freeze.length && !due.attach.length) return;
+    update(s => {
+      let next = s;
+      for (const entry of due.freeze) { const r = Store.freezePrediction(next, entry); if (r.ok) next = r.state; }
+      for (const a of due.attach) { const r = Store.attachPredictionResult(next, a.id, a.result); if (r.ok) next = r.state; }
+      return next === s ? false : next;
+    }, { reason: 'predictions', render: 'shell' });
+  }
+  function scheduleFreeze() {
+    clearTimeout(freezeTimer);
+    freezeTimer = setTimeout(maybeFreezePredictions, 400);
   }
   function datedWorkout(workout, date) {
     const copy = clone(workout);
@@ -341,7 +658,7 @@
   // ================================================================ state updates
   /**
    * update(mutator, { reason, toast, toastKind, undo, render }) -> { ok, state, prev, result, errors? }
-   * mutator(draft) may: mutate the draft (a deep copy); return a whole v2 state; return a VeyvoStore
+   * mutator(draft) may: mutate the draft (a deep copy); return a whole v3 state; return a VeyvoStore
    * edit result ({ ok, state, undo, errors }) - ok:false aborts and returns its errors; or return false
    * to cancel. Then: save (VeyvoStore.save) -> daily backup -> derived recomputed -> shell + current
    * page re-rendered without entrance animations (render: 'shell' re-renders only the shell, false
@@ -381,6 +698,20 @@
     derivedCache = null;
   }
 
+  let pendingRestore = null;  // the v3 copy load() took the training data from, until that is saved
+  let copiesDropped = false;  // a full storage cost the copy of the previous version's data (shown once)
+  function saveState(next) {
+    const saved = Store.save(storage, next, { release: pendingRestore });
+    if (!saved.ok) return saved;
+    lastSaveAt = Date.now();
+    if (pendingRestore) { Store.settleRestore(storage, pendingRestore); pendingRestore = null; }
+    if (saved.dropped && !copiesDropped) {
+      copiesDropped = true;
+      if (ready) toast(t('store.notice.copiesDropped'), { kind: 'info', duration: 12000 });
+    }
+    return saved;
+  }
+
   function commit(next, o, prev, undoToken) {
     if (next === prev) next = clone(prev);
     deepFreeze(next);
@@ -394,8 +725,7 @@
       toast(t('ui.errors.unknown'), { kind: 'error' });
       return { ok: false, error: 'derive-failed' };
     }
-    const saved = Store.save(storage, next);
-    if (saved.ok) lastSaveAt = Date.now();
+    const saved = saveState(next);
     if (!saved.ok) {
       // Nothing was written: keep the stored state, show only the error (no success or Undo toast),
       // and let the caller keep its form open so a retry cannot add the change twice.
@@ -865,12 +1195,12 @@
   let stravaBusy = false, stravaAthlete = null, stravaTimer = null;
   const STRAVA_EVERY_MS = 5 * 60 * 1000;
 
-  /** Electron main's activity -> v2 Run (date + start time sliced from start_date_local, never new Date()). */
+  /** Electron main's activity -> Run (date + start time sliced from start_date_local, never new Date()). */
   function stravaToRun(a) {
     if (!a || a.id === undefined || a.id === null) return null;
     const local = String(a.startDateLocal || a.startDate || '');
     const clock = local.slice(11, 16);
-    return {
+    const run = {
       id: 'strava-' + a.id, stravaActivityId: String(a.id), source: 'strava',
       date: local.slice(0, 10), startTime: /^\d{2}:\d{2}$/.test(clock) ? clock : null, type: 'run',
       name: typeof a.name === 'string' ? a.name : '', distance: a.distanceKm, movingSeconds: a.movingTime,
@@ -878,6 +1208,9 @@
       averageHeartrate: Number.isFinite(a.averageHeartrate) && a.averageHeartrate > 0 ? a.averageHeartrate : null,
       elevationGain: Number.isFinite(a.totalElevationGain) ? a.totalElevationGain : null
     };
+    // Strava's max_heartrate (0.6): HRmax for the plan comes from peaks (docs/plan-engine.md §3.5).
+    if (Number.isFinite(a.maxHeartrate) && a.maxHeartrate > 0 && a.maxHeartrate <= 300) run.maxHeartrate = a.maxHeartrate;
+    return run;
   }
   function stravaStatus() {
     const s = state ? state.strava : { connected: false, lastSync: null, lastError: null };
@@ -1579,6 +1912,9 @@
     if (report.recoveredFromCorruption) messages.push(t(report.corruptKey ? 'store.notice.corrupt' : 'store.notice.corruptCopyFailed'));
     if (count('storage-read-failed')) messages.push(t('store.notice.storageReadFailed'));
     if (count('schema-newer')) messages.push(t('store.notice.schemaNewer'));
+    if (count('training-restored')) messages.push(t('store.notice.trainingRestored'));
+    if (copiesDropped) messages.push(t('store.notice.copiesDropped'));
+    else if (count('migration-backup-failed')) messages.push(t('store.notice.migrationBackupFailed'));
     if (report.fromVersion === 1 && state.runHistory.length) messages.push(t('store.notice.migrated'));
     if (count('run-twins-merged')) messages.push(t('store.notice.runsMerged', { n: count('run-twins-merged') }));
     if (count('run-dropped')) messages.push(t('store.notice.runsDropped', { n: count('run-dropped') }));
@@ -1600,6 +1936,345 @@
     return Format && typeof Format.normalizeLocale === 'function' ? Format.normalizeLocale(first, 'cs') : (/^(cs|sk)\b/i.test(first) ? 'cs' : 'en');
   }
 
+  // ================================================================ plan engine actions (0.6, docs/plan-engine.md)
+  // Every action goes through update() (save, re-render, 'state' event) and returns its result
+  // ({ ok, errors?, ... }). Options are update() options and replace the defaults (toast: false: none).
+  function act(mutator, defaults, options) {
+    const o = Object.assign({}, defaults, options || {});
+    if (o.toast === false) { delete o.toast; o.undo = !!(options && options.undo === true); }
+    return update(mutator, o);
+  }
+  /** Runs several VeyvoStore edit results in order on one state; the first failure stops it. */
+  function chain(s, steps) {
+    let next = s;
+    for (const step of steps) {
+      if (!step) continue;
+      const r = step(next);
+      if (!r || !r.ok) return { ok: false, state: s, errors: (r && r.errors) || ['input-invalid'], result: r };
+      next = r.state;
+    }
+    return { ok: true, state: next };
+  }
+  const trainingUndo = s => ({ op: 'training', before: clone(trainingOf(s)) });
+  function proposalOf(p) {
+    if (p && typeof p === 'object') return p;
+    return (derived().proposals || []).find(x => x.key === p) || null;
+  }
+  /** Proposal kind -> the fitness entry source it records (pace changes only). */
+  function fitnessSourceOf(p, s) {
+    if (!p || !Number.isFinite(p.toScore)) return null; // a plan proposal (VeyvoPlanner.applyProposal)
+    if (p.kind === 'initial') return 'initial';
+    if (p.kind === 'trendUp') return 'trend';
+    if (p.kind === 'retest') return 'retest';
+    if (p.kind === 'anchorUp' || p.kind === 'anchorDown') {
+      const ids = new Set(p.evidenceRunIds || []);
+      return s.runHistory.some(r => ids.has(r.id) && r.type === 'race') ? 'race' : 'test';
+    }
+    return null;
+  }
+  /** The goal and plan inputs VeyvoPlanner.generate reads, from a state (the current one by default). */
+  function generateInput(s, extra) {
+    const st = s || state, today = (extra && extra.today) || todayKey;
+    const tr = trainingOf(st);
+    const runs = Runs.countedRuns(st.runHistory);
+    // what was declared over 30 days ago is no basis for a new plan (plan setup asks for it again)
+    const intake = typeof Store.freshIntake === 'function' ? Store.freshIntake(tr.intake, today) : tr.intake;
+    let assessment = null;
+    if (root.VeyvoFitness && typeof root.VeyvoFitness.assess === 'function') assessment = root.VeyvoFitness.assess({ runs, profile: st.profile, training: Object.assign({}, tr, { intake }), today });
+    // previous: the plan being replaced, or the last one in the history (its race and its test day count); so what Settings edited on its inputs (hours, singles) carries over.
+    // singles: the live switch of the plan wins over the intake, which keeps it once the plan has ended.
+    const singles = tr.plan ? tr.plan.inputs.singles === true : tr.intake.singles === true;
+    return Object.assign({ profile: st.profile, intake, safety: tr.safety, runs, today, assessment, previous: tr.plan || previousOf(tr.history), singles,
+      recoveryLogs: st.recoveryLogs || [], dismissed: tr.dismissed || [] }, extra || {});
+  }
+  /** The last plan of the history as `previous`, or null; one given up over two weeks before its race does not count that race as run. */
+  function previousOf(history) {
+    const last = (history || []).slice().sort((a, b) => (String(a.endDate) < String(b.endDate) ? -1 : 1)).pop();
+    if (!last) return null;
+    const g = last.goal || {};
+    const gaveUp = g.type === 'race' && Runs.isDateKey(g.raceDate) && Runs.isDateKey(last.endDate) && Runs.daysBetween(last.endDate, g.raceDate) > 14;
+    return gaveUp ? Object.assign({}, last, { goal: { type: 'fitness', meters: null, raceDate: null, targetSeconds: null } }) : last;
+  }
+  /** Error codes of the store (strings) and of the planner ({ code, params }) in one shape. */
+  function codedErrors(list) {
+    const out = (Array.isArray(list) ? list : [list]).map(e => {
+      if (typeof e === 'string' && e) return { code: e, params: {} };
+      return e && typeof e === 'object' && typeof e.code === 'string' ? { code: e.code, params: e.params || {} } : null;
+    }).filter(Boolean);
+    return out.length ? out : [{ code: 'input-invalid', params: {} }];
+  }
+  /**
+   * checkTestDate(date, { runs, today }?) -> null, or the error of a first-test day the runner picked:
+   * 'test-date-invalid' (not a date, or outside VeyvoPlanner.testWindow(today, planStart); params { from, to }) or
+   * 'test-date-blocked' (within 2 days after a hard workout, D10; params { date }).
+   */
+  function checkTestDate(date, options) {
+    const o = options || {};
+    const today = o.today || todayKey;
+    const P = root.VeyvoPlanner;
+    const rule = (P && P.PARAMS && P.PARAMS.test) || {};
+    let range = { from: Runs.addDays(today, 1), to: Runs.addDays(today, rule.windowDays || 14) };
+    if (P && typeof P.testWindow === 'function') range = P.testWindow(today, o.planStart);
+    if (!Runs.isDateKey(date) || date < range.from || date > range.to) return { code: 'test-date-invalid', params: { from: range.from, to: range.to } };
+    const gap = rule.gapAfterHardDays || 2, effort = rule.hardEffort || 8;
+    const after = Runs.addDays(date, -gap);
+    const hard = (o.runs || (state && state.runHistory) || []).some(r => r && Runs.isDateKey(r.date) && r.date >= after && r.date < date &&
+      (Number(r.effort) >= effort || ['tempo', 'intervals', 'race', 'test5k'].indexOf(r.type) >= 0));
+    return hard ? { code: 'test-date-blocked', params: { date } } : null;
+  }
+  /**
+   * createState(s, input, today) -> { ok, state, plan, warnings, errors: [{ code, params }], undo }: the one
+   * write behind "Vytvořit plán" (app.plan.create stores it); pure. input (everything optional):
+   *   profile              patch for VeyvoStore.setProfile
+   *   allOut               { runId: boolean } the runner's own answers "Byl to běh naplno a ve formě?"
+   *   noRace               true for "Nemám závod": no race or test anchors THIS plan. No run is changed
+   *                        (allOut is ignored) and no initial paces are accepted
+   *   intake               patch for VeyvoStore.setIntake
+   *   screening            [bool x 7] for VeyvoStore.recordScreening
+   *   doctorConfirmed      true: "a doctor cleared me" (VeyvoStore.confirmSafety), after the screening
+   *   firstMarathonAdvice  true: the one-time doctor recommendation was shown
+   *   testDate, testKind, singles   the choices of VeyvoPlanner.generate (docs/plan-engine.md §4.1). A
+   *                        testDate is checked (checkTestDate) when the plan gets a first test
+   *   plan                 a plan to store instead of a generated one
+   *   acceptInitial        { score, runIds }, or true: the candidate score and anchor runs of the
+   *                        assessment when a race anchors the plan (no first test)
+   * errors are always { code, params }: VeyvoStore codes, VeyvoPlanner.generate codes, 'planner-missing',
+   * 'planner-failed', 'plan-invalid', 'test-date-invalid', 'test-date-blocked'. undo is one token that
+   * takes back this action only (profile, all-out answers, training), not what changed since.
+   */
+  function createState(s, input, today) {
+    const i = input || {};
+    const day = today || todayKey;
+    const on = { today: day };
+    const undoSteps = [{ op: 'training', before: clone(trainingOf(s)) }];
+    const fail = (errors, extra) => Object.assign({ ok: false, state: s, plan: null, warnings: [], errors: codedErrors(errors), undo: null }, extra || {});
+    let next = s;
+    const run = r => {
+      if (!r || !r.ok) return codedErrors(r && r.errors);
+      next = r.state;
+      if (r.undo && r.undo.op !== 'training') undoSteps.push(r.undo);
+      return null;
+    };
+    const steps = [];
+    if (i.profile) steps.push(() => Store.setProfile(next, i.profile, on));
+    if (i.allOut && i.noRace !== true) {
+      Object.keys(i.allOut).forEach(id => {
+        const r = next.runHistory.find(x => x.id === id);
+        if (r && r.allOut !== i.allOut[id]) steps.push(() => Store.updateRun(next, id, { allOut: i.allOut[id] }, on));
+      });
+    }
+    if (i.intake) steps.push(() => Store.setIntake(next, i.intake, on));
+    if (i.screening) steps.push(() => Store.recordScreening(next, { answers: i.screening }, on));
+    if (i.doctorConfirmed === true) steps.push(() => Store.confirmSafety(next, 'doctor', on));
+    if (i.firstMarathonAdvice) steps.push(() => Store.recordFirstMarathonAdvice(next, on));
+    for (const step of steps) { const errors = run(step()); if (errors) return fail(errors); }
+
+    const P = root.VeyvoPlanner;
+    const choices = { today: day };
+    ['testDate', 'testKind', 'singles'].forEach(k => { if (i[k] !== undefined && i[k] !== null) choices[k] = i[k]; });
+    let plan = i.plan || null, warnings = [], assessment = null, gi = null;
+    try {
+      gi = generateInput(next, choices);
+      assessment = gi.assessment;
+      if (i.noRace === true && assessment) assessment = gi.assessment = Object.assign({}, assessment, { anchor: null, candidateScore: null });
+      if (!plan) {
+        if (!P || typeof P.generate !== 'function') return fail('planner-missing');
+        const g = P.generate(gi);
+        if (!g || !g.ok || !g.plan) return fail(g && g.errors && g.errors.length ? g.errors : 'plan-invalid', { warnings: (g && g.warnings) || [] });
+        plan = g.plan;
+        warnings = g.warnings || [];
+      }
+    } catch (err) {
+      console.error('VeyvoUI.app.plan: the plan could not be generated', err);
+      return fail('planner-failed');
+    }
+    if (plan && plan.test && typeof plan.test.sessionId === 'string') {
+      const at = plan.test.sessionId.slice(5);
+      const picked = choices.testDate !== undefined ? choices.testDate : null;
+      /** A day outside the window is still fine when the planner itself would pick it (after a break or a race it lies behind it). */
+      const ownPick = date => {
+        try {
+          const own = P.generate(Object.assign({}, gi, { testDate: null })).plan;
+          return own && own.test && own.test.sessionId === 'plan-' + date ? own : null;
+        } catch (err) { return null; }
+      };
+      if (picked !== null) {
+        const bad = checkTestDate(picked, { runs: next.runHistory, today: day, planStart: plan.startDate });
+        const own = bad && bad.code === 'test-date-invalid' && !i.plan ? ownPick(picked) : null;
+        if (bad && !own) return fail([bad], { warnings });
+        if (own) plan = own;
+        else if (picked !== at) return fail([{ code: 'test-date-invalid', params: { date: picked } }], { warnings });
+      } else if (i.plan) {
+        const bad = checkTestDate(at, { runs: [], today: day, planStart: plan.startDate });
+        if (bad && !ownPick(at)) return fail([bad], { warnings });
+      }
+    }
+    let errors = run(Store.startPlan(next, plan, on));
+    if (errors) return fail(errors, { warnings });
+    let initial = i.noRace === true ? null : i.acceptInitial || null;
+    if (initial === true) {
+      const a = assessment;
+      initial = a && a.status === 'anchored' && a.anchor && Number.isFinite(a.candidateScore) && !next.training.plan.test
+        ? { score: a.candidateScore, runIds: [a.anchor.primary.runId].concat(a.anchor.secondary ? [a.anchor.secondary.runId] : []),
+          fromMeters: a.anchor.primary.meters, weeklyKm: root.VeyvoFitness.basisKm(Runs.countedRuns(next.runHistory), day, next.training.intake) } : null;
+    }
+    if (initial) {
+      errors = run(Store.acceptFitness(next, { score: initial.score, source: 'initial', runIds: initial.runIds || [], fromMeters: initial.fromMeters, weeklyKm: initial.weeklyKm }, on));
+      if (errors) return fail(errors, { warnings });
+    }
+    return { ok: true, state: next, plan: next.training.plan, warnings, errors: [], undo: { op: 'batch', steps: undoSteps } };
+  }
+
+  /** Pure part of app.plan.confirmTestRun: a store result with one undo. Errors: run-not-found, test-time-required, test-time-invalid, or the store's. */
+  function confirmTestRun(s, runId, o) {
+    const run = (s.runHistory || []).find(r => r.id === runId);
+    const fail = errors => ({ ok: false, state: s, errors, undo: null });
+    if (!run) return fail(['run-not-found']);
+    const on = { today: o.today };
+    if (o.kind === 'talkTest') return Store.updateRun(s, runId, { planSessionId: o.sessionId }, on);
+    const patch = { type: 'test5k', allOut: true, planSessionId: o.sessionId };
+    if (run.distance >= 4.95 && run.distance <= 5.2) return Store.updateRun(s, runId, patch, on);
+    if (run.distance < 4.95) return fail(['test-too-short']);
+    const seconds = Number(o.seconds);
+    if (!(seconds > 0)) return fail(['test-time-required']);
+    const restKm = Math.round((run.distance - 5) * 1000) / 1000, restSeconds = run.movingSeconds - seconds;
+    if (seconds < 600 || restSeconds < restKm * 120) return fail(['test-time-invalid']);
+    const a = Store.updateRun(s, runId, { distance: restKm, movingSeconds: restSeconds, type: 'easy', effort: null, planSessionId: null, allOut: null }, on);
+    if (!a.ok) return a;
+    const b = Store.addRun(a.state, Object.assign({ date: run.date, distance: 5, movingSeconds: seconds, separate: true, note: '' }, run.effort ? { effort: run.effort } : {}, patch), Object.assign({ nowMs: o.nowMs }, on));
+    if (!b.ok) return fail(b.errors);
+    return { ok: true, state: b.state, run: b.run, errors: [], undo: { op: 'batch', steps: [a.undo, b.undo] } };
+  }
+
+  /** The newest day (under 14 days old) on which an all-out test of the active plan may have been run, or null (VeyvoPlanner.recentAttempt). */
+  function attemptedOf(s) {
+    const st = s || state, P = root.VeyvoPlanner;
+    if (!st || !P || typeof P.recentAttempt !== 'function') return null;
+    const tr = trainingOf(st);
+    if (!tr.plan) return null;
+    try {
+      const d = derived();
+      return P.recentAttempt({ plan: tr.plan, assessment: d.fitness, runs: Runs.countedRuns(st.runHistory), training: tr, profile: st.profile, recoveryLogs: st.recoveryLogs || [], today: todayKey });
+    } catch (err) { console.error('VeyvoUI.app: VeyvoPlanner.recentAttempt failed', err); return null; }
+  }
+
+  const planApi = {
+    /** setGoal(patch): profile goal fields (goalType, raceDate, birthYear, goalDistanceKm, targetSeconds, ...) via VeyvoStore.setProfile. */
+    setGoal: (patch, o) => act(s => Store.setProfile(s, patch, { today: todayKey }), { reason: 'goal', toast: t('store.notice.profileSaved'), undo: true }, o),
+    /** setIntake(patch): training.intake via VeyvoStore.setIntake (at = today). */
+    setIntake: (patch, o) => act(s => Store.setIntake(s, patch, { today: todayKey }), { reason: 'intake', toast: t('store.notice.intakeSaved') }, o),
+    /** recordScreening(answers [bool x 7]): the health questions (docs/plan-engine.md §8). */
+    recordScreening: (answers, o) => act(s => Store.recordScreening(s, { answers }, { today: todayKey }), { reason: 'screening', toast: t('store.notice.screeningSaved') }, o),
+    /** confirmSafety('pain' | 'doctor'): "the pain is gone" / "a doctor cleared me" (VeyvoStore.confirmSafety). */
+    confirmSafety: (what, o) => act(s => Store.confirmSafety(s, what, { today: todayKey }), { reason: 'safety-confirm', toast: t('store.notice.' + (what === 'pain' ? 'painCleared' : 'doctorConfirmed')), undo: true }, o),
+    /**
+     * confirmTestRun(runId, { seconds? }) -> "Byl to ten test?" yes: the run of the test day is the 5 km test. A run
+     * longer than the 5 km (warm-up in one recording) needs the 5 km time: it is split into the test (5 km, separate)
+     * and the rest, so no kilometre is lost; one Undo takes it all back. A talk test only gets its link.
+     */
+    confirmTestRun(runId, o) {
+      const test = (derived().plan || {}).test || {};
+      return act(s => {
+        const r = confirmTestRun(s, runId, { sessionId: test.sessionId, kind: test.kind, seconds: o && o.seconds, today: todayKey, nowMs: Date.now() });
+        return r;
+      }, { reason: 'test-confirm', toast: t('store.notice.testConfirmed'), undo: true });
+    },
+    /** rejectTestRun(runId) -> "Byl to ten test?" no: not asked again (training.dismissed 'testRun:<runId>'). */
+    rejectTestRun: (runId, o) => act(s => Store.declineProposal(s, 'testRun:' + runId, { today: todayKey }), { reason: 'test-reject', toast: t('store.notice.testRejected'), undo: true }, o),
+    /** recentAttempt() -> the day a run on a test day of this plan is remembered by, or null (docs/plan-engine.md §14.17). */
+    recentAttempt: () => attemptedOf(),
+    /** testMissed(date) -> "Proběhl test?" no: there was none on that day (training.dismissed 'testMissed:<date>'); the plan moves it. */
+    testMissed: (date, o) => act(s => Store.declineProposal(s, 'testMissed:' + date, { today: todayKey }), { reason: 'test-missed', toast: t('store.notice.testMissed'), undo: true }, o),
+    /** recordFirstMarathonAdvice(): the one-time doctor recommendation was shown today. */
+    recordFirstMarathonAdvice: o => act(s => Store.recordFirstMarathonAdvice(s, { today: todayKey }), { reason: 'screening', render: 'shell' }, o),
+    /**
+     * generate(extra?) -> VeyvoPlanner.generate(...) for the current state (nothing is stored); null without a planner.
+     * extra: the generate options of docs/plan-engine.md §4.1 (testDate, testKind, singles).
+     */
+    generate(extra) {
+      const P = root.VeyvoPlanner;
+      if (!P || typeof P.generate !== 'function') return null;
+      return P.generate(generateInput(state, extra));
+    },
+    /**
+     * create(input, options?) -> { ok, state, plan, warnings, errors: [{ code, params }] }: everything plan setup
+     * decides in ONE update with one Undo (see createState for input and the error codes; a failed save
+     * adds 'storage-full'). plan: the stored plan, null when it failed (then nothing was changed).
+     */
+    create(input, o) {
+      let made = null;
+      const res = act(s => { made = createState(s, input, todayKey); return made; }, { reason: 'plan-create', toast: t('store.notice.planCreated'), undo: true }, o);
+      return Object.assign({}, res, { plan: res.ok ? state.training.plan : null, warnings: (made && made.warnings) || [], errors: res.ok ? [] : codedErrors(made && !made.ok ? made.errors : res.errors) });
+    },
+    createState,
+    checkTestDate,
+    /**
+     * acceptProposal(proposal | key, { date?, option?, ...update options }): a pace proposal records acceptFitness
+     * (the score with its basis, Proposal.action) and is not offered again (one Undo restores both). A plan
+     * proposal (retest: `date`; realign; doseIncrease: `option`) changes the stored plan in place
+     * (VeyvoPlanner.applyProposal + VeyvoStore.updatePlan), also with one Undo; errors are applyProposal's or the store's.
+     */
+    acceptProposal(p, o) {
+      const proposal = proposalOf(p);
+      if (!proposal) return { ok: false, errors: ['proposal-invalid'], state };
+      const source = fitnessSourceOf(proposal, state);
+      const opts = Object.assign({}, o);
+      const { date, option } = opts;
+      delete opts.date;
+      delete opts.option;
+      if (!source) {
+        const P = root.VeyvoPlanner;
+        if (!P || typeof P.applyProposal !== 'function') return { ok: false, errors: ['planner-missing'], state };
+        const a = proposal.action || {};
+        const toast = a.type === 'scheduleTest' ? t('store.notice.testScheduled', { date: fmt.date(date || a.date, 'dayMonth') })
+          : a.type === 'realign' ? t('store.notice.planRealigned') : t('store.notice.planUpdated');
+        return act(s => {
+          // a run on a test day of the plan as it is now must stay remembered in the changed one
+          const r = P.applyProposal({ plan: trainingOf(s).plan, proposal, date, option, today: todayKey, attempted: attemptedOf(s) });
+          return r.ok ? Store.updatePlan(s, r.plan, { today: todayKey }) : { ok: false, state: s, errors: [r.error] };
+        }, { reason: 'proposal-accept', toast, undo: true }, opts);
+      }
+      const a = proposal.action || {};
+      return act(s => {
+        const r = chain(s, [
+          x => Store.acceptFitness(x, { score: proposal.toScore, source, runIds: proposal.evidenceRunIds || [], fromMeters: a.fromMeters, weeklyKm: a.weeklyKm }, { today: todayKey }),
+          x => Store.declineProposal(x, proposal.key, { today: todayKey })
+        ]);
+        return r.ok ? Object.assign(r, { undo: trainingUndo(s) }) : r;
+      }, { reason: 'proposal-accept', toast: t('store.notice.pacesUpdated'), undo: true }, opts);
+    },
+    /** declineProposal(proposal | key): "Ponechat současná" - the key is not offered again. */
+    declineProposal(p, o) {
+      const key = p && typeof p === 'object' ? p.key : p;
+      const proposal = proposalOf(p);
+      const plan = !!proposal && !Number.isFinite(proposal.toScore);
+      return act(s => Store.declineProposal(s, key, { today: todayKey }), { reason: 'proposal-decline', toast: t(plan ? 'store.notice.planDeclined' : 'store.notice.proposalDeclined'), undo: true }, o);
+    },
+    /** revertPaces(): back to the score before the last accepted change (acceptFitness source 'revert'). */
+    revertPaces: o => act(s => Store.acceptFitness(s, { source: 'revert' }, { today: todayKey }), { reason: 'paces-revert', toast: t('store.notice.pacesReverted'), undo: true }, o),
+    /** addOverride({ date, kind: 'skip'|'move'|'shorten'|'easy'|'rest'|'keepVolume', to?, reason? }) */
+    addOverride: (override, o) => act(s => Store.addOverride(s, override, { today: todayKey }), { reason: 'override', toast: t('store.notice.overrideSaved'), undo: true }, o),
+    /** removeOverride(date, kind?) */
+    removeOverride: (date, kind, o) => act(s => Store.removeOverride(s, date, kind), { reason: 'override', toast: t('store.notice.overrideRemoved'), undo: true }, o),
+    /** archive(): "Ukončit plán" - the active plan moves into history. */
+    archive: o => act(s => Store.archivePlan(s, { today: todayKey, attempted: attemptedOf(s) }), { reason: 'plan-archive', toast: t('store.notice.planArchived'), undo: true }, o),
+    /** runFeedback(runId, { feel, completion, pain, course, allOut, planSessionId, effort, averageHeartrate, maxHeartrate, ... }) */
+    runFeedback: (runId, patch, o) => act(s => Store.updateRun(s, runId, patch, { today: todayKey }), { reason: 'run-feedback', toast: t('store.notice.runUpdated'), undo: true }, o),
+    /** readiness(log): today's readiness check-in (VeyvoStore.upsertRecovery; readiness, ill, pain, restingHr, ...). */
+    readiness: (log, o) => act(s => Store.upsertRecovery(s, Object.assign({ date: todayKey }, log), { today: todayKey }), { reason: 'readiness', render: true }, o),
+    /** predictionsDue(state?, today?) - the pure bookkeeping helper (tests, diagnostics). */
+    predictionsDue: (s, today, opts) => predictionsDue(s || state, today || todayKey, opts),
+    accuracyOf
+  };
+
+  // data-action shortcuts for plan buttons: data-proposal carries the proposal key, data-date / data-kind / data-to the override.
+  actionsApi.register('plan-setup', data => dialogsApi.open('planSetup', { reason: (data && data.reason) || 'settings' }));
+  actionsApi.register('proposal-accept', data => planApi.acceptProposal(data.proposal));
+  actionsApi.register('proposal-decline', data => planApi.declineProposal(data.proposal));
+  actionsApi.register('paces-revert', () => planApi.revertPaces());
+  actionsApi.register('plan-override', data => planApi.addOverride({ date: data.date, kind: data.kind, to: data.to || undefined, reason: data.reason || undefined }));
+  actionsApi.register('plan-override-remove', data => planApi.removeOverride(data.date, data.kind || undefined));
+
   // ================================================================ start
   function start() {
     if (started) return api;
@@ -1618,6 +2293,7 @@
     let freshInstall = false;
     try { freshInstall = storage.getItem('veyvo-state') === null; } catch (e) { /* storage unavailable */ }
     loadReport = Store.load(storage, {});
+    pendingRestore = loadReport.restoredKey || null;
     state = deepFreeze(loadReport.state);
     // A brand-new install on a phone starts in the phone's language (cs/sk -> Czech, anything else -> English).
     // Existing data and the desktop app keep their saved language (Czech by default).
@@ -1627,9 +2303,8 @@
       loadReport = Object.assign({}, loadReport, { needsSave: true });
     }
     if (loadReport.needsSave) {
-      const saved = Store.save(storage, state);
-      if (saved.ok) lastSaveAt = Date.now();
-      else loadReport = Object.assign({}, loadReport, { saveError: saved.error });
+      const saved = saveState(state);
+      if (!saved.ok) loadReport = Object.assign({}, loadReport, { saveError: saved.error });
     }
     if (typeof Platform.registerMessages === 'function') Platform.registerMessages(I18n);
     I18n.setLocale(state.language);
@@ -1647,6 +2322,10 @@
     initUpdates();
     initBackButton();
     maybeBackup();
+    // Frozen predictions (docs/plan-engine.md §7.4): at start, on a new day and shortly after a change.
+    on('today', () => maybeFreezePredictions());
+    on('state', ev => { if (!ev || ev.reason !== 'predictions') scheduleFreeze(); });
+    maybeFreezePredictions();
     if (!state.profile.onboarded && !state.runHistory.length && dialogDefs.has('onboarding')) setTimeout(() => dialogsApi.open('onboarding', {}), 350);
     emit('ready', api);
     return api;
@@ -1701,8 +2380,16 @@
     /** backupStatus(): { ok, path | error, at } of the latest daily backup this session, or null. */
     backupStatus: () => backupLast,
     errorText,
-    /** deriveFrom(state, today): the derived fields for any v2 state (tests; the app uses derived()). */
+    /** deriveFrom(state, today): the derived fields for any v3 state (tests; the app uses derived()). */
+    confirmTestRunState: confirmTestRun,
     deriveFrom: (s, today) => computeDerived(s, today),
+    /** plan engine actions (0.6): setGoal, setIntake, recordScreening, recordFirstMarathonAdvice, generate, create,
+     *  createState, checkTestDate, acceptProposal, declineProposal, revertPaces, addOverride, removeOverride, archive, runFeedback, readiness */
+    plan: planApi,
+    /** predictionsDue(state, today, { materialized }?) -> { freeze, attach } (pure; docs/plan-engine.md §7.4) */
+    predictionsDue,
+    /** accuracyOf(predictions) -> derived.accuracy (pure) */
+    accuracyOf,
     on,
     MESSAGES
   };

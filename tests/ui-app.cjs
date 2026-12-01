@@ -32,7 +32,16 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
     T.click('dialog[open] [data-key="onb-next"]');
     await T.wait(() => T.dialogs() === 0, 3000, 'onboarding closes');`);
   const profile = await t.js('T.state().profile');
-  t.equal(profile, { name: 'Jana', goalDistanceKm: 5, targetSeconds: 1470, days: [1, 2, 6], onboarded: true }, 'onboarding saved name, goal 5 km / 24:30, days út+st+ne');
+  t.equal(profile, { name: 'Jana', goalDistanceKm: 5, targetSeconds: 1470, days: [1, 2, 6], onboarded: true, goalType: 'race', raceDate: null, birthYear: null },
+    'onboarding saved name, goal 5 km / 24:30, days út+st+ne (0.6: race goal, no race date or year of birth yet)');
+  // 0.6: no plan yet, so the guide hands over to plan setup ~350 ms after it closed (tests/ui-plan.cjs walks it)
+  const handover = await t.exec(`
+    const started = Date.now();
+    const dlg = await T.wait(() => T.dialog() && T.dialog().querySelector('[data-key^="ps-"]') && T.dialog(), 3000, 'plan setup after onboarding');
+    return { ms: Date.now() - started, title: T.text('.dlg-title', dlg), plan: T.state().training.plan };`);
+  t.ok(handover.ms >= 150 && handover.title === 'Tvoje běhání' && handover.plan === null, 'plan setup opens after the guide at "Tvoje běhání" (the goal is known), nothing stored yet (' + handover.ms + ' ms, "' + handover.title + '")');
+  await t.js('T.closeDialogs()');
+  t.equal(await t.js('T.state().training.plan'), null, 'closing plan setup stores no plan');
   t.match(await t.js("T.text('[data-slot=\"profile\"]')"), /Jana.*5\s*km pod 24:30/, 'sidebar profile shows the typed name and goal');
   await t.reload();
   await t.js('T.sleep(500)');
@@ -47,7 +56,7 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
       dates: s.runHistory.every(r => /^\\d{4}-\\d{2}-\\d{2}$/.test(r.date)), strava: s.runHistory.find(r => r.source === 'strava'),
       km: Math.round(d.totals.distanceKm * 10) / 10, secs: d.totals.movingSeconds, theme: document.documentElement.dataset.theme,
       ignored: s.ignoredStravaIds, legacyMilestones: s.legacyMilestones.length, best: d.goal.best, recovery: s.recoveryLogs.length };`);
-  t.equal(legacy.schema, 2, 'legacy state migrated to schema v2');
+  t.equal(legacy.schema, 3, 'legacy state migrated to schema v3');
   t.equal(legacy.n, 10, 'all 10 legacy runs kept');
   t.equal(legacy.types, ['easy', 'intervals', 'long', 'run', 'tempo'], 'Czech type labels mapped to codes');
   t.ok(legacy.dates, 'ISO date-times became YYYY-MM-DD');
@@ -123,7 +132,7 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
     t.ok(!/\d{4}-\d{2}-\d{2}/.test(text), `no raw ISO dates on ${p}`);
   }
   t.equal(enTitles, { home: 'Overview', plan: 'My plan', progress: 'Progress', nutrition: 'Before the run' }, 'English page titles');
-  for (const [name, params] of [['run', { mode: 'new' }], ['run', { mode: 'edit', runId: 'm-seed-9' }], ['recovery', {}], ['workout', {}], ['settings', { section: 'profile' }], ['settings', { section: 'data' }], ['settings', { section: 'connections' }], ['settings', { section: 'appearance' }], ['settings', { section: 'updates' }], ['settings', { section: 'about' }], ['onboarding', {}], ['more', {}]]) {
+  for (const [name, params] of [['run', { mode: 'new' }], ['run', { mode: 'edit', runId: 'm-seed-9' }], ['recovery', {}], ['workout', {}], ['settings', { section: 'profile' }], ['settings', { section: 'data' }], ['settings', { section: 'connections' }], ['settings', { section: 'appearance' }], ['settings', { section: 'updates' }], ['settings', { section: 'about' }], ['settings', { section: 'training' }], ['planSetup', { reason: 'settings' }], ['onboarding', {}], ['more', {}]]) {
     const text = strip(await t.exec(`
       VeyvoUI.app.dialogs.open(${JSON.stringify(name)}, ${JSON.stringify(params)});
       await T.wait(() => T.dialog(), 3000, 'dialog ${name}');
@@ -296,6 +305,24 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
           small: innerWidth <= 760 ? ${SMALL} : [] };`);
       t.ok(!m.sideways && !m.wide.length, `${p} at ${w}×${h}: no sideways scroll` + (m.wide.length ? ' (' + m.wide.join(', ') + ')' : ''));
       if (w <= 760) t.equal(m.small, [], `${p} on a phone: every control is at least 44 px tall`);
+    }
+    // the 0.6 Settings section "Plán a zdraví" and plan setup fit the window too
+    const SMALL_DLG = SMALL.split('#main').join('dialog[open]');
+    for (const [name, params] of [['settings', { section: 'training' }], ['planSetup', { reason: 'settings' }]]) {
+      const m = await t.exec(`
+        VeyvoUI.app.dialogs.open(${JSON.stringify(name)}, ${JSON.stringify(params)});
+        const dlg = await T.wait(() => T.dialog(), 3000, 'dialog ${name}');
+        await T.sleep(250);
+        // inside a sideways scroller (the phone section bar of Settings) is fine
+        const inScroller = el => { for (let up = el.parentElement; up && up !== dlg; up = up.parentElement) if (/auto|scroll/.test(getComputedStyle(up).overflowX)) return true; return false; };
+        const wide = T.$$('*', dlg).filter(el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.right > innerWidth + 1 && !inScroller(el); });
+        const out = { sideways: document.documentElement.scrollWidth > innerWidth, wide: wide.slice(0, 3).map(el => el.className || el.tagName),
+          small: innerWidth <= 760 ? ${SMALL_DLG} : [] };
+        await T.closeDialogs();
+        return out;`);
+      const label = name + ' ' + (params.section || params.reason);
+      t.ok(!m.sideways && !m.wide.length, `${label} at ${w}×${h}: no sideways scroll` + (m.wide.length ? ' (' + m.wide.join(', ') + ')' : ''));
+      if (w <= 760) t.equal(m.small, [], `${label} on a phone: every control is at least 44 px tall`);
     }
   }
   const phone = await t.exec(`

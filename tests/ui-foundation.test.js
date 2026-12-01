@@ -57,9 +57,11 @@ test('fmt helpers: decimal comma, non-breaking units, goal label from the profil
   assert.equal(f.count('common.count.runs', 3), '3' + NB + 'běhy');
   assert.equal(f.goal({ goalDistanceKm: 5, targetSeconds: 1200 }), '5' + NB + 'km pod 20:00');
   assert.equal(f.goal({ goalDistanceKm: 10, targetSeconds: null }), 'Cíl 10' + NB + 'km');
+  assert.equal(f.goal({ goalType: 'fitness', goalDistanceKm: 5, targetSeconds: 1200 }), 'Kondice', 'the 0.6 fitness goal has no distance');
   I18n.setLocale('en');
   assert.equal(f.kmUnit(5), '5.0' + NB + 'km');
   assert.equal(f.goal({ goalDistanceKm: 5, targetSeconds: 1200 }), '5' + NB + 'km under 20:00');
+  assert.equal(f.goal({ goalType: 'fitness', goalDistanceKm: 5 }), 'Get fitter');
   I18n.setLocale('cs');
 });
 
@@ -87,6 +89,14 @@ test('app runtime exposes the documented API', () => {
   assert.equal(typeof app.strava.sync, 'function');
   const run = app.strava.toRun({ id: 42, name: 'Večerní běh', startDateLocal: '2026-11-24T23:40:00Z', distanceKm: 5.04, movingTime: 1265, averageHeartrate: 171, totalElevationGain: 12 });
   assert.deepEqual(run, { id: 'strava-42', stravaActivityId: '42', source: 'strava', date: '2026-11-24', startTime: '23:40', type: 'run', name: 'Večerní běh', distance: 5.04, movingSeconds: 1265, effort: null, note: '', averageHeartrate: 171, elevationGain: 12 });
+  // 0.6: Strava's max_heartrate (electron/main.js maps it to maxHeartrate) feeds HRmax for the plan.
+  const peak = app.strava.toRun({ id: 43, name: 'Test', startDateLocal: '2026-11-25T07:00:00Z', distanceKm: 5, movingTime: 1500, averageHeartrate: 178, maxHeartrate: 189, totalElevationGain: 0 });
+  assert.equal(peak.maxHeartrate, 189);
+  assert.equal('maxHeartrate' in app.strava.toRun({ id: 44, startDateLocal: '2026-11-25T07:00:00Z', distanceKm: 5, movingTime: 1500, maxHeartrate: null }), false);
+  for (const fn of ['setGoal', 'setIntake', 'recordScreening', 'generate', 'create', 'acceptProposal', 'declineProposal', 'revertPaces', 'addOverride', 'removeOverride', 'archive', 'runFeedback', 'readiness']) {
+    assert.equal(typeof app.plan[fn], 'function', 'app.plan.' + fn);
+  }
+  assert.equal(typeof app.predictionsDue, 'function');
 });
 
 test('index.html loads every module in the documented order, and every file exists', () => {
@@ -94,10 +104,10 @@ test('index.html loads every module in the documented order, and every file exis
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
   assert.deepEqual(scripts, [
     'build-info.js', 'vendor/workoutkit.js', 'core/format.js', 'core/i18n.js', 'core/runs-model.js', 'core/store.js', 'core/workouts.js',
-    'core/export/fit.js', 'core/export/apple.js', 'core/export/zwo.js', 'core/export/intervals.js', 'training-context.js',
+    'core/fitness.js', 'core/planner.js', 'core/export/fit.js', 'core/export/apple.js', 'core/export/zwo.js', 'core/export/intervals.js', 'training-context.js',
     'nutrition-context.js', 'platform.js', 'ui/dom.js', 'ui/icons.js', 'ui/motion.js', 'ui/charts.js', 'ui/app.js',
     'ui/home.js', 'ui/plan.js', 'ui/progress.js', 'ui/run-dialog.js', 'ui/recovery.js', 'ui/workout-sheet.js', 'ui/settings.js',
-    'ui/onboarding.js', 'ui/nutrition.js', 'ui/boot.js'
+    'ui/plan-setup.js', 'ui/onboarding.js', 'ui/nutrition.js', 'ui/boot.js'
   ]);
   const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
   for (const file of scripts.concat(styles)) assert.ok(fs.existsSync(path.join(SRC, file)), file + ' exists');

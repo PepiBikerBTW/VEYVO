@@ -63,6 +63,7 @@
       volume: { title: 'Objem po týdnech', titleMonths: 'Objem po měsících', sub: 'km' },
       log: {
         title: 'Deník běhů',
+        duplicate: 'dvojí záznam, nepočítá se',
         sub: '{runs} · nejnovější nahoře',
         filter: 'Typ běhu',
         all: 'Vše',
@@ -142,6 +143,34 @@
         distanceMilestone: '{km} km celkem',
         distanceMilestoneSub: '{date} · {total} km po tomto běhu'
       },
+      accuracy: {
+        title: 'Přesnost odhadů',
+        sub: 'závody s výsledkem: {n}',
+        subNone: 'zatím bez závodu',
+        empty: 'Týden před závodem VEYVO uloží odhad času. Po závodě tady uvidíš, jak přesný byl.',
+        row: '{distance} · {date}',
+        predicted: 'odhad {time}',
+        result: 'výsledek {time}',
+        pending: 'čeká na výsledek',
+        late: 'uloženo až po závodě, do přesnosti se nepočítá',
+        in50: 'V pásmu 50 %',
+        in80: 'V pásmu 80 %',
+        inOf: '{k} z {n}',
+        mape: 'Průměrná odchylka',
+        bias: 'Typické zkreslení',
+        biasSlower: 'výsledky pomalejší než odhad',
+        biasFaster: 'výsledky rychlejší než odhad',
+        biasNone: 'bez zkreslení',
+        shadowTitle: 'Stejné závody jinými vzorci',
+        riegel: 'Riegel 1,06',
+        dg: 'Daniels–Gilbert',
+        veyvo: 'VEYVO',
+        correction: 'Osobní korekce se použije od 2 závodů (b = Σr/(n+3)).',
+        residualAria: 'Výsledek o {pct} {dir} než odhad',
+        slower: 'pomalejší',
+        faster: 'rychlejší',
+        open: 'Otevřít závod z {date}'
+      },
       empty: {
         title: 'Výkonnost se počítá z tvých běhů',
         text: 'Zapiš první běh nebo připoj Stravu. Pak tu uvidíš tempo každého běhu, kilometry po týdnech, osobní rekordy a milníky.',
@@ -180,6 +209,7 @@
       volume: { title: 'Weekly volume', titleMonths: 'Monthly volume', sub: 'km' },
       log: {
         title: 'Run log',
+        duplicate: 'logged twice, not counted',
         sub: '{runs} · newest first',
         filter: 'Run type',
         all: 'All',
@@ -258,6 +288,34 @@
         longestRunSub: '{date} · {delta} km more',
         distanceMilestone: '{km} km in total',
         distanceMilestoneSub: '{date} · {total} km after this run'
+      },
+      accuracy: {
+        title: 'Prediction accuracy',
+        sub: 'races with a result: {n}',
+        subNone: 'no race yet',
+        empty: 'A week before a race VEYVO saves its time prediction. After the race you see here how close it was.',
+        row: '{distance} · {date}',
+        predicted: 'predicted {time}',
+        result: 'result {time}',
+        pending: 'waiting for the result',
+        late: 'saved after the race, not counted',
+        in50: 'Inside the 50% band',
+        in80: 'Inside the 80% band',
+        inOf: '{k} of {n}',
+        mape: 'Average error',
+        bias: 'Typical bias',
+        biasSlower: 'results slower than predicted',
+        biasFaster: 'results faster than predicted',
+        biasNone: 'no bias',
+        shadowTitle: 'The same races with other formulas',
+        riegel: 'Riegel 1.06',
+        dg: 'Daniels–Gilbert',
+        veyvo: 'VEYVO',
+        correction: 'A personal correction applies from 2 races (b = Σr/(n+3)).',
+        residualAria: 'Result {pct} {dir} than predicted',
+        slower: 'slower',
+        faster: 'faster',
+        open: 'Open the race from {date}'
       },
       empty: {
         title: 'Progress is calculated from your runs',
@@ -354,7 +412,7 @@
   }
 
   /** Runs (newest first) grouped by Monday week: [{ weekStart, weekEnd, rel, runs, distanceKm, count }]. */
-  function weekGroups(runsDesc, today) {
+  function weekGroups(runsDesc, today, duplicates) {
     const thisWeek = Runs.weekStartOf(today), lastWeek = Runs.addDays(thisWeek, -7);
     const out = [];
     for (const r of runsDesc) {
@@ -365,6 +423,7 @@
         out.push(g);
       }
       g.runs.push(r);
+      if (duplicates && duplicates[r.id]) continue; // listed, counted once
       g.distanceKm = Math.round((g.distanceKm + r.distance) * 100) / 100;
       g.count += 1;
       g.movingSeconds += r.movingSeconds;
@@ -527,7 +586,61 @@
     return items.sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : (NOTE_RANK[a.code] ?? 9) - (NOTE_RANK[b.code] ?? 9) || a.order - b.order));
   }
 
-  UI.progress = { MESSAGES, RANGES, periodOf, boardModel, weekGroups, noteItems, typeTotals, volumeBuckets, recordRows, milestoneItems, groupCounts };
+  // ---------------------------------------------------------------- 0.6 prediction accuracy (frozen predictions vs results)
+  const finite = v => typeof v === 'number' && Number.isFinite(v);
+  const median = list => {
+    if (!list.length) return null;
+    const a = list.slice().sort((x, y) => x - y);
+    const m = Math.floor(a.length / 2);
+    return a.length % 2 ? a[m] : (a[m - 1] + a[m]) / 2;
+  };
+  const within = (v, r) => Array.isArray(r) && finite(r[0]) && finite(r[1]) && v >= Math.min(r[0], r[1]) && v <= Math.max(r[0], r[1]);
+  /**
+   * accuracyModel(entries) -> { rows, n, mape, medianBias, coverage50: { k, n }, coverage80, shadow: { riegel106, danielsGilbert } }.
+   * entries = state.training.predictions (PredictionLogEntry[]). Same definitions as app.js accuracyOf:
+   * residual % = (actual / predicted − 1) × 100 (positive = slower than predicted), MAPE = mean
+   * |actual − predicted| / actual × 100. Entries saved late (late: true) are listed but excluded from
+   * every metric, like the contract's honest metrics.
+   */
+  function accuracyModel(entries) {
+    const rows = (Array.isArray(entries) ? entries : []).filter(e => e && finite(e.seconds) && e.seconds > 0).map(e => {
+      const res = e.result && finite(e.result.seconds) && e.result.seconds > 0 ? e.result : null;
+      const pct = res ? (finite(res.residual) ? (Math.exp(res.residual) - 1) * 100 : (res.seconds / e.seconds - 1) * 100) : null;
+      const shadow = e.shadow || {};
+      return {
+        id: e.id, raceDate: e.raceDate, meters: e.meters, predicted: e.seconds, late: !!e.late,
+        result: res ? { seconds: res.seconds, runId: res.runId || null } : null, pct,
+        in50: res ? within(res.seconds, e.p50) : null, in80: res ? within(res.seconds, e.p80) : null,
+        ape: res ? Math.abs(res.seconds - e.seconds) / res.seconds * 100 : null,
+        riegelApe: res && finite(shadow.riegel106) && shadow.riegel106 > 0 ? Math.abs(res.seconds - shadow.riegel106) / res.seconds * 100 : null,
+        dgApe: res && finite(shadow.danielsGilbert) && shadow.danielsGilbert > 0 ? Math.abs(res.seconds - shadow.danielsGilbert) / res.seconds * 100 : null
+      };
+    }).sort((a, b) => (a.raceDate < b.raceDate ? 1 : a.raceDate > b.raceDate ? -1 : 0));
+    const honest = rows.filter(r => r.result && !r.late);
+    const mean = list => (list.length ? list.reduce((a, v) => a + v, 0) / list.length : null);
+    const mapeOf = key => { const list = honest.map(r => r[key]).filter(finite); return list.length ? mean(list) : null; };
+    return {
+      rows, n: honest.length,
+      mape: mapeOf('ape'),
+      medianBias: median(honest.map(r => r.pct)),
+      coverage50: { k: honest.filter(r => r.in50).length, n: honest.length },
+      coverage80: { k: honest.filter(r => r.in80).length, n: honest.length },
+      shadow: { riegel106: mapeOf('riegelApe'), danielsGilbert: mapeOf('dgApe') }
+    };
+  }
+  /** The metrics app.derived().accuracy computed (one definition app-wide) over the rows of accuracyModel. */
+  function withDerivedMetrics(m, acc) {
+    if (!acc || typeof acc.n !== 'number') return m;
+    const n = acc.n;
+    const cov = v => ({ k: finite(v) ? Math.round(v * n) : 0, n });
+    return Object.assign({}, m, {
+      n, mape: finite(acc.mape) ? acc.mape : null, medianBias: finite(acc.medianBias) ? acc.medianBias : null,
+      coverage50: cov(acc.coverage50), coverage80: cov(acc.coverage80),
+      shadow: { riegel106: acc.shadow && finite(acc.shadow.riegel106) ? acc.shadow.riegel106 : null, danielsGilbert: acc.shadow && finite(acc.shadow.danielsGilbert) ? acc.shadow.danielsGilbert : null }
+    });
+  }
+
+  UI.progress = { MESSAGES, RANGES, periodOf, boardModel, weekGroups, noteItems, typeTotals, volumeBuckets, recordRows, milestoneItems, groupCounts, accuracyModel, withDerivedMetrics };
 
   // ================================================================ actions
 
@@ -713,6 +826,7 @@
   function noteNode(ctx, r, notes) {
     const { h, icons } = ctx;
     const items = noteItems(notes);
+    if (ctx.derived.duplicates && ctx.derived.duplicates[r.id]) items.unshift({ code: 'duplicate', text: t('log.duplicate'), hot: false });
     const own = String(r.note || '').trim();
     if (!items.length && !own) return h('span.faint', Format.EMPTY);
     const parts = [];
@@ -738,11 +852,11 @@
 
   function logModel(ctx, m) {
     const d = ctx.derived;
-    const runsDesc = m.period.runs.slice().reverse();
+    const runsDesc = periodOf(d.allRuns || d.runs, currentRange(), d.today).runs.slice().reverse();
     const counts = groupCounts(runsDesc);
     if (filter !== 'all' && !counts[filter]) filter = 'all';
     const shown = filter === 'all' ? runsDesc : runsDesc.filter(r => groupOf(r.type) === filter);
-    return { runsDesc, counts, shown, visible: shown.slice(0, limit), groups: weekGroups(shown.slice(0, limit), d.today) };
+    return { runsDesc, counts, shown, visible: shown.slice(0, limit), groups: weekGroups(shown.slice(0, limit), d.today, d.duplicates) };
   }
 
   function logTable(ctx, lm, mode) {
@@ -793,6 +907,7 @@
       g.runs.forEach(r => {
         const i = n++;
         const notes = noteItems(Runs.notesOf(d.notes, r.id));
+        if (d.duplicates && d.duplicates[r.id]) notes.push({ code: 'duplicate' });
         const own = String(r.note || '').trim();
         ul.append(h('li', {
           class: ['prog-card-run', notes.some(x => x.hot) ? 'is-hot' : null, mode === 'enter' && i < 10 ? 'reveal' : null, mode === 'range' && i < 10 ? 'fade-in' : null],
@@ -964,6 +1079,66 @@
       toggle), mode, i);
   }
 
+  function pctText(v, signed) {
+    const abs = Format.number(Math.abs(v), { minDecimals: 1, maxDecimals: 1 });
+    const sign = !signed || Math.abs(v) < 0.05 ? '' : v > 0 ? '+' : '\u2212';
+    return fmt.typo(sign + abs + (I18n.getLocale() === 'en' ? '%' : ' %'));
+  }
+  function distanceName(meters) {
+    const key = { 5000: '5k', 10000: '10k', 21097.5: 'half', 42195: 'marathon' }[meters];
+    return key ? I18n.t('charts.band.distance.' + key) : fmt.kmUnit(meters / 1000, { trim: true });
+  }
+  /** "Přesnost odhadů": frozen predictions against race results (derived.accuracy / training.predictions). */
+  function renderAccuracy(ctx, mode, i) {
+    const { h, icons, derived: d, state } = ctx;
+    const entries = (state.training && state.training.predictions) || [];
+    const hasPlan = !!(state.training && (state.training.plan || (state.training.history || []).length));
+    if (!entries.length && !hasPlan) return null;
+    const m = withDerivedMetrics(accuracyModel(entries), d.accuracy);
+    const body = [];
+    if (!m.rows.length) body.push(h('p.prog-side-empty', t('accuracy.empty')));
+    else {
+      const list = h('ol.prog-acc-list');
+      m.rows.forEach(r => {
+        const head = h('span.prog-acc-head', h('span.prog-acc-race', fmt.typo(t('accuracy.row', { distance: distanceName(r.meters), date: fmt.date(r.raceDate, 'dayMonth') }))),
+          r.result && finite(r.pct)
+            ? h('span', { class: ['chip', 'chip-sm', 'prog-acc-res', r.late ? null : r.in50 ? 'chip-good' : r.in80 ? null : 'chip-warn'], 'aria-label': t('accuracy.residualAria', { pct: pctText(r.pct, false), dir: r.pct > 0 ? t('accuracy.slower') : t('accuracy.faster') }) }, pctText(r.pct, true))
+            : null);
+        const line = [fmt.typo(t('accuracy.predicted', { time: fmt.duration(r.predicted) }))];
+        if (r.result) line.push(fmt.typo(t('accuracy.result', { time: fmt.duration(r.result.seconds) })));
+        else line.push(t('accuracy.pending'));
+        const sub = h('span.prog-acc-sub', line.join(' · '), r.late ? h('span.prog-acc-late', ' · ' + t('accuracy.late')) : null);
+        const inner = [head, sub];
+        list.append(h('li', { class: ['prog-acc-item', r.late ? 'is-late' : null] },
+          r.result && r.result.runId
+            ? h('button.prog-acc-row', { type: 'button', 'data-key': 'prog-acc-' + r.id, 'aria-label': t('accuracy.open', { date: fmt.date(r.raceDate, 'long') }), onClick: () => openRun(r.result.runId) }, inner)
+            : h('div.prog-acc-row', inner)));
+      });
+      body.push(list);
+    }
+    if (m.n >= 1 && finite(m.mape)) {
+      const stat = (label, value, note) => h('div.prog-acc-stat', h('dt', label), h('dd', h('span.num', value), note ? h('span.prog-acc-note', note) : null));
+      const bias = m.medianBias;
+      body.push(h('dl.prog-acc-stats',
+        stat(t('accuracy.mape'), pctText(m.mape, false)),
+        finite(bias) ? stat(t('accuracy.bias'), pctText(bias, true), Math.abs(bias) < 0.05 ? t('accuracy.biasNone') : bias > 0 ? t('accuracy.biasSlower') : t('accuracy.biasFaster')) : null,
+        stat(t('accuracy.in50'), t('accuracy.inOf', { k: m.coverage50.k, n: m.coverage50.n })),
+        stat(t('accuracy.in80'), t('accuracy.inOf', { k: m.coverage80.k, n: m.coverage80.n }))));
+      const sh = m.shadow;
+      if (finite(sh.riegel106) || finite(sh.danielsGilbert)) {
+        const row = (label, v, hot) => h('div', { class: ['prog-acc-shadow-row', hot ? 'is-hot' : null] }, h('span', label), h('span.num', pctText(v, false)));
+        body.push(h('div.prog-acc-shadow', h('p.prog-acc-shadow-t', t('accuracy.shadowTitle')),
+          row(t('accuracy.veyvo'), m.mape, true),
+          finite(sh.riegel106) ? row(t('accuracy.riegel'), sh.riegel106) : null,
+          finite(sh.danielsGilbert) ? row(t('accuracy.dg'), sh.danielsGilbert) : null));
+      }
+    }
+    body.push(h('p.prog-acc-foot', t('accuracy.correction')));
+    return reveal(h('section.card.card-pad.prog-panel.prog-accuracy#prog-accuracy', { 'aria-labelledby': 'prog-acc-h' },
+      h('div.card-head', h('h2.card-title#prog-acc-h', t('accuracy.title')), h('span.card-sub', m.n ? t('accuracy.sub', { n: m.n }) : t('accuracy.subNone'))),
+      body), mode, i);
+  }
+
   // ---------------------------------------------------------------- empty page (no runs at all)
   function renderEmpty(ctx) {
     const { h, icons } = ctx;
@@ -1012,8 +1187,13 @@
           renderLog(ctx, m, mode),
           h('div.prog-side',
             h('div.prog-side-a', renderRecords(ctx, mode, 4), renderTypes(ctx, m, mode, 5, after)),
-            h('div.prog-side-b', renderMilestones(ctx, mode, 6)))));
+            h('div.prog-side-b', renderMilestones(ctx, mode, 6), renderAccuracy(ctx, mode, 7)))));
       ctx.dom.mount(container, page);
+      // Settings › Trénink links here: navigate('progress', { params: { section: 'accuracy' } })
+      if (ctx.params && ctx.params.section === 'accuracy') {
+        const target = container.querySelector('#prog-accuracy');
+        if (target) (root.requestAnimationFrame || setTimeout)(() => target.scrollIntoView({ block: 'start', behavior: UI.motion.prefersReduced() ? 'auto' : 'smooth' }));
+      }
       after.forEach(fn => { try { fn(); } catch (err) { console.error('progress', err); } });
     },
     onLeave() {

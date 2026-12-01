@@ -28,8 +28,10 @@ Rules for `src/core/**`: pure functions, no DOM access, no `Date.now()` hidden i
 | `src/core/format.js` | `VeyvoFormat` | Locale-aware dates, durations, pace, distance, plurals, relative days |
 | `src/core/i18n.js` | `VeyvoI18n` | `register(ns, {cs, en})`, `t(key, params)`, `setLocale`, `apply(root)` for `[data-i18n]` |
 | `src/core/runs-model.js` | `VeyvoRuns` | Run types, records, best efforts, weekly totals, goal progress, derived milestones/notes, week strip, Strava dedupe |
-| `src/core/store.js` | `VeyvoStore` | State schema v2, migrations from legacy state, safe load/save, backup export/import |
+| `src/core/store.js` | `VeyvoStore` | State schema v3, migrations from v2 and legacy state, safe load/save, backup export/import, the plan-engine edit helpers |
 | `src/core/workouts.js` | `VeyvoWorkouts` | Structured workout model, validation, session library, plan → workout, printable text |
+| `src/core/fitness.js` | `VeyvoFitness` | 0.6: current-fitness maths – "skóre kondice" (Daniels–Gilbert), the universal race-time model with 50 %/80 % ranges, anchor candidates, weekly volume, HRmax/LTHR, pace and HR zones, readiness signals, frozen prediction records. Needs `VeyvoRuns` (throws at load without it). Contract: [`plan-engine.md`](plan-engine.md) §2–§3 |
+| `src/core/planner.js` | `VeyvoPlanner` | 0.6: the plan generator – stored plan skeleton (`generate`), daily sessions as valid workouts (`materialize`), readiness, adaptation, pace proposals, race day, `validatePlan`. Needs `VeyvoRuns`, `VeyvoWorkouts`, `VeyvoFitness`. Contract: [`plan-engine.md`](plan-engine.md) §4–§6, §9 |
 | `src/core/export/fit.js` | `VeyvoFit` | Own FIT workout encoder (Garmin, also opened by WatchFit on iPhone) |
 | `src/core/export/apple.js` | `VeyvoApple` | Workout → Apple `.workout` bytes via `VeyvoWorkoutKit` |
 | `src/core/export/zwo.js` | `VeyvoZwo` | Workout → Zwift/TrainingPeaks `.zwo` XML (run) |
@@ -37,11 +39,43 @@ Rules for `src/core/**`: pure functions, no DOM access, no `Date.now()` hidden i
 | `src/platform.js` | `VeyvoPlatform` | Desktop/Android/iOS/web adapter (files, sharing, http, secrets, backups, updates, Strava, Garmin drive copy, Apple Watch, Apple Health). Updates: the Windows updater over IPC, and on Android the GitHub release check plus the bridge to the native `VeyvoUpdater` plugin; `util` holds the check schedule (`UPDATE_TIMING`, `nextUpdateDelay`, `updateDue`) |
 | `src/training-context.js` | `VeyvoTraining` | Existing next-run rule engine (keep API; accept new run type codes) |
 | `src/nutrition-context.js` | `VeyvoNutrition` | Před během content (cs + en), timeline and fuel rules; storage key `veyvo-pre-run-v1` |
-| `src/ui/**` | `VeyvoUI.*` | UI runtime (`dom`, `fmt`, `icons`, `motion`, `charts`, `app`) and page modules — contract in [`docs/ui-architecture.md`](ui-architecture.md) |
+| `src/ui/**` | `VeyvoUI.*` | UI runtime (`dom`, `fmt`, `icons`, `motion`, `charts`, `app`) and page modules — contract in [`docs/ui-architecture.md`](ui-architecture.md). 0.6 adds `app.plan.*` and the dialog `planSetup` (`src/ui/plan-setup.js`, helpers on `VeyvoUI.planSetup`; [`plan-engine.md`](plan-engine.md) §7.5–§7.6) |
 
 The Garmin FIT SDK (`@garmin/fitsdk`) is a **devDependency used only by tests** to decode our files. Its licence forbids redistributing the SDK source, so it must never be copied into `src/`.
 
-## State schema v2 (`localStorage['veyvo-state']`)
+## State schema v3 (0.6.0)
+
+0.6.0 stores `schemaVersion: 3`. The full schema and its field rules are in [`plan-engine.md` §7](plan-engine.md#7-state-schema-v3); v3 is v2 (below) plus:
+
+- **`profile`**: `goalType: 'race' | 'fitness'` (`'fitness'` = "Kondice", no race distance), `raceDate: 'YYYY-MM-DD' | null`, `birthYear: integer | null` (only the Tanaka max-HR fallback, never in predictions).
+- **`Run`** (all optional; absent means unknown): `feel: 'easier' | 'asPlanned' | 'harder'`, `completion: 'full' | 'partial' | 'stopped'`, `pain: { area: 'knee' | 'groin' | 'calf' | 'foot' | 'other', level: 0..10 | null }`, `course: 'fast' | 'normal' | 'hard' | 'very'`, `allOut: boolean`, `planSessionId: 'plan-YYYY-MM-DD'` (each also `null`). Manual runs may carry `averageHeartrate` / `maxHeartrate`.
+- **`recoveryLogs[]`**: the readiness fields `readiness: 1..5`, `ill: boolean`, `pain: boolean`, `restingHr: 30..120` (bpm). A normalized v3 log always has all nine keys (`null` when unknown).
+- **`training`** (new subtree, `VeyvoStore.DEFAULT_TRAINING()`):
+
+  ```js
+  training: {
+    intake: { level: null, weeklyKm: null, longestKm: null, weeklyHours: null, injury: null, at: null },
+    safety: { screening: null /* { version: 1, at, answers: [bool × 7], cleared } */, firstMarathonAdvice: null },
+    plan: null,          // the active plan skeleton (VeyvoPlanner.generate), <= 60 weeks
+    history: [],         // archived / finished plans, <= 20
+    fitness: [],         // accepted "skóre kondice" entries (paces come from the last one), <= 100
+    dismissed: [],       // declined proposal keys, <= 200
+    overrides: [],       // per-day skip / move / shorten / easy / rest / keepVolume, <= 500
+    predictions: []      // race predictions frozen 7 days before the race, with their results, <= 200
+  }
+  ```
+
+  Everything else (assessment, zones, weekly targets, sessions, proposals, readiness, accuracy) is derived on each render and never stored.
+
+**v2 → v3** only adds: `goalType: 'race'`, `raceDate: null`, `birthYear: null`, the four readiness fields (`null`) on every recovery log and the default `training`. Nothing of a v2 state is changed or dropped. On the first 0.6 load the untouched v2 string stays under `veyvo-state-backup-v2`.
+
+**Raw copies next to the state.** `veyvo-state-backup-v1…v3` (with `-2` second copies) and `veyvo-state-corrupt-<time>` hold the untouched string of an older, newer or unreadable state and can contain runs and health answers. "Smazat všechna data" removes them too (`VeyvoStore.takeRawCopies`; its Undo puts them back with `putRawCopies`). A full storage drops the spare ones first (`save`).
+
+**Plan edits.** `VeyvoStore.updatePlan(state, plan, { today })` saves a changed version of the active plan in place (accepted plan proposals; `profile.days` follows, one undo token). `startPlan` drops the overrides of days ahead that belong to the plan it replaces. `training.fitness[]` entries keep `fromMeters` and `weeklyKm`, the basis their paces were confirmed with.
+
+**Backups** (`VeyvoStore.exportBackup`) are `{ app: 'VEYVO', kind: 'backup', schemaVersion: 3, appVersion, exportedAt, state, nutrition, legacy? }` and include the training plan. 0.6 reads backups v1–v3. **0.5.0 and older refuse a v3 backup** with `schema-newer` ("Záloha je z novější verze VEYVO. Nejdřív aktualizuj aplikaci."). If 0.5.0 opens a v3 `veyvo-state` (a downgrade), it reports `schema-newer`, keeps the untouched v3 string under `veyvo-state-backup-v3` and works with the part of the state v2 understands (the training subtree is then only in that raw copy). A merge import combines the training subtrees with `mergeTraining` (the current plan, intake and screening win; history, predictions, fitness entries, overrides and declined proposals are unions).
+
+## State schema v2 (`localStorage['veyvo-state']`, 0.4–0.5)
 
 The storage key stays `veyvo-state` so existing desktop data is migrated, not lost. Nutrition keeps its own key `veyvo-pre-run-v1`.
 
@@ -87,6 +121,12 @@ Run ids are never an `Object.prototype` name (`constructor`, `toString`, `__prot
 Manual + Strava twins (same date, |Δkm| < 0.15, |Δs| < 90) become one record: Strava gives id, name, heart rate, elevation and start time; the **manual entry's distance and moving time win** (owner decision 2026-11-27: the typed time is authoritative) and Strava's time is kept as `stravaMovingSeconds`. Deleting a Strava run adds its id to `ignoredStravaIds` (`VeyvoStore.deleteRun`); `VeyvoStore.importStravaRuns(state, runs)` skips those ids, and `applyBackup(…, { mode: 'merge' })` does not bring them back either.
 
 Apple Health (`VeyvoStore.importHealthRuns(state, rows, { at })`, rows from `VeyvoPlatform.health.importRuns`): a run is matched by its Health workout id, then by the duplicate rule. A Health copy never overrides a manual or Strava record: it only fills its blanks (start time, heart rate, the writing app, the workout id). Two Health workouts with different ids are one run only when they started at most 10 minutes apart (two apps wrote the same run). Rows without a distance are skipped. Deleting a run with a `healthId` adds it to `ignoredHealthIds`. The first import reads 90 days, later ones start 7 days before `health.lastImport` (`VeyvoStore.healthImportSince`).
+
+Where a heart rate came from decides whether limits built on it may leave the device (`VeyvoRuns.heartRateSource`). On a run with a `healthId` every value is Apple Health's unless `hrOwn` lists the field. `updateRun` adds it there only when the typed value differs from the stored one by more than rounding (forms show whole beats), and not where a Health value had been emptied before; the run form sends a heart rate only when its input changed. A run with traces of Apple Health but no usable workout id gets `hrUnsure` and counts as Health.
+
+One run recorded twice (`VeyvoRuns.duplicateRuns` / `countedRuns`): the store merges imports only by the narrow rule above, because a merge cannot be told apart later. Anything looser keeps **both records** and counts one: recordings whose times overlap (also two Strava ids), and a typed run next to an import of the same day within max(0.15 km, 3 %) and max(90 s, 3 %). Two typed runs always count. Feedback logged on the record that does not count (pain, effort, plan session, …) is read with the one that does. The run detail says so and offers "Je to jiný běh, počítat oba" (`run.separate`), with Undo.
+
+`training.intake.weeklyKm` / `longestKm` carry the day they were true (`weeklyKmAt` / `longestKmAt`, absent = `at`). `VeyvoStore.freshIntake` takes out what is over 30 days old before a plan is made, and plan setup asks for it again. `training.safety.painClearedAt` / `doctorConfirmedAt` (`confirmSafety`) are the runner's confirmations; other screening answers take the doctor's back.
 
 Legacy → v2 migration: Czech type labels map to codes (`Běh`→`run`, `Lehký běh`→`easy`, `Dlouhý běh`→`long`, `Tempo`→`tempo`, `Intervaly`→`intervals`, `Test 5 km`→`test5k`, `Závod`→`race`). `date` values like `2026-11-24T00:00:00` or Strava `2026-11-24T19:30:00Z` (local time with a fake Z) become `date: '2026-11-24'` and `startTime: '19:30'` by string slicing, never by `new Date()`. `time` strings are dropped once `movingSeconds` is known. `stravaActivityIds` is derived from `runHistory`. The old line that forced `profile.days = [1,6]` on every launch is gone.
 

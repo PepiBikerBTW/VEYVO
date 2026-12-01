@@ -2,8 +2,9 @@
  * ui/settings.js - Nastavení (dialog 'settings'), concept A "Track".
  *
  *   app.dialogs.open('settings', { section?, connect?, backupText?, backupName? })
- *     section: 'profile' | 'appearance' | 'connections' | 'data' | 'updates' | 'about'
- *              (aliases: strava, intervals, language, theme, backup, update, goal, days)
+ *     section: 'profile' | 'training' | 'appearance' | 'connections' | 'data' | 'updates' | 'about'
+ *              (aliases: strava, intervals, language, theme, backup, update, goal, days, plan, screening,
+ *              heartRate, hours)
  *     connect: true opens the Strava connect form (onboarding "Připojit Stravu")
  *     backupText/backupName: a backup file read elsewhere (onboarding) -> import preview in Data
  *
@@ -13,10 +14,19 @@
  * 'updates' and 'backup' events; unsaved input lives in `view` and focus/caret survive re-renders.
  *
  * Sections
- *   Profil a cíl     name (<= 40), goal distance (5/10/21,1/42,2/custom), target time with a live
- *                    goal-pace / best / gap preview (VeyvoRuns.goalProgress on the draft), running
- *                    days (dayToggles). Saved with VeyvoStore.setProfile (undo toast); closing with
- *                    unsaved changes asks first. Fixes the 0.3 days-reset and hard-coded profile.
+ *   Profil a cíl     name (<= 40), goal (5/10/21,1/42,2/Kondice/custom: profile.goalType 'fitness' for
+ *                    Kondice), race date (race goals, optional), target time with a live goal-pace /
+ *                    best / gap preview (VeyvoRuns.goalProgress on the draft), running days
+ *                    (dayToggles), year of birth (optional, only the Tanaka max-HR fallback). Saved with
+ *                    VeyvoStore.setProfile (undo toast); closing with unsaved changes asks first. With an
+ *                    active plan a changed goal (or days) asks "Cíl se změnil. Vytvořit nový plán?":
+ *                    yes saves and opens planSetup { reason: 'regenerate' }, no saves and keeps the plan.
+ *   Plán a zdraví    (0.6, docs/plan-engine.md) plan status and dates, "Vytvořit nový plán" (planSetup)
+ *                    and "Ukončit plán" (VeyvoStore.archivePlan, danger confirm); time for running
+ *                    (intake.weeklyHours + the active plan's inputs) and the "singles" switch (5–8,5 h
+ *                    only); health screening status (valid 12 months) with "Projít zdravotní otázky
+ *                    znovu" (planSetup { reason: 'screening' }); HRmax / LTHR sources with their runs
+ *                    (VeyvoFitness.hrMax / lthr); a link to "Přesnost odhadů" (Výkonnost).
  *   Vzhled a jazyk   theme + language (app.setTheme / app.setLanguage: live and persisted).
  *   Propojení        Strava (desktop): status incl. lastError and "Vyžaduje nové přihlášení",
  *                    connect form (Client ID 275720, Client Secret, consent), sync now, disconnect,
@@ -30,7 +40,7 @@
  *                    Health workout id and the duplicate rules, the typed time wins, deleted runs stay
  *                    deleted). After the first import new runs come in on their own when the app
  *                    starts or returns to the foreground (importHealth, at most every 15 minutes).
- *   Data             counts, export (VeyvoStore.exportBackup + VeyvoPlatform.saveFile), import
+ *   Data             counts (v3: plan weeks, predictions), export (VeyvoStore.exportBackup + VeyvoPlatform.saveFile), import
  *                    (parseBackup -> preview -> merge / replace with confirm), automatic daily
  *                    backups (VeyvoPlatform.backup.list/read) with restore, and the danger zone
  *                    "Smazat všechna data" with a typed confirmation (replaces the 0.3 topbar
@@ -62,16 +72,17 @@
       title: 'Nastavení',
       navLabel: 'Sekce nastavení',
       section: {
-        profile: 'Profil a cíl', appearance: 'Vzhled a jazyk', connections: 'Propojení',
+        profile: 'Profil a cíl', training: 'Plán a zdraví', appearance: 'Vzhled a jazyk', connections: 'Propojení',
         data: 'Data a zálohy', updates: 'Aktualizace', about: 'O aplikaci'
       },
       lead: {
-        profile: 'Jméno, cíl a dny, kdy můžeš běhat. Podle nich VEYVO plánuje další běh a ukazuje, kolik ti do cíle chybí.',
+        profile: 'Jméno, cíl a dny, kdy můžeš běhat. Podle nich VEYVO sestaví plán a ukazuje, kolik ti do cíle chybí.',
+        training: 'Tréninkový plán, čas na běhání, zdravotní otázky a odkud VEYVO bere tep. VEYVO je nikam neposílá.',
         appearance: 'Motiv i jazyk se změní hned a zůstanou uložené.',
         connections: 'Obě služby jsou volitelné. Bez nich VEYVO funguje celé offline.',
         connectionsStore: 'Propojení s intervals.icu je volitelné. Bez něj VEYVO funguje celé offline.',
         connectionsIos: 'Apple Zdraví i intervals.icu jsou volitelné. Bez nich VEYVO funguje celé offline.',
-        data: 'Všechno je uložené jen v tomto zařízení. Zálohu si stáhneš do souboru a obnovíš ji tady.',
+        data: 'Všechno je uložené v tomto zařízení, VEYVO nemá žádný cloud. Zálohu si stáhneš do souboru a obnovíš ji tady.',
         updates: 'Nové verze VEYVO a jejich instalace.',
         about: 'Verze, soukromí, zdravotní upozornění a licence.'
       },
@@ -100,7 +111,7 @@
         reached: 'Splněno',
         reachedSub: 'cíl máš pokořený',
         days: 'Kdy můžeš běhat',
-        daysHint: 'Další běh VEYVO naplánuje jen na vybrané dny.',
+        daysHint: 'Tréninky VEYVO naplánuje jen na vybrané dny.',
         daysCount: { one: '{n} den v týdnu', few: '{n} dny v týdnu', many: '{n} dne v týdnu', other: '{n} dní v týdnu' },
         unsaved: 'Neuložené změny',
         saved: 'Profil uložen',
@@ -108,9 +119,107 @@
         discard: 'Zahodit',
         discardTitle: 'Zahodit neuložené změny?',
         discardBody: 'Změny jména, cíle a běžeckých dnů se neuloží.',
+        fitness: 'Kondice',
+        fitnessHint: 'Kondice: plán bez závodu, tempa z tvé aktuální výkonnosti.',
+        raceDate: 'Datum závodu',
+        raceDateHint: 'Plán se podle něj rozvrhne do týdnů. Bez data ho VEYVO navrhne samo.',
+        optional: 'nepovinné',
+        birthYear: 'Rok narození',
+        birthYearPlaceholder: 'např. 1990',
+        birthYearHint: 'Jen pro odhad max. tepu, když ho neznáme z běhů.',
+        goalRace: '{goal} · {date}',
         error: {
           'target-format': 'Čas zadej jako mm:ss nebo h:mm:ss, např. 20:00.',
-          'target-implausible': 'Tempo by vyšlo rychlejší než 2:00/km. Hodiny piš jako h:mm:ss, např. 1:45:00.'
+          'target-implausible': 'Tenhle čas by byl rychlejší než světový rekord. Zkontroluj vzdálenost a čas; hodiny piš jako h:mm:ss, např. 1:45:00.',
+          'race-date-invalid': 'Datum závodu zadej celé, třeba 11. 4. 2027.',
+          'race-date-past': 'Datum závodu musí být až po dnešku.',
+          'birth-year-invalid': 'Rok narození zadej čtyřmi číslicemi, např. 1990.'
+        }
+      },
+      regen: {
+        goal: {
+          title: 'Cíl se změnil. Vytvořit nový plán?',
+          body: 'Současný plán je pro předchozí cíl. Nový plán vyjde z nového cíle a z tvých běhů. Když ho nevytvoříš, plán zůstane, jak je.'
+        },
+        days: {
+          title: 'Dny se změnily. Vytvořit nový plán?',
+          body: 'Současný plán počítá s předchozími dny. Nový plán rozvrhne tréninky do nových dnů. Když ho nevytvoříš, plán zůstane, jak je.'
+        },
+        confirm: 'Vytvořit nový plán',
+        keep: 'Ponechat plán'
+      },
+      training: {
+        goal: { '5k': '5 km', '10k': '10 km', half: 'Půlmaraton', marathon: 'Maraton', fitness: 'Kondice' },
+        plan: {
+          title: 'Tréninkový plán',
+          none: 'Zatím nemáš plán.',
+          noneText: 'VEYVO ho sestaví podle tvého cíle, dnů a běhů. Tempa vyjdou z tvé aktuální výkonnosti, ne z cílového času.',
+          create: 'Vytvořit plán',
+          recreate: 'Vytvořit nový plán',
+          end: 'Ukončit plán',
+          open: 'Otevřít plán',
+          status: { none: 'Bez plánu', awaitingTest: 'Čeká na první test', active: 'Běží', finished: 'Dokončený', error: 'Nejde spočítat' },
+          goal: 'Cíl',
+          dates: 'Termín',
+          week: 'Týden',
+          weekOf: '{n} z {total}',
+          startsOn: 'začíná {date}',
+          range: '{from} – {to}',
+          rolling: 'od {from}, průběžně po 4týdenních blocích',
+          previousGoal: 'Plán je pro předchozí cíl ({goal}). Vytvoř nový, ať odpovídá tomu současnému.',
+          previousDays: 'Plán počítá s jinými dny ({days}). Vytvoř nový, ať sedí na tvoje současné dny.',
+          error: 'Plán se teď nepodařilo spočítat. Uložená data jsou v pořádku. Pomůže vytvořit nový plán.',
+          history: { one: 'V historii je {n} ukončený plán.', few: 'V historii jsou {n} ukončené plány.', many: 'V historii je {n} ukončeného plánu.', other: 'V historii je {n} ukončených plánů.' },
+          endTitle: 'Ukončit plán?',
+          endBody: 'Plán se přesune do historie a další tréninky už z něj nebudou vycházet. Běhy, tempa i odhady zůstanou.',
+          ended: 'Plán je ukončený.'
+        },
+        hours: {
+          title: 'Čas na běhání',
+          sub: 'Podle něj VEYVO volí počet a druh kvalitních tréninků.',
+          question: 'Kolik času týdně můžeš běhat?',
+          lt5: 'do 5 h', '5to8': '5–8,5 h', gt8: 'nad 8,5 h',
+          saved: 'Čas na běhání uložen.',
+          planNote: 'Změna se hned promítne do tvého plánu.',
+          singles: 'Víc klidnějších rychlých tréninků',
+          singlesSub: 'Místo jednoho tvrdého tréninku 2 týdně při 4 běžeckých dnech, 3 při 5 a více. Úseky běžíš o kousek volněji než tempo, které vydržíš asi hodinu.',
+          singlesOn: 'Klidnější rychlé tréninky zapnuté.',
+          singlesOff: 'Klidnější rychlé tréninky vypnuté.'
+        },
+        screening: {
+          title: 'Zdravotní otázky',
+          sub: 'Než VEYVO naplánuje test naplno',
+          status: { none: 'Nezodpovězené', cleared: 'Bez překážek', notCleared: 'Poraď se s lékařem', expired: 'Projdi je znovu' },
+          none: 'Zatím nejsou zodpovězené. VEYVO se na ně zeptá, než naplánuje test naplno.',
+          cleared: 'Odpovězeno {date}, platí do {until}.',
+          answered: 'Odpovězeno {date}.',
+          doctor: 'Než začneš s maximálním výkonem, poraď se s lékařem. Do té doby plán vychází z úsilí, bez testu naplno.',
+          again: 'Projít zdravotní otázky znovu',
+          start: 'Odpovědět na zdravotní otázky',
+          expired: 'Zdravotní otázky jsou starší než rok. Projdi je prosím znovu.',
+          planTest: 'Tvůj plán počítá s testem naplno, ale podle odpovědí ho teď běžet nemáš. Vytvoř nový plán, bude vycházet z úsilí.',
+          planCleared: 'Teď už může mít tvůj plán test naplno. Jestli chceš, vytvoř nový plán.'
+        },
+        hr: {
+          title: 'Tepová frekvence',
+          sub: 'Odkud VEYVO bere max. tep a práh',
+          max: 'Max. tep',
+          lthr: 'Práh (ANP)',
+          bpm: '{n} tepů/min',
+          observed: 'nejvyšší naměřený: {run}',
+          tanaka: 'odhad z roku narození, ±{n} tepů',
+          maxNone: 'Zatím neznámý. Ukáže ho závod nebo test naplno s tepem. Do té doby pomůže rok narození v profilu.',
+          lthrFrom: 'odhad z průměrného tepu: {run}',
+          lthrNone: 'Zatím neznámý. Spočítá se ze závodu nebo testu naplno na 5 km až půlmaraton s tepem.',
+          run: '{distance} · {date}',
+          note: 'VEYVO má z běhů jen průměrný a nejvyšší tep, proto je práh jen odhad. Tep hlídá strop lehkých běhů, intervaly se řídí tempem.',
+          openRun: 'Otevřít běh',
+          addBirthYear: 'Doplnit rok narození'
+        },
+        accuracy: {
+          title: 'Přesnost odhadů',
+          sub: 'Jak sedí odhady časů na tvoje závody',
+          open: 'Zobrazit'
         }
       },
       appearance: {
@@ -130,7 +239,7 @@
           connected: 'Připojeno', off: 'Nepřipojeno', error: 'Chyba synchronizace', reauth: 'Vyžaduje nové přihlášení',
           syncing: 'Synchronizuji…', waiting: 'Čeká na přihlášení', unsupported: 'Jen Windows'
         },
-        lead: 'Načítá tvoje běhy ze Stravy za posledních 45 dní: datum a čas startu, vzdálenost, čas v pohybu, název, průměrný tep a převýšení.',
+        lead: 'Načítá tvoje běhy ze Stravy za posledních 45 dní: datum a čas startu, vzdálenost, čas v pohybu, název, průměrný a maximální tep a převýšení.',
         rules: 'Když běh zapíšeš i ručně, platí tvůj čas a vzdálenost. Běh smazaný ve VEYVO se znovu nenačte.',
         account: 'Účet',
         lastSync: 'Poslední synchronizace',
@@ -227,8 +336,11 @@
       },
       data: {
         deviceTitle: 'V tomto zařízení',
-        deviceSub: 'Běhy, regenerace, plán, profil i nastavení stránky Před během.',
+        deviceSub: 'Běhy, regenerace, tréninkový plán, profil i nastavení stránky Před během.',
         runsLabel: { one: 'běh', few: 'běhy', many: 'běhu', other: 'běhů' },
+        planWeeksLabel: { one: 'týden plánu', few: 'týdny plánu', many: 'týdne plánu', other: 'týdnů plánu' },
+        predictionsLabel: { one: 'uložený odhad', few: 'uložené odhady', many: 'uloženého odhadu', other: 'uložených odhadů' },
+        versionHint: 'Zálohy z verze 0.6 obsahují i tréninkový plán a starší verze VEYVO je neotevřou. Zálohy ze starších verzí tu obnovíš jako dřív.',
         recoveryLabel: { one: 'záznam regenerace', few: 'záznamy regenerace', many: 'záznamu regenerace', other: 'záznamů regenerace' },
         plannedLabel: { one: 'naplánovaný trénink', few: 'naplánované tréninky', many: 'naplánovaného tréninku', other: 'naplánovaných tréninků' },
         export: 'Exportovat zálohu',
@@ -251,7 +363,10 @@
           newRuns: { one: 'z toho {n} nový', few: 'z toho {n} nové', many: 'z toho {n} nového', other: 'z toho {n} nových' },
           noNewRuns: 'žádné nové',
           recovery: 'Regenerace',
-          planned: 'Plán',
+          planned: 'Naplánováno',
+          plan: 'Tréninkový plán',
+          planWeeks: { one: '{n} týden', few: '{n} týdny', many: '{n} týdne', other: '{n} týdnů' },
+          planKeep: 'Při sloučení zůstane tvůj současný plán.',
           profile: 'Profil',
           nutrition: 'Obsahuje i nastavení stránky Před během.',
           warnings: { one: '{n} záznam se nepodařilo načíst a obnoví se bez něj.', few: '{n} záznamy se nepodařilo načíst a obnoví se bez nich.', many: '{n} záznamu se nepodařilo načíst a obnoví se bez nich.', other: '{n} záznamů se nepodařilo načíst a obnoví se bez nich.' },
@@ -281,7 +396,7 @@
         danger: {
           title: 'Smazat všechna data',
           sub: 'Nevratně v tomto zařízení',
-          text: 'Smaže běhy, regeneraci, plán, profil i nastavení stránky Před během. Motiv, jazyk a propojení zůstanou.',
+          text: 'Smaže běhy, regeneraci, tréninkový plán, zdravotní odpovědi, profil i nastavení stránky Před během. Motiv, jazyk a propojení zůstanou.',
           strava: 'Připojená Strava pak znovu načte běhy za posledních 45 dní.',
           safety: 'Současná data se předtím uloží do samostatné zálohy v Automatických zálohách, takže je půjde obnovit.',
           exportFirst: 'Tahle verze nemá automatické zálohy. Nejdřív si zálohu exportuj.',
@@ -365,7 +480,7 @@
         platform: { desktop: 'Windows', android: 'Android', ios: 'iPhone', web: 'Web' },
         privacyTitle: 'Tvoje data',
         privacySub: 'Bez účtu a bez cloudu',
-        privacy: 'VEYVO nemá účet ani cloud. Běhy, regenerace, plán i profil zůstávají v tomto zařízení.',
+        privacy: 'VEYVO nemá účet ani cloud. Běhy, regeneraci, zdravotní odpovědi, plán ani profil samo nikam neposílá.',
         privacyOut: 'Ven odcházejí data jen přes volitelné propojení: Strava (načítání tvých běhů) a intervals.icu (odesílání tréninků). Kontrola aktualizací se GitHubu ptá na nejnovější verzi a novou verzi z něj stahuje.',
         privacyOutStore: 'Ven odcházejí data jen přes volitelné propojení s intervals.icu, když do něj pošleš trénink.',
         privacyHealth: 'Běhy z Apple Zdraví VEYVO jen čte a ukládá v tomto iPhonu. Nikam je neposílá a do Zdraví nic nezapisuje.',
@@ -392,16 +507,17 @@
       title: 'Settings',
       navLabel: 'Settings sections',
       section: {
-        profile: 'Profile and goal', appearance: 'Appearance and language', connections: 'Connections',
+        profile: 'Profile and goal', training: 'Plan and health', appearance: 'Appearance and language', connections: 'Connections',
         data: 'Data and backups', updates: 'Updates', about: 'About'
       },
       lead: {
-        profile: 'Your name, goal and the days you can run. VEYVO plans your next run from them and shows how far you are from your goal.',
+        profile: 'Your name, goal and the days you can run. VEYVO builds your plan from them and shows how far you are from your goal.',
+        training: 'Your training plan, time for running, health questions and where VEYVO gets your heart rate from. VEYVO does not send them anywhere.',
         appearance: 'Theme and language change right away and stay saved.',
         connections: 'Both services are optional. Without them VEYVO works fully offline.',
         connectionsStore: 'The intervals.icu link is optional. Without it VEYVO works fully offline.',
         connectionsIos: 'Apple Health and intervals.icu are both optional. Without them VEYVO works fully offline.',
-        data: 'Everything is stored on this device only. Download a backup to a file and restore it here.',
+        data: 'Everything is stored on this device; VEYVO has no cloud. Download a backup to a file and restore it here.',
         updates: 'New VEYVO versions and how to install them.',
         about: 'Version, privacy, health notice and licences.'
       },
@@ -430,7 +546,7 @@
         reached: 'Reached',
         reachedSub: 'you have beaten your goal',
         days: 'When you can run',
-        daysHint: 'VEYVO plans your next run on the chosen days only.',
+        daysHint: 'VEYVO plans your sessions on the chosen days only.',
         daysCount: { one: '{n} day a week', other: '{n} days a week' },
         unsaved: 'Unsaved changes',
         saved: 'Profile saved',
@@ -438,9 +554,107 @@
         discard: 'Discard',
         discardTitle: 'Discard unsaved changes?',
         discardBody: 'Changes to your name, goal and running days will not be saved.',
+        fitness: 'Get fitter',
+        fitnessHint: 'Get fitter: a plan without a race, with paces from your current fitness.',
+        raceDate: 'Race date',
+        raceDateHint: 'The plan is laid out in weeks up to it. Without a date VEYVO suggests one.',
+        optional: 'optional',
+        birthYear: 'Year of birth',
+        birthYearPlaceholder: 'e.g. 1990',
+        birthYearHint: 'Only to estimate your max heart rate when your runs do not show it.',
+        goalRace: '{goal} · {date}',
         error: {
           'target-format': 'Enter the time as mm:ss or h:mm:ss, e.g. 20:00.',
-          'target-implausible': 'That pace would be faster than 2:00/km. Write hours as h:mm:ss, e.g. 1:45:00.'
+          'target-implausible': 'That would be faster than the world record. Check the distance and the time; write hours as h:mm:ss, e.g. 1:45:00.',
+          'race-date-invalid': 'Enter the full race date, e.g. 11 Apr 2027.',
+          'race-date-past': 'The race date must be after today.',
+          'birth-year-invalid': 'Enter the year of birth as four digits, e.g. 1990.'
+        }
+      },
+      regen: {
+        goal: {
+          title: 'Your goal changed. Create a new plan?',
+          body: 'Your current plan is for the previous goal. A new plan starts from the new goal and your runs. If you do not create one, the plan stays as it is.'
+        },
+        days: {
+          title: 'Your running days changed. Create a new plan?',
+          body: 'Your current plan uses your previous days. A new plan lays the sessions out on the new days. If you do not create one, the plan stays as it is.'
+        },
+        confirm: 'Create a new plan',
+        keep: 'Keep the plan'
+      },
+      training: {
+        goal: { '5k': '5 km', '10k': '10 km', half: 'Half marathon', marathon: 'Marathon', fitness: 'Get fitter' },
+        plan: {
+          title: 'Training plan',
+          none: 'You have no plan yet.',
+          noneText: 'VEYVO builds one from your goal, days and runs. Paces come from your current fitness, not from your target time.',
+          create: 'Create a plan',
+          recreate: 'Create a new plan',
+          end: 'End the plan',
+          open: 'Open the plan',
+          status: { none: 'No plan', awaitingTest: 'Waiting for the first test', active: 'Running', finished: 'Finished', error: 'Cannot be worked out' },
+          goal: 'Goal',
+          dates: 'Dates',
+          week: 'Week',
+          weekOf: '{n} of {total}',
+          startsOn: 'starts {date}',
+          range: '{from} – {to}',
+          rolling: 'from {from}, ongoing in 4-week blocks',
+          previousGoal: 'This plan is for your previous goal ({goal}). Create a new one to match your current goal.',
+          previousDays: 'This plan uses different days ({days}). Create a new one to fit your current days.',
+          error: 'The plan could not be worked out right now. Your saved data is fine. Creating a new plan will help.',
+          history: { one: '{n} ended plan is kept in your history.', other: '{n} ended plans are kept in your history.' },
+          endTitle: 'End the plan?',
+          endBody: 'The plan moves to your history and your next sessions no longer come from it. Your runs, paces and predictions stay.',
+          ended: 'The plan has ended.'
+        },
+        hours: {
+          title: 'Time for running',
+          sub: 'VEYVO uses it to choose how many quality sessions you get, and which kind.',
+          question: 'How much time a week can you run?',
+          lt5: 'under 5 h', '5to8': '5–8.5 h', gt8: 'over 8.5 h',
+          saved: 'Time for running saved.',
+          planNote: 'The change applies to your plan straight away.',
+          singles: 'More calmer fast sessions',
+          singlesSub: 'Instead of one hard session, 2 a week with 4 running days, 3 with 5 or more. The reps are a little easier than the pace you could hold for about an hour.',
+          singlesOn: 'Calmer fast sessions switched on.',
+          singlesOff: 'Calmer fast sessions switched off.'
+        },
+        screening: {
+          title: 'Health questions',
+          sub: 'Before VEYVO plans an all-out test',
+          status: { none: 'Not answered', cleared: 'All clear', notCleared: 'Talk to a doctor', expired: 'Answer them again' },
+          none: 'Not answered yet. VEYVO asks them before it plans an all-out test.',
+          cleared: 'Answered on {date}, valid until {until}.',
+          answered: 'Answered on {date}.',
+          doctor: 'Talk to a doctor before any all-out effort. Until then the plan is based on effort, with no all-out test.',
+          again: 'Go through the health questions again',
+          start: 'Answer the health questions',
+          expired: 'Your health answers are over a year old. Please go through them again.',
+          planTest: 'Your plan includes an all-out test, but your answers say you should not run one now. Create a new plan; it will be based on effort.',
+          planCleared: 'Your plan can now include an all-out test. Create a new plan if you want one.'
+        },
+        hr: {
+          title: 'Heart rate',
+          sub: 'Where VEYVO gets your max heart rate and threshold from',
+          max: 'Max heart rate',
+          lthr: 'Threshold (LTHR)',
+          bpm: '{n} bpm',
+          observed: 'highest recorded: {run}',
+          tanaka: 'estimate from your year of birth, ±{n} bpm',
+          maxNone: 'Not known yet. A race or all-out test with heart rate will show it. Until then your year of birth in the profile helps.',
+          lthrFrom: 'estimate from the average heart rate: {run}',
+          lthrNone: 'Not known yet. It comes from a race or all-out test from 5 km to a half marathon with heart rate.',
+          run: '{distance} · {date}',
+          note: 'VEYVO only has the average and highest heart rate of each run, so the threshold is an estimate. Heart rate caps your easy runs; intervals follow pace.',
+          openRun: 'Open the run',
+          addBirthYear: 'Add your year of birth'
+        },
+        accuracy: {
+          title: 'Prediction accuracy',
+          sub: 'How the time predictions match your races',
+          open: 'Show'
         }
       },
       appearance: {
@@ -460,7 +674,7 @@
           connected: 'Connected', off: 'Not connected', error: 'Sync error', reauth: 'Needs a new sign-in',
           syncing: 'Syncing…', waiting: 'Waiting for sign-in', unsupported: 'Windows only'
         },
-        lead: 'Imports your Strava runs from the last 45 days: start date and time, distance, moving time, name, average heart rate and elevation gain.',
+        lead: 'Imports your Strava runs from the last 45 days: start date and time, distance, moving time, name, average and maximum heart rate and elevation gain.',
         rules: 'If you also log a run by hand, your time and distance win. A run deleted in VEYVO is not imported again.',
         account: 'Account',
         lastSync: 'Last sync',
@@ -557,8 +771,11 @@
       },
       data: {
         deviceTitle: 'On this device',
-        deviceSub: 'Runs, recovery, plan, profile and your Before the run settings.',
+        deviceSub: 'Runs, recovery, training plan, profile and your Before the run settings.',
         runsLabel: { one: 'run', other: 'runs' },
+        planWeeksLabel: { one: 'plan week', other: 'plan weeks' },
+        predictionsLabel: { one: 'saved prediction', other: 'saved predictions' },
+        versionHint: 'Backups from version 0.6 include your training plan, and older VEYVO versions cannot open them. Backups from older versions restore here as before.',
         recoveryLabel: { one: 'recovery entry', other: 'recovery entries' },
         plannedLabel: { one: 'planned workout', other: 'planned workouts' },
         export: 'Export backup',
@@ -581,7 +798,10 @@
           newRuns: { one: '{n} of them new', other: '{n} of them new' },
           noNewRuns: 'none new',
           recovery: 'Recovery',
-          planned: 'Plan',
+          planned: 'Scheduled',
+          plan: 'Training plan',
+          planWeeks: { one: '{n} week', other: '{n} weeks' },
+          planKeep: 'Merging keeps your current plan.',
           profile: 'Profile',
           nutrition: 'Also contains your Before the run settings.',
           warnings: { one: '{n} entry could not be read and is left out.', other: '{n} entries could not be read and are left out.' },
@@ -611,7 +831,7 @@
         danger: {
           title: 'Delete all data',
           sub: 'Cannot be undone on this device',
-          text: 'Deletes runs, recovery, plan, profile and your Before the run settings. Theme, language and connections stay.',
+          text: 'Deletes runs, recovery, training plan, health answers, profile and your Before the run settings. Theme, language and connections stay.',
           strava: 'A connected Strava then imports the runs from the last 45 days again.',
           safety: 'The current data is saved to a separate backup under Automatic backups first, so you can restore it.',
           exportFirst: 'This version has no automatic backups. Export a backup first.',
@@ -695,7 +915,7 @@
         platform: { desktop: 'Windows', android: 'Android', ios: 'iPhone', web: 'Web' },
         privacyTitle: 'Your data',
         privacySub: 'No account, no cloud',
-        privacy: 'VEYVO has no account and no cloud. Your runs, recovery, plan and profile stay on this device.',
+        privacy: 'VEYVO has no account and no cloud. It does not send your runs, recovery, health answers, plan or profile anywhere by itself.',
         privacyOut: 'Data leaves the device only through the optional links: Strava (importing your runs) and intervals.icu (sending workouts). The update check asks GitHub for the newest version and downloads new versions from it.',
         privacyOutStore: 'Data leaves the device only through the optional intervals.icu link, when you send a workout there.',
         privacyHealth: 'VEYVO only reads runs from Apple Health and keeps them on this iPhone. It sends them nowhere and writes nothing to Health.',
@@ -723,14 +943,22 @@
   const t = (key, params) => app.t('settings.' + key, params);
 
   // ================================================================ constants
-  const SECTIONS = Object.freeze(['profile', 'appearance', 'connections', 'data', 'updates', 'about']);
+  const SECTIONS = Object.freeze(['profile', 'training', 'appearance', 'connections', 'data', 'updates', 'about']);
   // A store build (Google Play) has no Aktualizace: Google Play installs updates, the version is in O aplikaci.
   const STORE_SECTIONS = Object.freeze(SECTIONS.filter(s => s !== 'updates'));
-  const SECTION_ICON = Object.freeze({ profile: 'user', appearance: 'sun', connections: 'link', data: 'database', updates: 'download', about: 'info' });
+  const SECTION_ICON = Object.freeze({ profile: 'user', training: 'plan', appearance: 'sun', connections: 'link', data: 'database', updates: 'download', about: 'info' });
   const SECTION_ALIASES = Object.freeze({
     strava: 'connections', intervals: 'connections', connection: 'connections', language: 'appearance', theme: 'appearance',
-    backup: 'data', backups: 'data', update: 'updates', goal: 'profile', days: 'profile'
+    backup: 'data', backups: 'data', update: 'updates', goal: 'profile', days: 'profile',
+    plan: 'training', screening: 'training', heartRate: 'training', hours: 'training'
   });
+  // Health screening (docs/plan-engine.md §8): 7 questions in this order, answers[i] === true means "yes".
+  const SCREENING_IDS = Object.freeze(['heart', 'chestPain', 'faintDizzy', 'boneJoint', 'doctorLimit', 'pregnancy', 'recentIllness']);
+  const SCREENING_VERSION = 1;
+  const WEEKLY_HOURS = Object.freeze(['lt5', '5to8', 'gt8']);
+  // VeyvoPlanner.GOALS distances (m); a profile distance plans for the nearest one in log distance.
+  const GOAL_METERS = Object.freeze({ '5k': 5000, '10k': 10000, half: 21097.5, marathon: 42195 });
+  const PLAN_DIALOG = 'planSetup';
   const GOAL_PRESETS = Object.freeze([5, 10, 21.1, 42.2]);
   const STRAVA_CLIENT_ID = '275720';
   const STRAVA_API_URL = 'https://www.strava.com/settings/api';
@@ -741,8 +969,11 @@
   const PRIVACY_URL = 'https://pepibikerbtw.github.io/VEYVO/privacy/';
   const BACKUP_ROWS = 5;
   const NAME_MAX = (Store.LIMITS && Store.LIMITS.maxProfileName) || 40;
-  const MIN_PACE = 120;                                   // s/km: faster than 2:00/km is a typo
-  const STORE_FIELD = Object.freeze({ 'name-invalid': 'name', 'name-too-long': 'name', 'goal-distance-invalid': 'distance', 'target-invalid': 'target', 'days-invalid': 'days' });
+  const MIN_PACE = 120;                                   // s/km: no goal pace is shown for a typo
+  const STORE_FIELD = Object.freeze({
+    'name-invalid': 'name', 'name-too-long': 'name', 'goal-distance-invalid': 'distance', 'goal-type-invalid': 'distance', 'target-invalid': 'target',
+    'days-invalid': 'days', 'race-date-invalid': 'raceDate', 'race-date-past': 'raceDate', 'birth-year-invalid': 'birthYear'
+  });
 
   // ================================================================ pure helpers (VeyvoUI.settings)
   const isNum = v => typeof v === 'number' && Number.isFinite(v);
@@ -813,46 +1044,151 @@
     return hit === undefined ? 'custom' : String(hit);
   }
 
-  /** Editable copy of a v2 profile (strings as the inputs show them). */
+  /** 'YYYY-MM-DD' that is a real calendar date. */
+  function isDateKey(v) { return typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) && Format.parseDateKey(v) !== null; }
+
+  /** Year of a date key (or of the clock when none is given). */
+  function yearOf(today) { return isDateKey(today) ? Number(today.slice(0, 4)) : new Date().getFullYear(); }
+
+  /**
+   * Editable copy of a profile (strings as the inputs show them). preset: '5' | '10' | '21.1' | '42.2' |
+   * 'custom' | 'fitness' (goalType 'fitness'). baseKm keeps the stored distance for a fitness goal, so
+   * switching to Kondice and back loses nothing.
+   */
   function draftFromProfile(profile) {
     const p = profile || {};
     const km = isNum(Number(p.goalDistanceKm)) && Number(p.goalDistanceKm) > 0 ? Number(p.goalDistanceKm) : 5;
     const preset = presetOf(km);
     return {
       name: typeof p.name === 'string' ? p.name : '',
-      preset,
+      preset: p.goalType === 'fitness' ? 'fitness' : preset,
       customKm: preset === 'custom' ? Format.number(km, { maxDecimals: 3, grouping: false }) : '',
       target: isNum(p.targetSeconds) && p.targetSeconds > 0 ? Format.duration(p.targetSeconds) : '',
-      days: Array.isArray(p.days) ? p.days.slice().sort((a, b) => a - b) : []
+      days: Array.isArray(p.days) ? p.days.slice().sort((a, b) => a - b) : [],
+      raceDate: isDateKey(p.raceDate) ? p.raceDate : '',
+      birthYear: Number.isInteger(p.birthYear) ? String(p.birthYear) : '',
+      baseKm: km
     };
   }
 
-  function draftKm(d) { return d.preset === 'custom' ? parseKm(d.customKm) : Number(d.preset); }
+  function draftKm(d) {
+    if (d.preset === 'fitness') return Number(d.baseKm) >= 1 && Number(d.baseKm) <= 100 ? Number(d.baseKm) : 5;
+    return d.preset === 'custom' ? parseKm(d.customKm) : Number(d.preset);
+  }
 
   /** Canonical value of a draft, so '5:00' vs '05:00' or a leftover custom km are not "changes". */
   function draftKey(d) {
     if (!d) return '';
+    const fitness = d.preset === 'fitness';
     const target = parseTarget(d.target);
-    return JSON.stringify([String(d.name || '').trim(), draftKm(d), target.empty ? null : (target.invalid ? 'x' + d.target : target.seconds), (d.days || []).slice().sort().join(',')]);
+    const year = String(d.birthYear || '').trim();
+    return JSON.stringify([String(d.name || '').trim(), fitness ? 'fitness' : 'race', draftKm(d),
+      fitness || target.empty ? null : (target.invalid ? 'x' + d.target : target.seconds),
+      fitness ? null : (String(d.raceDate || '').trim() || null),
+      (d.days || []).slice().sort().join(','), year || null]);
   }
 
   /**
-   * profilePatch(draft) -> { ok: true, patch } for VeyvoStore.setProfile, or { ok: false, errors:
-   * { field: code } } with store codes (store.error.*) or the local 'target-format' / 'target-implausible'.
+   * profilePatch(draft, { today }?) -> { ok: true, patch } for VeyvoStore.setProfile, or { ok: false,
+   * errors: { field: code } } with store codes (store.error.*) or the local 'target-format' /
+   * 'target-implausible'. A fitness goal ("Kondice") has no target time and no race date; the
+   * distance stays as it was (goalDistanceKm is still required by the store).
    */
-  function profilePatch(d) {
+  function profilePatch(d, opts) {
+    const o = opts || {};
     const errors = {};
+    const fitness = d.preset === 'fitness';
     const km = draftKm(d);
     if (!(km >= 1 && km <= 100)) errors.distance = 'goal-distance-invalid';
-    const target = parseTarget(d.target);
+    const target = fitness ? { empty: true } : parseTarget(d.target);
     if (target.invalid) errors.target = 'target-format';
     else if (!target.empty && (target.seconds < 60 || target.seconds > 172800)) errors.target = 'target-invalid';
-    else if (!target.empty && km > 0 && target.seconds / km < MIN_PACE) errors.target = 'target-implausible';
+    else if (!target.empty && km > 0 && target.seconds < Runs.worldRecordSeconds(km)) errors.target = 'target-implausible';
+    let raceDate = null;
+    const rawDate = fitness ? '' : String(d.raceDate || '').trim();
+    if (rawDate) {
+      if (!isDateKey(rawDate)) errors.raceDate = 'race-date-invalid';
+      else if (isDateKey(o.today) && rawDate <= o.today) errors.raceDate = 'race-date-past';
+      else raceDate = rawDate;
+    }
+    let birthYear = null;
+    const rawYear = String(d.birthYear || '').trim();
+    if (rawYear) {
+      const y = /^\d{4}$/.test(rawYear) ? Number(rawYear) : NaN;
+      if (!(y >= 1900 && y <= yearOf(o.today) - 10)) errors.birthYear = 'birth-year-invalid';
+      else birthYear = y;
+    }
     const name = String(d.name || '').trim();
     if (Array.from(name).length > NAME_MAX) errors.name = 'name-too-long';
     if (!Array.isArray(d.days) || !d.days.length) errors.days = 'days-invalid';
     if (Object.keys(errors).length) return { ok: false, errors };
-    return { ok: true, patch: { name, goalDistanceKm: km, targetSeconds: target.empty ? null : target.seconds, days: d.days.slice().sort((a, b) => a - b) } };
+    return {
+      ok: true,
+      patch: {
+        name, goalType: fitness ? 'fitness' : 'race', goalDistanceKm: km, targetSeconds: target.empty ? null : target.seconds,
+        raceDate, days: d.days.slice().sort((a, b) => a - b), birthYear
+      }
+    };
+  }
+
+  /** Goal distance (km) -> the planner's standard distance in metres (nearest in log distance); fitness -> null. */
+  function goalMetersOf(profile) {
+    const p = profile || {};
+    if (p.goalType === 'fitness') return null;
+    const m = Number(p.goalDistanceKm) * 1000;
+    if (!(m > 0)) return null;
+    let best = null;
+    Object.keys(GOAL_METERS).forEach(k => {
+      const d = Math.abs(Math.log(m / GOAL_METERS[k]));
+      if (best === null || d < best.d) best = { d, meters: GOAL_METERS[k] };
+    });
+    return best.meters;
+  }
+  /** 5000 -> '5k', 21097.5 -> 'half', null -> 'fitness'. */
+  function goalKeyOf(meters) {
+    if (meters === null || meters === undefined) return 'fitness';
+    return Object.keys(GOAL_METERS).find(k => GOAL_METERS[k] === Number(meters)) || null;
+  }
+
+  /**
+   * The stored plan's goal no longer matches the profile: another goal type, another standard
+   * distance, or a set race date that differs. A profile without a race date matches any plan date
+   * (plan setup proposes one then). The target time alone never makes a plan "for the previous goal"
+   * (paces come from current fitness).
+   */
+  function planGoalDiffers(plan, profile) {
+    if (!plan || !plan.goal || !profile) return false;
+    const type = profile.goalType === 'fitness' ? 'fitness' : 'race';
+    if ((plan.goal.type || 'race') !== type) return true;
+    if (type === 'fitness') return false;
+    if (goalMetersOf(profile) !== Number(plan.goal.meters)) return true;
+    return isDateKey(profile.raceDate) && isDateKey(plan.goal.raceDate) && profile.raceDate !== plan.goal.raceDate;
+  }
+  /** The plan was laid out for other running days than the profile has now. */
+  function planDaysDiffer(plan, profile) {
+    if (!plan || !plan.inputs || !Array.isArray(plan.inputs.days) || !profile || !Array.isArray(profile.days)) return false;
+    const key = list => list.slice().sort((a, b) => a - b).join(',');
+    return key(plan.inputs.days) !== key(profile.days);
+  }
+  /** The active plan of a state, or null. */
+  function activePlan(state) {
+    const tr = state && state.training;
+    return tr && tr.plan && tr.plan.status !== 'archived' ? tr.plan : null;
+  }
+  /**
+   * Saving `patch` over the current profile with an active plan: 'goal' when the goal changes away from
+   * the plan's, 'days' when the running days do, else null (no question).
+   */
+  function regenQuestion(state, patch) {
+    const plan = activePlan(state);
+    if (!plan || !patch) return null;
+    const prev = state.profile || {};
+    const next = Object.assign({}, prev, patch);
+    const goalFields = p => JSON.stringify([p.goalType === 'fitness' ? 'fitness' : 'race', goalMetersOf(p), isDateKey(p.raceDate) ? p.raceDate : null]);
+    if (goalFields(prev) !== goalFields(next) && planGoalDiffers(plan, next)) return 'goal';
+    const days = p => (Array.isArray(p.days) ? p.days.slice().sort((a, b) => a - b).join(',') : '');
+    if (days(prev) !== days(next) && planDaysDiffer(plan, next)) return 'days';
+    return null;
   }
 
   /** Goal pace in s/km (target / distance) or null. */
@@ -862,7 +1198,7 @@
   function goalPreview(d, runs) {
     const km = draftKm(d);
     if (!(km >= 1 && km <= 100)) return { km: null };
-    const target = parseTarget(d.target);
+    const target = d.preset === 'fitness' ? { empty: true } : parseTarget(d.target);
     const seconds = !target.empty && !target.invalid && target.seconds >= 60 ? target.seconds : null;
     const g = Runs.goalProgress({ goalDistanceKm: km, targetSeconds: seconds }, runs || []);
     const pace = goalPace(km, seconds);
@@ -870,6 +1206,111 @@
       km, target: seconds, pace: pace !== null && pace >= MIN_PACE ? pace : null,
       best: g.best, bestDate: g.bestDate, bestPace: g.bestPace, gap: g.gapSeconds, pacePerKmGap: g.pacePerKmGap, reached: g.reached
     };
+  }
+
+  /**
+   * Health screening status as of `today` (docs/plan-engine.md §8): 'none' (never answered, or an
+   * older question set), 'expired' (valid while today < at + 1 year, same calendar date), 'cleared'
+   * (every answer "no") or 'notCleared' ({ yes: ids answered "yes" }). `last` is the last valid day.
+   */
+  function screeningStatus(safety, today) {
+    const s = safety && safety.screening;
+    if (!s || typeof s !== 'object' || s.version !== SCREENING_VERSION || !Array.isArray(s.answers) || s.answers.length !== SCREENING_IDS.length || !isDateKey(s.at)) return { key: 'none' };
+    const until = (Number(s.at.slice(0, 4)) + 1) + s.at.slice(4);            // same calendar date next year
+    const untilKey = isDateKey(until) ? until : Format.addDays((Number(s.at.slice(0, 4)) + 1) + '-02-28', 1);   // 29 Feb -> 1 Mar
+    const last = Format.addDays(untilKey, -1);
+    const yes = SCREENING_IDS.filter((id, i) => s.answers[i] === true);
+    if (isDateKey(today) && !(today < untilKey)) return { key: 'expired', at: s.at, until: untilKey, last, yes };
+    return { key: yes.length === 0 && s.cleared !== false ? 'cleared' : 'notCleared', at: s.at, until: untilKey, last, yes };
+  }
+
+  /**
+   * What Settings › Plán a zdraví shows about the plan: { key: 'none' } or { key: 'awaitingTest' |
+   * 'active' | 'finished' | 'error', goal, goalKey, start, end (race plans), week (1-based, null before
+   * the start), total (race plans), test, history }. The status comes from derived.plan (Materialized);
+   * the dates and the week number from the stored skeleton, so it also works when materialize failed.
+   */
+  function planInfo(state, derived, today) {
+    const tr = (state && state.training) || {};
+    const history = Array.isArray(tr.history) ? tr.history.length : 0;
+    const plan = activePlan(state);
+    if (!plan) return { key: 'none', history };
+    const d = derived || {};
+    const weeks = Array.isArray(plan.weeks) ? plan.weeks : [];
+    const goal = plan.goal || {};
+    const fitness = goal.type === 'fitness';
+    const start = isDateKey(plan.startDate) ? plan.startDate : (weeks[0] && weeks[0].start) || null;
+    const end = !fitness && weeks.length ? Format.addDays(weeks[weeks.length - 1].start, 6) : null;
+    const mat = d.plan && typeof d.plan === 'object' ? d.plan : null;
+    const statuses = ['awaitingTest', 'active', 'finished'];
+    let key = mat && statuses.indexOf(mat.status) >= 0 ? mat.status : (d.planError ? 'error' : 'active');
+    if (!mat && !d.planError && end && isDateKey(today) && today > end) key = 'finished';
+    let week = null;
+    if (start && isDateKey(today) && today >= start) {
+      week = Math.floor(Format.daysBetween(start, today) / 7) + 1;
+      if (!fitness && weeks.length) week = Math.min(week, weeks.length);
+    }
+    return {
+      key, goal, goalKey: goalKeyOf(fitness ? null : goal.meters), fitness, start, end,
+      raceDate: isDateKey(goal.raceDate) ? goal.raceDate : null, week, total: fitness ? null : weeks.length,
+      test: plan.test || null, inputs: plan.inputs || null, error: d.planError || null, history
+    };
+  }
+
+  /**
+   * Heart-rate sources from the runner's own runs (VeyvoFitness.hrMax / lthr, docs/plan-engine.md §3.5):
+   * { max: { bpm, source: 'observed'|'tanaka', runId?, plusMinus? } | null, lthr: { bpm, source: runId, ... } | null },
+   * or null while VeyvoFitness is not loaded.
+   */
+  function hrInfo(runs, today, profile) {
+    const F = root.VeyvoFitness;
+    if (!F || typeof F.hrMax !== 'function') return null;
+    const p = profile || {};
+    let max = null, lthr = null;
+    try { max = F.hrMax(runs || [], today, { birthYear: Number.isInteger(p.birthYear) ? p.birthYear : null }) || null; } catch (e) { max = null; }
+    try { lthr = typeof F.lthr === 'function' ? F.lthr(runs || [], today) || null : null; } catch (e) { lthr = null; }
+    return { max, lthr };
+  }
+
+  /**
+   * Settings › Čas na běhání: stores intake.weeklyHours (VeyvoStore.setIntake, undo op 'training') and,
+   * with an active plan, the plan's inputs.weeklyHours, so the change applies to the plan straight away.
+   * "singles" exist only in the 5–8.5 h family, so another family switches them off.
+   */
+  function attemptedNow() {
+    const p = root.VeyvoUI.app && root.VeyvoUI.app.plan;
+    try { return p && typeof p.recentAttempt === 'function' ? p.recentAttempt() : null; } catch (err) { return null; } // (before the app has a state)
+  }
+  /** plan.inputs keep the day of a run on a test day when they change (docs/plan-engine.md §14.17). */
+  function keepAttempt(inputs) {
+    const at = attemptedNow();
+    return at ? Object.assign({}, inputs, { attempted: at }) : inputs;
+  }
+  function hoursUpdate(state, weeklyHours, today) {
+    if (WEEKLY_HOURS.indexOf(weeklyHours) < 0) return { ok: false, state, errors: ['intake-invalid'] };
+    if (typeof Store.setIntake !== 'function') return { ok: false, state, errors: ['intake-invalid'] };
+    const r = Store.setIntake(state, { weeklyHours }, { today });
+    if (!r || !r.ok) return r;
+    const plan = activePlan(r.state);
+    if (!plan || !plan.inputs) return r;
+    const inputs = Object.assign({}, plan.inputs, { weeklyHours });
+    if (weeklyHours !== '5to8') inputs.singles = false;
+    const training = Object.assign({}, r.state.training, { plan: Object.assign({}, plan, { inputs: keepAttempt(inputs) }) });
+    return Object.assign({}, r, { state: Object.assign({}, r.state, { training }) });
+  }
+
+  /**
+   * The "singles" switch (only in the 5–8.5 h family): the live plan.inputs.singles and, for the next plan, the
+   * intake (VeyvoStore.setIntake). -> a store result with undo op 'training', or false.
+   */
+  function singlesUpdate(state, on, today) {
+    const plan = activePlan(state);
+    if (!plan || !plan.inputs || plan.inputs.weeklyHours !== '5to8') return false;
+    const r = Store.setIntake(state, { weeklyHours: '5to8', singles: !!on }, { today });
+    if (!r || !r.ok) return r;
+    const inputs = Object.assign({}, plan.inputs, { singles: !!on });
+    const training = Object.assign({}, r.state.training, { plan: Object.assign({}, plan, { inputs: keepAttempt(inputs) }) });
+    return Object.assign({}, r, { state: Object.assign({}, r.state, { training }) });
   }
 
   /** Strava errors that mean the stored sign-in no longer works (401, refused refresh token). */
@@ -898,7 +1339,7 @@
   }
 
   /**
-   * "Smazat všechna data": a fresh v2 state that keeps only device preferences (theme, language,
+   * "Smazat všechna data": a fresh state (v3: training reset too) that keeps only device preferences (theme, language,
    * ui) and the connection flags. ignoredStravaIds and strava.lastSync are cleared, so a connected
    * Strava can import the runs again (0.3 bug: deleted runs never came back); ignoredHealthIds and
    * health.lastImport likewise for Apple Health.
@@ -906,6 +1347,8 @@
   function wipeState(prev) {
     const p = prev || {};
     const fresh = Store.DEFAULT_STATE();
+    // v3: the training subtree (plan, intake, screening, fitness, predictions) starts over too
+    if (typeof Store.DEFAULT_TRAINING === 'function') fresh.training = Store.DEFAULT_TRAINING();
     if (p.theme === 'light' || p.theme === 'dark') fresh.theme = p.theme;
     if (p.language === 'cs' || p.language === 'en') fresh.language = p.language;
     fresh.strava = { connected: !!(p.strava && p.strava.connected), lastSync: null, lastError: null };
@@ -914,6 +1357,25 @@
     fresh.health = { enabled: !!(p.health && p.health.enabled), lastImport: null, lastError: null };
     if (p.ui && typeof p.ui === 'object') fresh.ui = JSON.parse(JSON.stringify(p.ui));
     return fresh;
+  }
+
+  /**
+   * The Data board: runs, recovery, scheduled library sessions, then (v3) the plan's weeks and the
+   * frozen predictions when there are any. [{ key, n, label }]
+   */
+  function dataCounts(state) {
+    const s = state || {};
+    const tr = s.training || {};
+    const plan = activePlan(s);
+    const list = [
+      { key: 'runs', n: (s.runHistory || []).length, label: 'data.runsLabel' },
+      { key: 'recovery', n: (s.recoveryLogs || []).length, label: 'data.recoveryLabel' },
+      { key: 'planned', n: (s.plannedWorkouts || []).length, label: 'data.plannedLabel' }
+    ];
+    if (plan && Array.isArray(plan.weeks)) list.push({ key: 'planWeeks', n: plan.weeks.length, label: 'data.planWeeksLabel' });
+    const predictions = Array.isArray(tr.predictions) ? tr.predictions.length : 0;
+    if (predictions) list.push({ key: 'predictions', n: predictions, label: 'data.predictionsLabel' });
+    return list;
   }
 
   /** What a parsed backup holds, and how many of its runs a merge would add (a real dry run). */
@@ -927,6 +1389,9 @@
       lastDate: runs.length ? runs[runs.length - 1].date : null,
       recovery: (s.recoveryLogs || []).length,
       planned: (s.plannedWorkouts || []).length,
+      plan: activePlan(s) ? { weeks: Array.isArray(s.training.plan.weeks) ? s.training.plan.weeks.length : 0, goal: s.training.plan.goal || null } : null,
+      currentPlan: !!activePlan(current),
+      predictions: s.training && Array.isArray(s.training.predictions) ? s.training.predictions.length : 0,
       profile: s.profile || null,
       nutrition: !!parsed.nutrition,
       exportedAt: parsed.exportedAt || null,
@@ -1117,6 +1582,14 @@
     return app.t('store.error.' + code);
   }
 
+  /** '5 km pod 20:00', '21,1 km · 11. 4. 2027', 'Kondice'. */
+  function goalLabel(p) {
+    if (!p) return '';
+    if (p.goalType === 'fitness') return t('profile.fitness');
+    const base = fmt.goal(p);
+    return isDateKey(p.raceDate) ? t('profile.goalRace', { goal: base, date: fmt.date(p.raceDate, 'dayMonthYear') }) : base;
+  }
+
   // ================================================================ focus + scroll keeping
   function captureFocus(scope) {
     const a = root.document.activeElement;
@@ -1197,7 +1670,7 @@
     const p = app.state().profile;
     return h('div.set-me',
       h('span.avatar.set-avatar', { 'aria-hidden': 'true' }),
-      h('div.set-me-text', h('span.set-me-name.truncate'), h('span.set-me-goal.truncate', fmt.goal(p))));
+      h('div.set-me-text', h('span.set-me-name.truncate'), h('span.set-me-goal.truncate', goalLabel(p))));
   }
   /** The identity block follows the draft live (name and goal as you type). */
   function paintIdentity() {
@@ -1211,7 +1684,7 @@
       av.replaceChildren(initial || icon('user', 16));
       me.querySelector('.set-me-name').textContent = shown;
       const built = d ? profilePatch(d) : null;
-      if (built && built.ok) me.querySelector('.set-me-goal').textContent = fmt.goal(built.patch);
+      if (built && built.ok) me.querySelector('.set-me-goal').textContent = goalLabel(built.patch);
     });
   }
 
@@ -1222,6 +1695,11 @@
       if (k === 'error' || k === 'reauth') return 'attention';
     }
     if (section === 'connections' && healthSupported() && healthKey(app.state().health, healthRun.busy) === 'error') return 'attention';
+    if (section === 'training') {
+      // a plan that cannot be worked out, or a plan with expired health answers
+      const st = app.state(), dv = app.derived();
+      if (activePlan(st) && (dv.planError || screeningStatus(st.training && st.training.safety, app.today()).key === 'expired')) return 'attention';
+    }
     if (section === 'updates') {
       const u = updateView(app.updates.status(), app.updates.supported);
       if (u.key === 'ready' || u.key === 'available') return 'update';
@@ -1244,6 +1722,7 @@
   }
   function sectionBody(s) {
     if (s === 'profile') return profileSection();
+    if (s === 'training') return trainingSection();
     if (s === 'appearance') return appearanceSection();
     if (s === 'connections') return connectionsSection();
     if (s === 'data') return dataSection();
@@ -1383,12 +1862,19 @@
     // 2) goal: distance, target time and the live preview strip
     const goalMeta = h('span.set-block-meta.set-goal-meta');
     pv.goalMeta = goalMeta;
+    const fitness = d.preset === 'fitness';
     const distance = app.components.create('segmented', {
       label: t('profile.distance'), key: 'set-dist', value: d.preset,
-      options: GOAL_PRESETS.map(km => ({ value: String(km), label: fmt.kmUnit(km, { trim: true }) })).concat([{ value: 'custom', label: t('profile.custom') }]),
+      options: GOAL_PRESETS.map(km => ({ value: String(km), label: fmt.kmUnit(km, { trim: true }) }))
+        .concat([{ value: 'fitness', label: t('profile.fitness') }, { value: 'custom', label: t('profile.custom') }]),
       onChange: v => {
+        // Kondice keeps the last valid distance (the store still needs one)
+        if (v !== d.preset && v !== 'fitness') d.target = ''; // a goal time belongs to its distance
+        if (v === 'fitness' && d.preset !== 'fitness') { const km = draftKm(d); if (km >= 1 && km <= 100) d.baseKm = km; }
         d.preset = v;
         delete e.distance;
+        delete e.target;
+        delete e.raceDate;
         if (v === 'custom' && !d.customKm) d.customKm = '';
         render();
         if (v === 'custom') focusKey('set-km');
@@ -1412,10 +1898,22 @@
       'aria-describedby': e.target ? 'set-target-err set-target-hint' : 'set-target-hint', 'aria-invalid': e.target ? 'true' : null,
       onInput: ev => { d.target = ev.target.value; if (e.target) { delete e.target; render(); } else liveProfile(true); }
     });
-    const targetField = h('div.field.set-target-field',
+    const targetField = fitness ? null : h('div.field.set-target-field',
       h('label.field-label', { for: 'set-target-input' }, t('profile.target')),
       h('div.set-target-row', targetInput, h('p.field-hint.set-target-hint#set-target-hint', t('profile.targetHint'))),
       fieldError(e.target, 'set-target-err'));
+
+    // race date (race goals only): optional, from tomorrow on; without it plan setup proposes one
+    const raceInput = h('input.input.set-race-date#set-race-input', {
+      type: 'date', value: d.raceDate || '', min: Format.addDays(app.today(), 1) || null, dataset: { key: 'set-race-date' },
+      'aria-describedby': e.raceDate ? 'set-race-err set-race-hint' : 'set-race-hint', 'aria-invalid': e.raceDate ? 'true' : null,
+      onInput: ev => { d.raceDate = ev.target.value; if (e.raceDate) { delete e.raceDate; render(); } else liveProfile(true); }
+    });
+    const raceField = fitness ? null : h('div.field.set-race-field',
+      h('label.field-label', { for: 'set-race-input' }, t('profile.raceDate'), h('span.opt', t('profile.optional'))),
+      h('div.set-target-row', raceInput, h('p.field-hint.set-target-hint#set-race-hint', t('profile.raceDateHint'))),
+      fieldError(e.raceDate, 'set-race-err'));
+    const fitnessHint = fitness ? note('info', t('profile.fitnessHint'), 'set-fitness-hint') : null;
 
     // live preview strip: goal pace | best at the distance | gap (all from the draft + real runs)
     const cell = (k, label) => {
@@ -1425,9 +1923,9 @@
       pv[k] = { value, sub, label: l };
       return h('div.set-gp', { dataset: { cell: k } }, l, value, sub);
     };
-    const preview = h('div.set-goalprev', { 'aria-live': 'polite' }, cell('pace', t('profile.pace')), cell('best', ''), cell('gap', t('profile.gap')));
+    const preview = h('div.set-goalprev', { 'aria-live': 'polite', hidden: fitness }, cell('pace', t('profile.pace')), cell('best', ''), cell('gap', t('profile.gap')));
     pv.preview = preview;
-    const goalBlock = block({ label: h('span.eyebrow.set-eyebrow', t('profile.goal')), meta: goalMeta }, distField, targetField, preview);
+    const goalBlock = block({ label: h('span.eyebrow.set-eyebrow', t('profile.goal')), meta: goalMeta }, distField, fitnessHint, raceField, targetField, preview);
 
     // 3) running days
     const days = app.components.create('dayToggles', {
@@ -1438,6 +1936,16 @@
     pv.daysSum = daysSum;
     const daysBlock = block({ label: h('span.eyebrow.set-eyebrow', t('profile.days')), meta: daysSum },
       days, fieldError(e.days), h('p.field-hint', t('profile.daysHint')));
+
+    // 4) year of birth (optional): only the Tanaka fallback for max heart rate, never in predictions
+    const birthInput = h('input.input.input-num.set-birth#set-birth-input', {
+      type: 'text', inputmode: 'numeric', maxlength: 4, value: d.birthYear || '', autocomplete: 'bday-year', spellcheck: 'false',
+      placeholder: t('profile.birthYearPlaceholder'), dataset: { key: 'set-birth' },
+      'aria-describedby': e.birthYear ? 'set-birth-err set-birth-hint' : 'set-birth-hint', 'aria-invalid': e.birthYear ? 'true' : null,
+      onInput: ev => { d.birthYear = ev.target.value; if (e.birthYear) { delete e.birthYear; render(); } else liveProfile(true); }
+    });
+    const birthBlock = block({ label: h('label.eyebrow.set-eyebrow', { for: 'set-birth-input' }, t('profile.birthYear')), meta: h('span.set-block-meta', t('profile.optional')) },
+      birthInput, fieldError(e.birthYear, 'set-birth-err'), h('p.field-hint#set-birth-hint', t('profile.birthYearHint')));
 
     const saveText = h('span.set-savebar-text');
     const bar = h('div.set-savebar', { hidden: true },
@@ -1452,7 +1960,7 @@
       class: view.enter ? 'stagger' : null, novalidate: true, 'aria-label': t('section.profile'),
       onSubmit: ev => { ev.preventDefault(); saveProfile(); }
     },
-      h('section.set-group.set-form-card', nameBlock, goalBlock, daysBlock),
+      h('section.set-group.set-form-card', nameBlock, goalBlock, daysBlock, birthBlock),
       bar);
   }
 
@@ -1464,7 +1972,7 @@
     const d = view.draft;
     pv.counter.textContent = Array.from(d.name).length + '/' + NAME_MAX;
     const g = goalPreview(d, app.derived().runs);
-    const kmText = g.km ? Format.km(g.km, { trim: true, decimals: 3 }) : null;
+    const kmText = g.km ? Format.km(g.km, { trim: true, decimals: view.draft && view.draft.preset === 'custom' ? 3 : 1 }) : null;
     // pace
     if (g.pace !== null && g.pace !== undefined) {
       const from = view.lastPace;
@@ -1507,7 +2015,7 @@
     const n = d.days.length;
     pv.daysSum.replaceChildren.apply(pv.daysSum, [h('b', t('profile.daysCount', { n }))].concat(n ? [h('span', ' · ' + d.days.map(i => I18n.t('common.weekdayShort.' + i)).join(', '))] : []));
     const built = profilePatch(d);
-    pv.goalMeta.textContent = built.ok ? fmt.goal(built.patch) : '';
+    pv.goalMeta.textContent = built.ok ? goalLabel(built.patch) : '';
     // save bar
     const dirty = isDirty();
     const recentlySaved = !dirty && view.savedAt && Date.now() - view.savedAt < 1800;
@@ -1530,16 +2038,32 @@
     }
   }
 
-  function saveProfile() {
-    const built = profilePatch(view.draft);
+  async function saveProfile() {
+    if (view.confirming) return;
+    const today = app.today();
+    const built = profilePatch(view.draft, { today });
     if (!built.ok) {
       view.errors = built.errors;
       render();
-      const first = ['name', 'distance', 'target', 'days'].find(f => view.errors[f]);
-      focusKey({ name: 'set-name', distance: view.draft.preset === 'custom' ? 'set-km' : 'set-dist:' + view.draft.preset, target: 'set-target', days: 'set-days:0' }[first]);
+      const first = ['name', 'distance', 'raceDate', 'target', 'days', 'birthYear'].find(f => view.errors[f]);
+      focusKey({
+        name: 'set-name', distance: view.draft.preset === 'custom' ? 'set-km' : 'set-dist:' + view.draft.preset, raceDate: 'set-race-date',
+        target: 'set-target', days: 'set-days:0', birthYear: 'set-birth'
+      }[first]);
       return;
     }
-    const r = app.update(s => Store.setProfile(s, built.patch), { reason: 'profile', toast: app.t('store.notice.profileSaved'), undo: true });
+    // A changed goal (or running days) with an active plan: ask whether to build a new plan first.
+    // Either answer saves the profile; "Ponechat plán" keeps the plan, which then shows "Plán je pro předchozí cíl".
+    const ask = app.dialogs.has(PLAN_DIALOG) ? regenQuestion(app.state(), built.patch) : null;
+    let regenerate = false;
+    if (ask) {
+      view.confirming = true;
+      try {
+        regenerate = await app.confirm({ title: t('regen.' + ask + '.title'), body: t('regen.' + ask + '.body'), confirmLabel: t('regen.confirm'), cancelLabel: t('regen.keep') });
+      } finally { view.confirming = false; }
+      if (!view.handle || !view.draft) return;
+    }
+    const r = app.update(s => Store.setProfile(s, built.patch, { today }), { reason: 'profile', toast: app.t('store.notice.profileSaved'), undo: true });
     if (!r.ok) {
       const errors = {};
       (r.errors || []).forEach(code => { errors[STORE_FIELD[code] || 'name'] = code; });
@@ -1555,6 +2079,7 @@
     render();
     const hd = view.handle;
     if (hd) { const me = hd.el.querySelector('.set-me'); if (me) motion.flash(me); }
+    if (regenerate) setTimeout(() => openPlanSetup('regenerate'), 230);
   }
 
   function discardProfile() {
@@ -1562,6 +2087,182 @@
     view.errors = {};
     render();
     focusKey(view.phone ? 'set-name' : 'set-tab:profile');
+  }
+
+  // ================================================================ Plán a zdraví
+  function openPlanSetup(reason) {
+    if (!app.dialogs.has(PLAN_DIALOG)) return null;
+    return app.dialogs.open(PLAN_DIALOG, { reason });
+  }
+
+  /** Closes Settings, then navigates (the page is not inert behind a closing dialog). */
+  function closeAndGo(page, params) {
+    const hd = view.handle;
+    if (hd) hd.close();
+    setTimeout(() => app.navigate(page, params ? { params } : undefined), 230);
+  }
+
+  function weekdays(list) { return (list || []).slice().sort((a, b) => a - b).map(i => I18n.t('common.weekdayShort.' + i)).join(', '); }
+
+  /** 'Půlmaraton · 11. 4. 2027' / 'Kondice' for a stored plan goal. */
+  function planGoalText(info) {
+    const name = t('training.goal.' + (info.goalKey || 'fitness'));
+    return info.raceDate ? t('profile.goalRace', { goal: name, date: fmt.date(info.raceDate, 'dayMonthYear') }) : name;
+  }
+
+  function trainingSection() {
+    const s = app.state(), dv = app.derived(), today = app.today();
+    const info = planInfo(s, dv, today);
+    const groups = [planGroup(s, info)];
+    if (typeof Store.setIntake === 'function') groups.push(hoursGroup(s));
+    if (s.training && typeof s.training === 'object') groups.push(screeningGroup(s, info, today));
+    const hr = hrInfo(dv.runs, today, s.profile);
+    if (hr) groups.push(hrGroup(hr, dv.runs));
+    if (dv && Object.prototype.hasOwnProperty.call(dv, 'accuracy') && app.pages.get && app.pages.get('progress')) groups.push(accuracyGroup());
+    return h('div.set-groups', { class: view.enter ? 'stagger' : null }, groups);
+  }
+
+  const PLAN_CHIP = { none: [null, null], awaitingTest: ['accent', 'clock'], active: ['good', 'check'], finished: ['cool', 'flag'], error: ['danger', 'warning'] };
+
+  function planGroup(s, info) {
+    const setup = app.dialogs.has(PLAN_DIALOG);
+    const [kind, iconName] = PLAN_CHIP[info.key] || PLAN_CHIP.none;
+    const end = chip(kind, t('training.plan.status.' + info.key), iconName);
+    const body = [];
+    const historyNote = info.history ? note('list', t('training.plan.history', { n: info.history }), 'set-note-faint') : null;
+    if (info.key === 'none') {
+      body.push(h('p.set-text', h('b', t('training.plan.none') + ' '), t('training.plan.noneText')));
+      if (setup) body.push(h('div.btn-row.set-actions', button('btn-primary', t('training.plan.create'), { key: 'set-plan-create', icon: 'plus', onClick: () => openPlanSetup('settings') })));
+      if (historyNote) body.push(historyNote);
+      return group({ id: 'plan', icon: 'plan', title: t('training.plan.title'), end, body });
+    }
+    const plan = activePlan(s);
+    const dates = info.fitness
+      ? t('training.plan.rolling', { from: fmt.date(info.start, 'dayMonthYear') })
+      : t('training.plan.range', { from: fmt.date(info.start, 'dayMonthYear'), to: fmt.date(info.end, 'dayMonthYear') });
+    const week = info.week === null ? t('training.plan.startsOn', { date: fmt.date(info.start, 'dayMonth') })
+      : info.total ? t('training.plan.weekOf', { n: info.week, total: info.total }) : fmt.number(info.week);
+    body.push(h('dl.set-facts.set-plan-facts',
+      h('div', h('dt', t('training.plan.goal')), h('dd', planGoalText(info))),
+      h('div', h('dt', t('training.plan.dates')), h('dd', fmt.typo(dates))),
+      h('div', h('dt', t('training.plan.week')), h('dd', week))));
+    if (info.key === 'error') body.push(callout('danger', null, t('training.plan.error')));
+    const goalOff = planGoalDiffers(plan, s.profile), daysOff = !goalOff && planDaysDiffer(plan, s.profile);
+    if (goalOff) body.push(note('warning', t('training.plan.previousGoal', { goal: planGoalText(info) }), 'set-note-warn'));
+    if (daysOff) body.push(note('warning', t('training.plan.previousDays', { days: weekdays(plan.inputs.days) }), 'set-note-warn'));
+    const actions = [];
+    if (setup) actions.push(button(goalOff || daysOff || info.key === 'error' || info.key === 'finished' ? 'btn-primary' : 'btn-secondary', t('training.plan.recreate'), { key: 'set-plan-new', icon: 'refresh', onClick: () => openPlanSetup('regenerate') }));
+    if (app.pages.get && app.pages.get('plan')) actions.push(button('btn-ghost', t('training.plan.open'), { key: 'set-plan-open', iconEnd: 'arrow-right', onClick: () => closeAndGo('plan') }));
+    if (typeof Store.archivePlan === 'function') actions.push(button('btn-danger', t('training.plan.end'), { key: 'set-plan-end', icon: 'x', onClick: endPlan }));
+    if (actions.length) body.push(h('div.btn-row.set-actions', actions));
+    if (historyNote) body.push(historyNote);
+    return group({ id: 'plan', icon: 'plan', title: t('training.plan.title'), sub: planGoalText(info), end, body });
+  }
+
+  async function endPlan() {
+    const ok = await app.confirm({ title: t('training.plan.endTitle'), body: t('training.plan.endBody'), confirmLabel: t('training.plan.end'), danger: true });
+    if (!ok) return;
+    const r = app.update(s => Store.archivePlan(s, { today: app.today(), attempted: attemptedNow() }), { reason: 'plan-archive', toast: t('training.plan.ended'), undo: true });
+    if (r.ok) focusKey(app.dialogs.has(PLAN_DIALOG) ? 'set-plan-create' : 'set-tab:training');
+  }
+
+  function hoursGroup(s) {
+    const plan = activePlan(s);
+    const intake = (s.training && s.training.intake) || {};
+    const value = (plan && plan.inputs && plan.inputs.weeklyHours) || intake.weeklyHours || null;
+    const seg = app.components.create('segmented', {
+      label: t('training.hours.question'), key: 'set-hours', value,
+      options: WEEKLY_HOURS.map(k => ({ value: k, label: t('training.hours.' + k) })),
+      onChange: setHours
+    });
+    const rows = [row({ icon: 'clock', title: t('training.hours.question'), sub: plan ? t('training.hours.sub') + ' ' + t('training.hours.planNote') : t('training.hours.sub'), control: seg })];
+    if (plan && plan.inputs && value === '5to8') {
+      const sw = app.components.create('switch', { checked: !!plan.inputs.singles, key: 'set-singles', label: t('training.hours.singles'), onChange: setSingles });
+      if (sw.lastChild) sw.lastChild.classList.add('sr-only');
+      rows.push(row({ icon: 'gauge', title: t('training.hours.singles'), sub: t('training.hours.singlesSub'), control: sw }));
+    }
+    return h('section.set-group.set-rows.set-hours', { 'aria-label': t('training.hours.title'), dataset: { group: 'hours' } }, rows);
+  }
+
+  function setHours(v) {
+    const r = app.update(s => hoursUpdate(s, v, app.today()), { reason: 'training', toast: t('training.hours.saved'), undo: true });
+    if (!r.ok) { app.toast(errText((r.errors || [])[0] || 'intake-invalid'), { kind: 'error' }); render(); }
+  }
+  function setSingles(on) {
+    const r = app.update(s => singlesUpdate(s, on, app.today()), { reason: 'training', toast: t(on ? 'training.hours.singlesOn' : 'training.hours.singlesOff'), undo: true });
+    if (!r.ok) render();
+  }
+
+  const SCREENING_CHIP = { none: [null, null], cleared: ['good', 'check'], notCleared: ['danger', 'warning'], expired: ['warn', 'clock'] };
+
+  function screeningGroup(s, info, today) {
+    const st = screeningStatus(s.training && s.training.safety, today);
+    const [kind, iconName] = SCREENING_CHIP[st.key];
+    const end = chip(kind, t('training.screening.status.' + st.key), iconName);
+    const body = [];
+    if (st.key === 'none') body.push(h('p.set-text', t('training.screening.none')));
+    else if (st.key === 'cleared') body.push(callout('good', null, t('training.screening.cleared', { date: fmt.date(st.at, 'dayMonthYear'), until: fmt.date(st.last, 'dayMonthYear') })));
+    else if (st.key === 'expired') body.push(callout('warn', null, t('training.screening.expired')));
+    else {
+      body.push(callout('danger', null, t('training.screening.doctor')));
+      body.push(note('check', t('training.screening.answered', { date: fmt.date(st.at, 'dayMonthYear') }), 'set-note-faint'));
+    }
+    // the plan was built with other answers: offer a new plan
+    const plan = activePlan(s);
+    const setup = app.dialogs.has(PLAN_DIALOG);
+    if (plan && setup) {
+      const weekStart = Format.addDays(today, -6);
+      const allOutAhead = (plan.test && plan.test.kind === 'timeTrial' && info.key === 'awaitingTest') ||
+        (Array.isArray(plan.weeks) && plan.weeks.some(w => w && w.tuneUp && w.start >= weekStart));
+      const runnerTalkTest = plan.test && plan.test.kind === 'talkTest' && info.key === 'awaitingTest' && plan.inputs && plan.inputs.level === 'runner';
+      if (st.key !== 'cleared' && allOutAhead) body.push(note('warning', t('training.screening.planTest'), 'set-note-warn'));
+      else if (st.key === 'cleared' && runnerTalkTest) body.push(note('info', t('training.screening.planCleared'), 'set-note-faint'));
+    }
+    // the questions themselves live in plan setup (reason 'screening': the health step only, docs/plan-engine.md §8)
+    if (setup) {
+      body.push(h('div.btn-row.set-actions', button(st.key === 'none' || st.key === 'expired' ? 'btn-primary' : 'btn-secondary',
+        t(st.key === 'none' ? 'training.screening.start' : 'training.screening.again'), { key: 'set-scr-open', icon: 'checklist', onClick: () => openPlanSetup('screening') })));
+    }
+    return group({ id: 'screening', icon: 'heart', title: t('training.screening.title'), sub: t('training.screening.sub'), end, body });
+  }
+
+  function runLabel(runs, id) {
+    const run = (runs || []).find(r => r && r.id === id);
+    if (!run) return null;
+    return t('training.hr.run', { distance: fmt.kmUnit(run.distance, { trim: true }), date: fmt.date(run.date, 'dayMonthYear') });
+  }
+  function openRun(id) {
+    if (app.dialogs.has('runDetail')) app.dialogs.open('runDetail', { runId: id });
+    else app.dialogs.open('run', { mode: 'edit', runId: id });
+  }
+
+  function hrGroup(hr, runs) {
+    const bpm = n => h('span.set-hr-n.num', t('training.hr.bpm', { n: Math.round(n) }));
+    const link = (id, key) => (id && runLabel(runs, id) ? h('button.btn-link.set-ext.set-hr-link', { type: 'button', dataset: { key }, onClick: () => openRun(id) }, h('span', t('training.hr.openRun')), icon('arrow-right', 14)) : null);
+    const rows = [];
+    const m = hr.max;
+    if (m && isNum(m.bpm)) {
+      const sub = m.source === 'observed' ? t('training.hr.observed', { run: runLabel(runs, m.runId) || Format.EMPTY }) : t('training.hr.tanaka', { n: isNum(m.plusMinus) ? m.plusMinus : 11 });
+      rows.push(row({ icon: 'heart', title: t('training.hr.max'), sub, control: h('div.set-hr-v', bpm(m.bpm), m.source === 'observed' ? link(m.runId, 'set-hr-max-run') : null) }));
+    } else {
+      rows.push(row({ icon: 'heart', title: t('training.hr.max'), sub: t('training.hr.maxNone'),
+        control: button('btn-secondary', t('training.hr.addBirthYear'), { key: 'set-hr-birth', onClick: () => { select('profile'); setTimeout(() => focusKey('set-birth'), 60); } }) }));
+    }
+    const l = hr.lthr;
+    if (l && isNum(l.bpm)) {
+      rows.push(row({ icon: 'gauge', title: t('training.hr.lthr'), sub: t('training.hr.lthrFrom', { run: runLabel(runs, l.source) || Format.EMPTY }), control: h('div.set-hr-v', bpm(l.bpm), link(l.source, 'set-hr-lthr-run')) }));
+    } else {
+      rows.push(row({ icon: 'gauge', title: t('training.hr.lthr'), sub: t('training.hr.lthrNone') }));
+    }
+    return h('div.set-hr-wrap',
+      h('section.set-group.set-rows.set-hr', { 'aria-label': t('training.hr.title'), dataset: { group: 'hr' } }, rows),
+      note('info', t('training.hr.note'), 'set-note-faint set-under'));
+  }
+
+  function accuracyGroup() {
+    return h('section.set-group.set-rows.set-accuracy', { 'aria-label': t('training.accuracy.title'), dataset: { group: 'accuracy' } },
+      row({ icon: 'chart', title: t('training.accuracy.title'), sub: t('training.accuracy.sub'),
+        control: button('btn-secondary', t('training.accuracy.open'), { key: 'set-accuracy', iconEnd: 'arrow-right', onClick: () => closeAndGo('progress', { focus: 'accuracy' }) }) }));
   }
 
   // ================================================================ Vzhled a jazyk
@@ -1934,8 +2635,8 @@
   // ================================================================ Data a zálohy
   function dataSection() {
     const s = app.state();
-    const counts = [[s.runHistory.length, 'data.runsLabel'], [s.recoveryLogs.length, 'data.recoveryLabel'], [(s.plannedWorkouts || []).length, 'data.plannedLabel']];
-    const board = h('div.set-counts', counts.map(([n, k]) => h('div.set-count', h('span.set-count-n.num', { dataset: { n: String(n) } }, fmt.number(n)), h('span.set-count-l', t(k, { n })))));
+    const counts = dataCounts(s).map(c => [c.n, c.label]);
+    const board = h('div.set-counts', { dataset: { n: String(counts.length) } }, counts.map(([n, k]) => h('div.set-count', h('span.set-count-n.num', { dataset: { n: String(n) } }, fmt.number(n)), h('span.set-count-l', t(k, { n })))));
     const fileInput = h('input.set-file', {
       type: 'file', accept: '.json,application/json', tabindex: '-1', 'aria-hidden': 'true',
       onChange: ev => { const file = ev.target.files && ev.target.files[0]; ev.target.value = ''; if (file) readFile(file); }
@@ -1945,7 +2646,7 @@
       button('btn-secondary', t('data.import'), { key: 'set-import', icon: 'upload', busy: view.reading, onClick: () => fileInput.click() }),
       fileInput);
     return h('div.set-groups', { class: view.enter ? 'stagger' : null },
-      group({ id: 'device', icon: 'database', title: t('data.deviceTitle'), sub: t('data.deviceSub'), body: [board, actions, note('file', t('data.fileHint'), 'set-note-faint'), importPanel()] }),
+      group({ id: 'device', icon: 'database', title: t('data.deviceTitle'), sub: t('data.deviceSub'), body: [board, actions, note('file', t('data.fileHint'), 'set-note-faint'), note('info', t('data.versionHint'), 'set-note-faint'), importPanel()] }),
       autoGroup(),
       dangerGroup());
   }
@@ -2014,7 +2715,7 @@
     const meta = [when, s.appVersion ? t('data.preview.version', { version: s.appVersion }) : null, im.name].filter(Boolean);
     const stat = (label, n, sub, cls) => h('div', { class: ['set-istat', cls] }, h('span.set-istat-l', label), h('span.set-istat-n.num', fmt.number(n)), sub ? h('span.set-istat-s', sub) : null);
     const profile = s.profile ? h('div.set-istat.set-istat-profile', h('span.set-istat-l', t('data.preview.profile')),
-      h('span.set-istat-p', s.profile.name || app.t('ui.profile.anonymous')), h('span.set-istat-s', fmt.goal(s.profile))) : null;
+      h('span.set-istat-p', s.profile.name || app.t('ui.profile.anonymous')), h('span.set-istat-s', goalLabel(s.profile))) : null;
     const range = s.firstDate && s.lastDate ? fmt.typo(fmt.date(s.firstDate, 'dayMonth') + ' – ' + fmt.date(s.lastDate, 'dayMonthYear')) : null;
     return h('div', { class: ['set-import', appear('import')], role: 'region', 'aria-labelledby': 'set-import-t' },
       h('div.set-import-head', h('p.eyebrow#set-import-t', t('data.preview.eyebrow')), h('p.set-import-meta', meta.join(' · '))),
@@ -2024,6 +2725,9 @@
         stat(t('data.preview.planned'), s.planned),
         profile),
       range ? h('p.set-text.set-text-faint', range) : null,
+      s.plan ? note('plan', fmt.typo(t('data.preview.plan') + ': ' + t('data.preview.planWeeks', { n: s.plan.weeks }) +
+        (s.plan.goal ? ' · ' + t('training.goal.' + (goalKeyOf(s.plan.goal.type === 'fitness' ? null : s.plan.goal.meters) || 'fitness')) : '')), 'set-note-faint') : null,
+      s.plan && s.currentPlan ? note('info', t('data.preview.planKeep'), 'set-note-faint') : null,
       s.nutrition ? note('check', t('data.preview.nutrition'), 'set-note-faint') : null,
       s.warnings ? note('warning', t('data.preview.warnings', { n: s.warnings }), 'set-note-warn') : null,
       h('div.set-choices',
@@ -2246,11 +2950,14 @@
     }
     const r = updateWithNutrition(wipeState(prev), null, { reason: 'reset' });
     if (!r.ok) { w.busy = false; render(); return; }
+    // raw copies of older data next to the state hold runs and health answers too
+    let copies = {};
+    try { copies = Store.takeRawCopies(root.localStorage); } catch (e) { copies = {}; }
     view.importing = null;
     view.draft = draftFromProfile(app.state().profile);
     view.errors = {};
     Object.assign(w, { open: false, text: '', busy: false, done: true });
-    app.toast(t('data.danger.done'), { kind: 'success', action: { label: app.t('ui.toast.undo'), run: () => undoTo(prev, prevNutrition) } });
+    app.toast(t('data.danger.done'), { kind: 'success', action: { label: app.t('ui.toast.undo'), run: () => { try { Store.putRawCopies(root.localStorage, copies); } catch (e) { /* storage blocked */ } undoTo(prev, prevNutrition); } } });
     render();
     focusKey('set-wipe-restart');
   }
@@ -2513,7 +3220,9 @@
 
   UI.settings = {
     SECTIONS, STORE_SECTIONS, GOAL_PRESETS, INTERVALS_SECRET, STRAVA_CLIENT_ID, PRIVACY_URL, MESSAGES, HEALTH_AUTO_MS,
+    SCREENING_IDS, SCREENING_VERSION, WEEKLY_HOURS, GOAL_METERS, PLAN_DIALOG,
     sectionsFor, connectionsFor, healthKey, healthToast, importHealth, sectionOf, parseTarget, parseKm, presetOf, draftFromProfile, draftKey, profilePatch, goalPace, goalPreview,
+    draftKm, dataCounts, isDateKey, goalMetersOf, goalKeyOf, planGoalDiffers, planDaysDiffer, activePlan, regenQuestion, screeningStatus, planInfo, hrInfo, hoursUpdate, singlesUpdate, goalLabel,
     isReauthError, backupFileName, confirmWord, confirmMatches, maskKey, athleteName, wipeState, importSummary, updateView
   };
 })(globalThis);

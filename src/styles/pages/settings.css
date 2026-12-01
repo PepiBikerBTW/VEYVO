@@ -165,6 +165,11 @@ dialog.set-dlg .dlg-panel {
 .set-gp-num.is-empty { color: var(--text-faint); }
 .set-gp.is-gap .set-gp-v { color: var(--accent-text); }
 .set-gp.is-reached .set-gp-v { color: var(--good); }
+.set-race-date { width: 190px; flex: none; }
+.set-birth { width: 120px; }
+.set-fitness-hint { padding: 10px 12px; background: var(--surface-2); border: 1px solid var(--line-soft); border-radius: var(--r-md); }
+:root[data-theme="light"] .set-fitness-hint { background: var(--bg); }
+.set-fitness-hint > .ic { color: var(--accent-text); }
 .set-days-sum { font-size: 13px; color: var(--text-muted); }
 .set-block .day-toggle { text-align: center; }
 .set-days-sum b { font-weight: 600; color: var(--text); }
@@ -243,6 +248,13 @@ dialog.set-dlg .dlg-panel {
 .set-path .ic { color: var(--text-faint); }
 .set-foot-notes { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; }
 
+/* ================================================================ plan and health */
+.set-plan-facts dd { font-variant-numeric: tabular-nums; }
+.set-hr-wrap { display: flex; flex-direction: column; gap: 8px; }
+.set-hr-v { display: flex; flex-direction: column; align-items: flex-end; gap: 4px; }
+.set-hr-n { font: 600 22px/1 var(--font-num); color: var(--text); white-space: nowrap; }
+.set-hr-link { font-size: 12.5px; }
+
 /* ================================================================ data */
 .set-counts {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -253,6 +265,9 @@ dialog.set-dlg .dlg-panel {
 :root[data-theme="light"] .set-counts { background: var(--bg); }
 .set-count { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 12px 16px 13px; }
 .set-count + .set-count { border-left: 1px solid var(--line-soft); }
+/* v3: plan weeks and predictions join the board when there are any */
+.set-counts[data-n="4"] { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+.set-counts[data-n="5"] { grid-template-columns: repeat(5, minmax(0, 1fr)); }
 .set-count-n { font: 600 34px/1 var(--font-num); color: var(--text); }
 .set-count-l { min-width: 0; font-size: 12.5px; line-height: 1.3; color: var(--text-faint); }
 
@@ -437,6 +452,9 @@ dialog.set-dlg .dlg-panel {
   .set-name, .set-secret-wrap { max-width: none; }
   .set-km { width: 132px; }
   .set-km .input { height: 44px; }
+  /* six goal options (5 / 10 / 21,1 / 42,2 / Kondice / Vlastní) do not fit one row on a phone */
+  .set-dist-row .segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
+  .set-dist-row .segmented > button { justify-content: center; padding: 0 6px; }
   .set-block { padding: 14px; }
   .set-target-row { flex-direction: column; align-items: stretch; gap: 6px; }
   .set-target { width: 100%; }
@@ -455,6 +473,12 @@ dialog.set-dlg .dlg-panel {
   .set-savebar { bottom: calc(10px + var(--safe-bottom)); min-height: 60px; }
   .set-savebar-actions .btn { padding: 0 14px; }
   .set-count { padding: 10px 12px 11px; }
+  .set-counts[data-n="4"], .set-counts[data-n="5"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .set-counts[data-n="4"] .set-count:nth-child(n+4), .set-counts[data-n="5"] .set-count:nth-child(n+4) { border-top: 1px solid var(--line-soft); }
+  .set-counts[data-n="4"] .set-count:nth-child(4), .set-counts[data-n="5"] .set-count:nth-child(4) { border-left: 0; }
+  .set-race-date, .set-birth { width: 100%; }
+  .set-hr-v { align-items: flex-start; }
+  .set-hr-link { min-height: 44px; }
   .set-count-n { font-size: 30px; }
   .set-istats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .set-istat-profile { grid-column: 1 / -1; border-left: 0 !important; border-top: 1px solid var(--line-soft); }
@@ -469,10 +493,8 @@ dialog.set-dlg .dlg-panel {
 }
 
 /* ---------------------------------------------------------------- narrow phones (360 px)
-   Seven 44 px day toggles and five goal presets do not fit one row: wrap them into a grid. */
+   Seven 44 px day toggles do not fit one row: wrap them into a grid. */
 @media (max-width: 400px) {
   .set-block .day-toggles { display: grid; grid-template-columns: repeat(4, minmax(44px, 1fr)); gap: 6px; }
   .set-block .day-toggle { width: auto; }
-  .set-dist-row .segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; overflow: visible; }
-  .set-dist-row .segmented > button { justify-content: center; padding: 0 6px; }
 }

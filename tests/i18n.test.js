@@ -415,3 +415,103 @@ test('module is a classic script loadable in a browser after format.js', () => {
   assert.equal(VeyvoFormat.getLocale(), 'en');
   assert.equal(VeyvoI18n.t('common.count.runs', { n: 2 }), '2 runs');
 });
+
+test('pluralKeys: plural objects only, per namespace', () => {
+  const ns = uniqueNs();
+  I18n.register(ns, { cs: { p: { one: '{n} běh', few: '{n} běhy', many: '{n} běhu', other: '{n} běhů' }, s: '{n} km' }, en: { p: { one: '{n} run', other: '{n} runs' }, s: '{n} km' } });
+  assert.deepEqual(I18n.pluralKeys(ns), [ns + '.p']);
+  assert.ok(I18n.pluralKeys().includes('common.count.runs'));
+});
+
+// ---------------------------------------------------------------- whole-app audits (0.6, WP-E)
+// Every module that registers texts, loaded the way the page does (core globals, then the UI files),
+// then: both languages complete, English free of Czech, no banned words, plural entries listed in
+// plural-keys.txt with their Czech forms, plan session names <= 40 characters at their largest.
+
+function loadApp() {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const root = path.join(__dirname, '..');
+  const core = [['VeyvoFormat', 'core/format.js'], ['VeyvoI18n', 'core/i18n.js'], ['VeyvoRuns', 'core/runs-model.js'], ['VeyvoStore', 'core/store.js'],
+    ['VeyvoWorkouts', 'core/workouts.js'], ['VeyvoFitness', 'core/fitness.js'], ['VeyvoPlanner', 'core/planner.js'], ['VeyvoFit', 'core/export/fit.js'],
+    ['VeyvoApple', 'core/export/apple.js'], ['VeyvoZwo', 'core/export/zwo.js'], ['VeyvoIntervals', 'core/export/intervals.js'],
+    ['VeyvoTraining', 'training-context.js'], ['VeyvoNutrition', 'nutrition-context.js'], ['VeyvoPlatform', 'platform.js']];
+  for (const [name, file] of core) globalThis[name] = require(path.join(root, 'src', file));
+  globalThis.VeyvoPlatform.registerMessages(globalThis.VeyvoI18n);
+  // the UI files in index.html order (boot.js starts the app and is left out)
+  const html = fs.readFileSync(path.join(root, 'src', 'index.html'), 'utf8');
+  const ui = [...html.matchAll(/<script src="(ui\/[^"]+)"><\/script>/g)].map(m => m[1]).filter(f => f !== 'ui/boot.js');
+  for (const file of ui) require(path.join(root, 'src', file));
+  return { root, ui };
+}
+
+const APP_NAMESPACES = ['charts', 'common', 'home', 'intervals', 'nutrition', 'onboarding', 'plan', 'planSetup', 'planner', 'platform', 'progress',
+  'recovery', 'run', 'settings', 'store', 'ui', 'workout', 'workouts'];
+const CLEAN = { missing: { cs: [], en: [] }, incompletePlurals: [], placeholderMismatch: [] };
+
+test('whole app: every namespace is complete in cs and en with the same placeholders', () => {
+  const { ui } = loadApp();
+  assert.ok(ui.includes('ui/plan-setup.js') && ui.includes('ui/plan.js'), 'the 0.6 UI files are loaded');
+  assert.equal(I18n, globalThis.VeyvoI18n, 'one VeyvoI18n instance');
+  const namespaces = Array.from(new Set(I18n.keys().map(k => k.split('.')[0]))).filter(ns => !/^test\d+$/.test(ns)).sort();
+  assert.deepEqual(namespaces, APP_NAMESPACES);
+  for (const ns of APP_NAMESPACES) assert.deepEqual(I18n.audit(ns), CLEAN, ns);
+});
+
+test('whole app: English texts contain no Czech, no text uses the banned words', () => {
+  loadApp();
+  // the language switcher names Czech in Czech
+  const ALLOWED = new Set(['common.language.cs']);
+  const CZECH = /[ěščřžůťďňáíéýúĚŠČŘŽŮŤĎŇÁÍÉÝÚ]/;
+  const BANNED = /výběh|indiánsk|VDOT/i;
+  const czechInEnglish = [], banned = [];
+  for (const ns of APP_NAMESPACES) {
+    for (const key of I18n.keys(ns)) {
+      for (const n of [1, 2, 5]) {
+        const en = I18n.t(key, { n }, 'en');
+        if (!ALLOWED.has(key) && CZECH.test(en)) czechInEnglish.push(key + ': ' + en);
+        for (const locale of ['cs', 'en']) {
+          const text = I18n.t(key, { n }, locale);
+          if (BANNED.test(text)) banned.push(locale + ' ' + key + ': ' + text);
+        }
+      }
+    }
+  }
+  assert.deepEqual([...new Set(czechInEnglish)], []);
+  assert.deepEqual([...new Set(banned)], []);
+});
+
+test('whole app: plural-keys.txt lists every plural entry with its Czech forms (n = 1 / n = 5)', () => {
+  const { root } = loadApp();
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const listed = fs.readFileSync(path.join(root, 'plural-keys.txt'), 'utf8').split('\n')
+    .filter(line => line.trim() && !line.startsWith('#'))
+    .map(line => { const m = /^(\S+) :: (.*)$/.exec(line); assert.ok(m, 'line format "key :: one / five": ' + line); return [m[1], m[2]]; });
+  const actual = APP_NAMESPACES.flatMap(ns => I18n.pluralKeys(ns))
+    .map(key => [key, I18n.t(key, { n: 1 }, 'cs') + ' / ' + I18n.t(key, { n: 5 }, 'cs')]);
+  assert.deepEqual(listed.map(x => x[0]), listed.map(x => x[0]).slice().sort(), 'sorted');
+  assert.deepEqual(listed, actual, 'plural-keys.txt matches the registered plural entries');
+  // the 0.6 plurals the plan engine added
+  for (const key of ['planner.count.strides', 'planner.count.weeks', 'planner.desc.strides', 'plan.header.weeksLeft', 'settings.data.planWeeksLabel',
+    'settings.data.predictionsLabel', 'settings.data.preview.planWeeks', 'settings.training.plan.history']) {
+    assert.ok(listed.some(x => x[0] === key), key);
+  }
+  assert.equal(I18n.t('planner.count.strides', { n: 4 }, 'cs'), '4 rovinky');
+  assert.equal(I18n.t('plan.header.weeksLeft', { n: 19 }, 'cs'), 'za 19 týdnů');
+  assert.equal(I18n.t('plan.header.weeksLeft', { n: 2 }, 'en'), 'in 2 weeks');
+});
+
+test('whole app: plan session names fit a watch (<= 40 characters) with their largest parameters', () => {
+  loadApp();
+  const BIG = { km: 32.5, min: 120, reps: 12, m: 1000, run: '90 s–3 min', walk: '90 s–2,5 min', duration: '3 h 30 min', distance: '42,2 km', finish: 5 };
+  const names = I18n.keys('planner').filter(k => /^planner\.session\.[A-Za-z]+\.name/.test(k) && k.indexOf('planner.session.runWalk.') !== 0);
+  assert.ok(names.length >= 20);
+  for (const locale of ['cs', 'en']) {
+    for (const key of names) {
+      const text = I18n.t(key, BIG, locale);
+      assert.ok(Array.from(text).length <= 40, locale + ' ' + key + ': ' + text);
+      assert.doesNotMatch(text, /\{/, key);
+    }
+  }
+});

@@ -49,6 +49,18 @@ const OWNER_V2 = {
   ui: { lastSeenVersion: null }
 };
 
+/** The v3 (0.6) shape of a v2 state: every v2 value untouched plus the new defaults (docs/plan-engine.md §7). */
+function toV3(v2) {
+  const s = JSON.parse(JSON.stringify(v2));
+  s.schemaVersion = 3;
+  s.profile = Object.assign({}, s.profile, { goalType: 'race', raceDate: null, birthYear: null });
+  s.recoveryLogs = s.recoveryLogs.map(log => Object.assign({ readiness: null, ill: null, pain: null, restingHr: null }, log));
+  s.training = Store.DEFAULT_TRAINING();
+  return s;
+}
+/** The owner's state as v3 stores it (what migrating ownerLegacy() or OWNER_V2 gives). */
+const OWNER = toV3(OWNER_V2);
+
 function messyLegacy() {
   return {
     profile: { goalDistanceKm: '10', targetSeconds: '45:00', days: ['1', 3, 3, 6], name: '  Pepa  ' },
@@ -151,12 +163,18 @@ const count = (warnings, code) => warnings.filter(w => w.code === code).length;
 
 // ---------------------------------------------------------------- defaults
 
-test('DEFAULT_STATE is the v2 schema and a fresh copy every time', () => {
+test('DEFAULT_STATE is the v3 schema and a fresh copy every time', () => {
   const a = Store.DEFAULT_STATE();
   assert.deepEqual(a, {
-    schemaVersion: 2,
-    profile: { name: '', goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6], onboarded: false },
-    runHistory: [], recoveryLogs: [], legacyMilestones: [], ignoredStravaIds: [], ignoredHealthIds: [], plannedWorkouts: [], exportLog: [], theme: 'dark', language: 'cs',
+    schemaVersion: 3,
+    profile: { name: '', goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6], onboarded: false, goalType: 'race', raceDate: null, birthYear: null },
+    runHistory: [], recoveryLogs: [],
+    training: {
+      intake: { level: null, weeklyKm: null, longestKm: null, weeklyHours: null, injury: null, at: null },
+      safety: { screening: null, firstMarathonAdvice: null },
+      plan: null, history: [], fitness: [], dismissed: [], overrides: [], predictions: []
+    },
+    legacyMilestones: [], ignoredStravaIds: [], ignoredHealthIds: [], plannedWorkouts: [], exportLog: [], theme: 'dark', language: 'cs',
     strava: { connected: false, lastSync: null, lastError: null },
     intervals: { enabled: false, lastPush: null, lastError: null },
     health: { enabled: false, lastImport: null, lastError: null },
@@ -173,7 +191,7 @@ test('DEFAULT_STATE is the v2 schema and a fresh copy every time', () => {
 
 test("owner's legacy state migrates exactly, with no warnings", () => {
   const report = Store.migrateWithReport(deepFreeze(ownerLegacy()));
-  assert.deepEqual(report.state, OWNER_V2);
+  assert.deepEqual(report.state, OWNER);
   assert.deepEqual(report.warnings, []);
   assert.equal(report.fromVersion, 1);
   assert.equal(report.failed, false);
@@ -200,7 +218,7 @@ test('migrated owner data works with VeyvoRuns and VeyvoTraining', () => {
 test('messy legacy state: valid runs kept, every drop reported', () => {
   const report = Store.migrateWithReport(deepFreeze(messyLegacy()));
   const { state, warnings } = report;
-  assert.deepEqual(state.profile, { name: 'Pepa', goalDistanceKm: 10, targetSeconds: 2700, days: [1, 3, 6], onboarded: true });
+  assert.deepEqual(state.profile, { name: 'Pepa', goalDistanceKm: 10, targetSeconds: 2700, days: [1, 3, 6], onboarded: true, goalType: 'race', raceDate: null, birthYear: null });
   assert.deepEqual(state.runHistory.map(r => r.id), ['m-2', 'm-1732400000123', 'm-20261106-3000-1200', 'strava-77', 'm-2-2', 'm-9']);
 
   const [easy, long, generated, strava, renamed, test5k] = state.runHistory;
@@ -238,8 +256,8 @@ test('messy legacy state: valid runs kept, every drop reported', () => {
   assert.deepEqual(warnings.filter(w => w.code === 'milestone-dropped').map(w => w.reason), ['date-invalid', 'label-invalid', 'date-invalid']);
 
   assert.deepEqual(state.recoveryLogs, [
-    { date: '2026-11-01', sleepHours: 8, fatigue: 2, soreness: 0, note: 'later' },
-    { date: '2026-11-03', sleepHours: null, fatigue: 5, soreness: null, note: '' }
+    { date: '2026-11-01', sleepHours: 8, fatigue: 2, soreness: 0, note: 'later', readiness: null, ill: null, pain: null, restingHr: null },
+    { date: '2026-11-03', sleepHours: null, fatigue: 5, soreness: null, note: '', readiness: null, ill: null, pain: null, restingHr: null }
   ]);
   assert.equal(count(warnings, 'recovery-duplicate-date'), 1);
   assert.equal(count(warnings, 'recovery-field-invalid'), 3);
@@ -398,17 +416,18 @@ test('v2 state: unknown run/recovery/ui fields survive, unknown top-level keys a
 });
 
 test('a newer schema is read best-effort and reported', () => {
-  const report = Store.migrateWithReport({ schemaVersion: 3, profile: { name: 'Pepa' }, runHistory: [] });
-  assert.equal(report.fromVersion, 3);
-  assert.equal(report.state.schemaVersion, 2);
+  const report = Store.migrateWithReport({ schemaVersion: 4, profile: { name: 'Pepa' }, runHistory: [] });
+  assert.equal(report.fromVersion, 4);
+  assert.equal(report.state.schemaVersion, 3);
   assert.deepEqual(codes(report.warnings), ['schema-newer']);
   assert.equal(report.state.profile.name, 'Pepa');
 });
 
-test('migrate never throws on junk and returns a valid v2 state', () => {
+test('migrate never throws on junk and returns a valid v3 state', () => {
   for (const value of JUNK) {
     const report = Store.migrateWithReport(value);
-    assert.equal(report.state.schemaVersion, 2);
+    assert.equal(report.state.schemaVersion, 3);
+    assert.deepEqual(Object.keys(report.state.training).sort(), Object.keys(Store.DEFAULT_TRAINING()).sort());
     assert.ok(Array.isArray(report.state.runHistory));
     assert.ok(Array.isArray(report.state.profile.days));
     assert.doesNotThrow(() => JSON.stringify(report.state));
@@ -434,7 +453,7 @@ test('migration cannot pollute prototypes', () => {
 });
 
 test('migrate is idempotent and pure for every fixture', () => {
-  const fixtures = [ownerLegacy(), messyLegacy(), v2WithExtras(), OWNER_V2].concat(JUNK);
+  const fixtures = [ownerLegacy(), messyLegacy(), v2WithExtras(), OWNER_V2, OWNER].concat(JUNK);
   for (const fixture of fixtures) {
     const before = typeof fixture === 'object' && fixture !== null && !(fixture instanceof Map) ? JSON.stringify(fixture) : null;
     const once = Store.migrate(fixture);
@@ -460,7 +479,7 @@ test('load: empty storage gives defaults; legacy data is migrated with a one-tim
   const raw = JSON.stringify(ownerLegacy());
   const storage = memoryStorage({ 'veyvo-state': raw });
   const first = Store.load(storage, { now: '2026-11-27T10:00:00' });
-  assert.deepEqual(first.state, OWNER_V2);
+  assert.deepEqual(first.state, OWNER);
   assert.equal(first.fromVersion, 1);
   assert.equal(first.backupKey, 'veyvo-state-backup-v1');
   assert.equal(storage.map.get('veyvo-state-backup-v1'), raw);
@@ -469,17 +488,19 @@ test('load: empty storage gives defaults; legacy data is migrated with a one-tim
 
   assert.deepEqual(Store.save(storage, first.state), { ok: true, bytes: storage.map.get('veyvo-state').length });
   const second = Store.load(storage);
-  assert.deepEqual(second.state, OWNER_V2);
-  assert.equal(second.fromVersion, 2);
+  assert.deepEqual(second.state, OWNER);
+  assert.equal(second.fromVersion, 3);
   assert.equal(second.backupKey, null);
   assert.equal(second.needsSave, false);
   assert.deepEqual(second.warnings, []);
 
-  // An existing backup is never overwritten by a later legacy load.
-  storage.map.set('veyvo-state', JSON.stringify({ runHistory: [] }));
+  // An existing backup is never overwritten by a later legacy load: a different one is the second copy.
+  const later = JSON.stringify({ runHistory: [] });
+  storage.map.set('veyvo-state', later);
   const third = Store.load(storage);
-  assert.equal(third.backupKey, 'veyvo-state-backup-v1');
+  assert.equal(third.backupKey, 'veyvo-state-backup-v1-2');
   assert.equal(storage.map.get('veyvo-state-backup-v1'), raw);
+  assert.equal(storage.map.get('veyvo-state-backup-v1-2'), later);
 });
 
 test('load: corrupt JSON is copied to a timestamped key and defaults are returned', () => {
@@ -524,18 +545,19 @@ test('load: unreadable storage, failed copies, BOM and custom keys', () => {
   assert.deepEqual(codes(copyFailed.warnings), ['state-corrupt', 'corrupt-copy-failed']);
 
   const noBackup = Store.load(memoryStorage({ 'veyvo-state': JSON.stringify(ownerLegacy()) }, { failSet: key => key.startsWith('veyvo-state-backup') }));
-  assert.deepEqual(noBackup.state, OWNER_V2);
+  assert.deepEqual(noBackup.state, OWNER);
   assert.deepEqual(codes(noBackup.warnings), ['migration-backup-failed']);
   assert.equal(noBackup.backupKey, null);
 
   const bom = Store.load(memoryStorage({ 'veyvo-state': '﻿' + JSON.stringify(OWNER_V2) }));
   assert.equal(bom.recoveredFromCorruption, false);
-  assert.deepEqual(bom.state, OWNER_V2);
+  assert.deepEqual(bom.state, OWNER);
 
   const custom = memoryStorage({ other: JSON.stringify(OWNER_V2) });
-  assert.deepEqual(Store.load(custom, { key: 'other' }).state, OWNER_V2);
-  assert.equal(Store.save(custom, OWNER_V2, { key: 'other2' }).ok, true);
-  assert.equal(custom.map.get('other2'), JSON.stringify(OWNER_V2));
+  assert.deepEqual(Store.load(custom, { key: 'other' }).state, OWNER);
+  assert.equal(Store.save(custom, OWNER, { key: 'other2' }).ok, true);
+  assert.equal(custom.map.get('other2'), JSON.stringify(OWNER));
+  assert.deepEqual(Store.save(custom, OWNER_V2, { key: 'other3' }), { ok: false, error: 'state-invalid' }, 'a v2 state is migrated before it is written');
 });
 
 test('load: broken runs inside valid JSON are reported, not treated as corruption', () => {
@@ -557,7 +579,7 @@ test('save: writes JSON, never throws, reports storage errors', () => {
   assert.deepEqual(Store.save(memoryStorage({}, { failSet: () => true }), state), { ok: false, error: 'storage-write-failed' });
   assert.deepEqual(Store.save(null, state), { ok: false, error: 'storage-write-failed' });
   assert.deepEqual(Store.save(storage, null), { ok: false, error: 'state-invalid' });
-  assert.deepEqual(Store.save(storage, ownerLegacy()), { ok: false, error: 'state-invalid' }, 'only v2 states are written');
+  assert.deepEqual(Store.save(storage, ownerLegacy()), { ok: false, error: 'state-invalid' }, 'only v3 states are written');
   const cyclic = Store.DEFAULT_STATE();
   cyclic.ui.self = cyclic;
   assert.deepEqual(Store.save(storage, cyclic), { ok: false, error: 'serialize-failed' });
@@ -569,7 +591,7 @@ test('exportBackup -> parseBackup round trip', () => {
   const state = Store.migrate(ownerLegacy());
   const nutrition = JSON.stringify({ distance: '10', timing: 'meal', checked: ['water'] });
   const text = Store.exportBackup(deepFreeze(state), nutrition, { appVersion: '0.4.0', exportedAt: '2026-11-27T10:00:00.000Z' });
-  assert.ok(text.startsWith('{\n  "app": "VEYVO",\n  "kind": "backup",\n  "schemaVersion": 2,'), 'pretty JSON with a fixed header');
+  assert.ok(text.startsWith('{\n  "app": "VEYVO",\n  "kind": "backup",\n  "schemaVersion": 3,'), 'pretty JSON with a fixed header');
   const doc = JSON.parse(text);
   assert.deepEqual(Object.keys(doc), ['app', 'kind', 'schemaVersion', 'appVersion', 'exportedAt', 'state', 'nutrition']);
   assert.equal(doc.appVersion, '0.4.0');
@@ -589,7 +611,7 @@ test('exportBackup -> parseBackup round trip', () => {
 
 test('exportBackup normalizes its inputs', () => {
   const doc = JSON.parse(Store.exportBackup(ownerLegacy(), '{broken', { exportedAt: new Date(Date.UTC(2026, 10, 27, 9)) }));
-  assert.deepEqual(doc.state, OWNER_V2, 'a legacy state is exported as v2');
+  assert.deepEqual(doc.state, OWNER, 'a legacy state is exported as v3');
   assert.equal(doc.nutrition, null);
   assert.equal(doc.appVersion, null);
   assert.equal(doc.exportedAt, '2026-11-27T09:00:00.000Z');
@@ -601,15 +623,16 @@ test('exportBackup normalizes its inputs', () => {
   assert.equal(Store.backupFileName(''), 'veyvo-backup.json');
 });
 
-test('parseBackup rejects anything that is not a VEYVO v1/v2 backup', () => {
-  const wrap = patch => JSON.stringify(Object.assign({ app: 'VEYVO', kind: 'backup', schemaVersion: 2, state: Store.DEFAULT_STATE() }, patch));
+test('parseBackup rejects anything that is not a VEYVO v1..v3 backup', () => {
+  const wrap = patch => JSON.stringify(Object.assign({ app: 'VEYVO', kind: 'backup', schemaVersion: 3, state: Store.DEFAULT_STATE() }, patch));
+  for (const version of [1, 2, 3]) assert.equal(Store.parseBackup(wrap({ schemaVersion: version })).ok, true, 'v' + version + ' backups are read');
   const cases = [
     [null, 'not-text'], [42, 'not-text'], ['', 'empty'], ['   \n', 'empty'], ['{"app":', 'json-invalid'],
     ['[]', 'not-backup'], ['"VEYVO"', 'not-backup'],
     [wrap({ app: 'Strava' }), 'wrong-app'], [wrap({ app: undefined }), 'wrong-app'], [wrap({ kind: 'state' }), 'wrong-kind'],
     [wrap({ schemaVersion: undefined }), 'schema-invalid'], [wrap({ schemaVersion: '2' }), 'schema-invalid'],
     [wrap({ schemaVersion: 0 }), 'schema-invalid'], [wrap({ schemaVersion: 1.5 }), 'schema-invalid'],
-    [wrap({ schemaVersion: 3 }), 'schema-newer'],
+    [wrap({ schemaVersion: 4 }), 'schema-newer'],
     [wrap({ state: undefined }), 'state-invalid'], [wrap({ state: [] }), 'state-invalid'], [wrap({ state: 'x' }), 'state-invalid']
   ];
   for (const [input, error] of cases) {
@@ -887,18 +910,18 @@ test('upsertRecovery: one log per day, filled in over several taps', () => {
   const state = deepFreeze(Store.migrate(ownerLegacy()));
   const first = Store.upsertRecovery(state, { date: TODAY, sleepHours: '7,5', fatigue: 3 }, { today: TODAY });
   assert.equal(first.ok, true);
-  assert.deepEqual(first.log, { date: TODAY, sleepHours: 7.5, fatigue: 3, soreness: null, note: '' });
+  assert.deepEqual(first.log, { date: TODAY, sleepHours: 7.5, fatigue: 3, soreness: null, note: '', readiness: null, ill: null, pain: null, restingHr: null });
   assert.deepEqual(first.undo, { op: 'recovery', date: TODAY, before: null });
   const second = Store.upsertRecovery(first.state, { date: TODAY, soreness: 2 }, TODAY);
-  assert.deepEqual(second.log, { date: TODAY, sleepHours: 7.5, fatigue: 3, soreness: 2, note: '' });
+  assert.deepEqual(second.log, { date: TODAY, sleepHours: 7.5, fatigue: 3, soreness: 2, note: '', readiness: null, ill: null, pain: null, restingHr: null });
   assert.equal(second.state.recoveryLogs.length, 2);
   const cleared = Store.upsertRecovery(second.state, { date: TODAY, sleepHours: null, note: ' Těžké nohy ' }, TODAY);
-  assert.deepEqual(cleared.log, { date: TODAY, sleepHours: null, fatigue: 3, soreness: 2, note: 'Těžké nohy' });
+  assert.deepEqual(cleared.log, { date: TODAY, sleepHours: null, fatigue: 3, soreness: 2, note: 'Těžké nohy', readiness: null, ill: null, pain: null, restingHr: null });
   assert.deepEqual(Store.applyUndo(cleared.state, cleared.undo).state.recoveryLogs, second.state.recoveryLogs);
   assert.deepEqual(Store.applyUndo(first.state, first.undo).state.recoveryLogs, state.recoveryLogs);
 
   const edit = Store.upsertRecovery(state, { date: '2026-11-26', fatigue: 8 }, TODAY);
-  assert.deepEqual(edit.log, { date: '2026-11-26', sleepHours: 7.2, fatigue: 8, soreness: 2, note: '' });
+  assert.deepEqual(edit.log, { date: '2026-11-26', sleepHours: 7.2, fatigue: 8, soreness: 2, note: '', readiness: null, ill: null, pain: null, restingHr: null });
   assert.equal(edit.state.recoveryLogs.length, 1);
 
   const errors = log => Store.upsertRecovery(state, Object.assign({ date: '2026-11-25' }, log), TODAY).errors;
@@ -926,7 +949,7 @@ test('setProfile validates every field and is all-or-nothing', () => {
   const state = deepFreeze(Store.migrate(ownerLegacy()));
   const result = Store.setProfile(state, { name: '  Pepa ', goalDistanceKm: '10', targetSeconds: '45:00', days: [6, 1, 1], onboarded: true, unknown: 1 });
   assert.equal(result.ok, true);
-  assert.deepEqual(result.profile, { name: 'Pepa', goalDistanceKm: 10, targetSeconds: 2700, days: [1, 6], onboarded: true });
+  assert.deepEqual(result.profile, { name: 'Pepa', goalDistanceKm: 10, targetSeconds: 2700, days: [1, 6], onboarded: true, goalType: 'race', raceDate: null, birthYear: null });
   assert.deepEqual(result.undo, { op: 'profile', before: state.profile });
   assert.deepEqual(Store.applyUndo(result.state, result.undo).state, state);
   assert.equal(Store.setProfile(state, { targetSeconds: '19:59' }).profile.targetSeconds, 1199);
@@ -1008,7 +1031,7 @@ test('works as a classic browser script: VeyvoStore global, texts registered int
     textEn: VeyvoI18n.t('store.error.schema-newer', null, 'en')
   })`, context);
   assert.equal(result.hasStore, true);
-  assert.deepEqual(JSON.parse(JSON.stringify(result.owner)), OWNER_V2);
+  assert.deepEqual(JSON.parse(JSON.stringify(result.owner)), OWNER);
   assert.equal(result.text, '2 běhy se nepodařilo načíst.');
   assert.equal(result.textEn, 'This backup comes from a newer VEYVO. Update the app first.');
 });
@@ -1109,7 +1132,7 @@ test('realistic 0.3.x localStorage: migrate -> VeyvoRuns gives the owner totals,
     { id: 'strava-16030002', source: 'strava', startTime: '23:40', type: 'long', distance: 12, movingSeconds: 4180, stravaMovingSeconds: 4155,
       effort: 6, note: 'kopce', name: 'Noční dlouhý běh', averageHeartrate: 148, stravaActivityId: '16030002' });
   assert.deepEqual(Store.stravaActivityIds(state), ['16030001', '16030002']);
-  assert.deepEqual(state.profile, { name: '', goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6], onboarded: true });
+  assert.deepEqual(state.profile, { name: '', goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6], onboarded: true, goalType: 'race', raceDate: null, birthYear: null });
   assert.deepEqual(state.legacyMilestones, [{ date: '2026-10-27', label: 'Začátek přípravy na 5 km pod 20 minut' }]);
   assert.deepEqual(state.strava, { connected: true, lastSync: '2026-11-26T18:02:11.000Z', lastError: null });
 
@@ -1154,7 +1177,7 @@ test('realistic 0.3.x localStorage: migrate -> VeyvoRuns gives the owner totals,
   // Saving and loading again is stable: no warnings, nothing merged twice.
   assert.equal(Store.save(storage, state).ok, true);
   const again = Store.load(storage);
-  assert.equal(again.fromVersion, 2);
+  assert.equal(again.fromVersion, 3);
   assert.deepEqual(again.warnings, []);
   assert.deepEqual(again.state, state);
   assert.deepEqual(Store.migrate(state), state);

@@ -223,3 +223,73 @@ test('iPhone / App Store build hides the Samsung and Pixel tiles (guideline 2.3.
     assert.deepEqual(ids(platform), Sheet.BRAND_IDS, JSON.stringify(platform));
   }
 });
+
+// ---------------------------------------------------------------- 0.6: HR targets of plan sessions and intervals.icu
+globalThis.VeyvoFitness = require('../src/core/fitness.js');
+globalThis.VeyvoPlanner = require('../src/core/planner.js');
+const PLANS = require('./fixtures/plan-states.js');
+
+test('intervals.icu options carry maxHrBpm / lthrBpm from runs outside Apple Health, so bpm targets are not dropped', () => {
+  const runs = [{ id: 'strava-1', source: 'strava', averageHeartrate: 172, maxHeartrate: 189 }, { id: 'm-1', source: 'manual', averageHeartrate: 172, maxHeartrate: 189 },
+    { id: 'health-1', source: 'health', healthId: '1', averageHeartrate: 172, maxHeartrate: 189 }];
+  const of = (max, lthr) => Sheet.intervalsHrOptions({ runs, fitness: { hr: { max, lthr } } });
+  const peak = runId => ({ bpm: 189, source: 'observed', runId }), lt = source => ({ bpm: 171, low: 168, high: 174, source });
+  assert.deepEqual(of(peak('strava-1'), lt('m-1')), { lthrBpm: 171, maxHrBpm: 189 });
+  assert.deepEqual(of({ bpm: 183, source: 'tanaka', plusMinus: 11 }, null), { maxHrBpm: 183 }, 'the age formula');
+  // Apple Health, an anchor that cannot be found, nothing known: strip
+  for (const private_ of [of(peak('health-1'), lt('m-1')), of(peak('m-1'), lt('health-1')), of(peak('gone'), null), of({ bpm: 189 }, null),
+    Sheet.intervalsHrOptions({}), Sheet.intervalsHrOptions(null), Sheet.intervalsHrOptions({ runs, fitness: { hr: null, zones: { hr: { maxHr: 183 } } } })]) {
+    assert.deepEqual(private_, { stripHeartRate: true });
+  }
+  assert.deepEqual(of({ bpm: 400, source: 'tanaka' }, null), {}, 'implausible values are not passed on');
+  // the plan's easy run capped at a bpm range converts to % HR with maxHrBpm, and the warning is gone
+  const easy = {
+    id: 'plan-2026-12-03', name: 'Lehký běh 6 km', date: '2026-12-03', source: 'plan', sport: 'running',
+    steps: [{ kind: 'step', intensity: 'active', duration: { type: 'distance', meters: 6000 }, target: { type: 'hr', lowBpm: 60, highBpm: 151 } }]
+  };
+  const I = globalThis.VeyvoIntervals;
+  assert.ok(I.convert(easy, { locale: 'cs' }).warnings.some(w => w.code === 'hr_absolute_unsupported'), 'without anchors the bpm target is dropped');
+  const withHr = I.convert(easy, Object.assign({ locale: 'cs' }, of(peak('strava-1'), null)));
+  assert.deepEqual(withHr.warnings, []);
+  assert.match(withHr.text, /%\s?HR/);
+});
+
+test('nothing sent to intervals.icu holds a heart rate from Apple Health: every plan session, both languages', () => {
+  const I = globalThis.VeyvoIntervals;
+  const sessionsOf = plan => [plan.pre].concat(plan.weeks, [plan.postRace]).filter(Boolean).flatMap(w => w.days).filter(d => d.session).map(d => d.session.workout);
+  const sent = (state, today, locale) => {
+    I18n.setLocale(locale);
+    try {
+      const d = app.deriveFrom(state, today);
+      assert.equal(d.planError, null);
+      const opts = Object.assign({ locale }, Sheet.intervalsHrOptions(d));
+      const workouts = sessionsOf(d.plan).filter(w => w.date >= today);
+      assert.ok(workouts.length > 10);
+      return { hr: d.fitness.hr, opts, texts: workouts.map(w => JSON.parse(I.buildRequest(I.toEventsPayload([w], opts), 'key').body)[0]).map(e => e.name + '\n' + e.description) };
+    } finally { I18n.setLocale('cs'); }
+  };
+  // halfRunner's HR anchors come from a Strava run; the same run as an Apple Health run, or one Health filled
+  const strava = PLANS.halfRunner, today = PLANS.TODAY.halfRunner;
+  const anchorId = app.deriveFrom(strava, today).fitness.hr.max.runId;
+  const health = JSON.parse(JSON.stringify(strava).split(anchorId).join('health-6F1C2A90-4B7E-4D21-9C3A-0000000AA009'));
+  const anchor = health.runHistory.find(r => r.id.startsWith('health-'));
+  Object.assign(anchor, { source: 'health', healthId: '6F1C2A90-4B7E-4D21-9C3A-0000000AA009' });
+  delete anchor.stravaActivityId;
+  const filled = PLANS.halfRunner;
+  filled.runHistory.find(r => r.id === anchorId).healthId = '6F1C2A90-4B7E-4D21-9C3A-0000000AA009';
+  for (const locale of ['cs', 'en']) {
+    for (const state of [health, filled]) {
+      const { hr, opts, texts } = sent(globalThis.VeyvoStore.migrate(state), today, locale);
+      assert.deepEqual([opts.stripHeartRate, opts.lthrBpm, opts.maxHrBpm], [true, undefined, undefined]);
+      const bpm = [hr.max.bpm, hr.lthr.bpm, hr.caps.easyMax, hr.caps.recoveryMax, hr.caps.marathonMax];
+      for (const text of texts) {
+        for (const n of bpm) assert.doesNotMatch(text, new RegExp('(^|\\D)' + n + '(\\D|$)'), n + ' in ' + text);
+        assert.doesNotMatch(text, /% (HR|LTHR)|bpm|[Tt]ep do|[Hh]eart rate up/, text);
+      }
+    }
+    const open = sent(strava, today, locale);
+    assert.equal(open.opts.stripHeartRate, undefined);
+    assert.ok(open.texts.some(text => /% LTHR/.test(text)), 'a Strava anchor keeps the targets');
+    assert.ok(open.texts.some(text => text.includes(String(open.hr.caps.easyMax))), 'and the description');
+  }
+});

@@ -185,7 +185,7 @@ run('VEYVO UI: check-in, run log, edit/delete, Strava, watch export', async t =>
       await T.sleep(50);
       VeyvoUI.app.navigate('plan');
       await T.wait(() => document.querySelector('.plan-day-more'), 3000, 'day menu button');
-      await T.sleep(650);
+      await T.settled();
       const btn = document.querySelector('.plan-day-more');
       btn.click();
       const el = document.getElementById(btn.getAttribute('aria-controls'));

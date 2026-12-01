@@ -78,6 +78,10 @@ test('pain is kept as the last note line and parsed back in both languages', () 
   assert.deepEqual(RD.splitPain('Bolest: lýtko / achilovka 7/10\n'), { note: '', pain: { area: 'calf', level: 7 } });
   assert.deepEqual(RD.splitPain('Bolest: hlava 3/10'), { note: 'Bolest: hlava 3/10', pain: null }, 'unknown area stays plain text');
   assert.equal(RD.joinNote('Bez bolesti', null, 'cs'), 'Bez bolesti');
+  // one parser for the dialog and the planner (VeyvoRuns, docs/plan-engine.md §7.2)
+  assert.equal(RD.splitPain, globalThis.VeyvoRuns.parsePainLine);
+  assert.equal(RD.painLine, globalThis.VeyvoRuns.painLine);
+  assert.equal(RD.PAIN_AREAS, globalThis.VeyvoRuns.PAIN_AREAS);
   assert.ok(Store.validateRun({ date: '2026-11-24', distance: 5, time: '21:02', note }, { today: '2026-11-27' }).ok);
 });
 
@@ -159,4 +163,137 @@ test('result view: "Další běh" and "Do hodinek" follow derived.nextSession (a
   const rest = UI.app.deriveFrom(ownerState([['2026-11-26', 'run', 5.0, 1300, 10]]), '2026-11-27');
   assert.equal(rest.nextRun.kind, 'rest');
   assert.equal(RD.watchParams(rest), null);
+});
+
+// ---------------------------------------------------------------- 0.6 plan feedback and readiness (docs/plan-engine.md §7)
+test('run feedback mapping: feel, completion, race answers and heart rate go to the store only when asked', () => {
+  const f = { feel: 'harder', completion: 'partial', course: 'hard', allOut: true, painArea: 'knee', painLevel: 4, hrAvg: 152, hrMax: 178 };
+  // a new run from the plan: every answered field, the session id; race answers only when shown
+  assert.deepEqual(RD.feedbackPatch(f, { isEdit: false, planSessionId: 'plan-2026-12-01', showPlan: true, showRace: false, showHr: true }),
+    { feel: 'harder', completion: 'partial', planSessionId: 'plan-2026-12-01', pain: { area: 'knee', level: 4 }, averageHeartrate: 152, maxHeartrate: 178 });
+  // a new run outside the plan with nothing answered sends nothing extra
+  assert.deepEqual(RD.feedbackPatch({ painArea: 'none' }, { isEdit: false, showPlan: false, showRace: true, showHr: true }), {});
+  // an edit clears a shown, emptied field with null; fields that are not shown stay untouched
+  assert.deepEqual(RD.feedbackPatch({ feel: null, completion: 'full', painArea: 'none', allOut: false }, { isEdit: true, showPlan: true, showRace: true, showHr: false }),
+    { feel: null, completion: 'full', course: null, allOut: false, pain: null });
+  // unknown values never reach the store
+  assert.deepEqual(RD.feedbackPatch({ feel: 'great', completion: 'most', course: 'flat', allOut: 'yes', painArea: 'back' }, { isEdit: false, showPlan: true, showRace: true }), {});
+  assert.deepEqual(RD.FEELS, ['easier', 'asPlanned', 'harder']);
+  assert.deepEqual(RD.COMPLETIONS, ['full', 'partial', 'stopped']);
+});
+
+test('B5: an edit sends the heart rate only when the runner changed it', () => {
+  const o = { isEdit: true, showHr: true, hrBefore: { avg: 168, max: null } };
+  assert.deepEqual(RD.feedbackPatch({ painArea: 'none', hrAvg: 168, hrMax: null }, o), { pain: null });
+  assert.deepEqual(RD.feedbackPatch({ painArea: 'none', hrAvg: 165, hrMax: 181 }, o), { pain: null, averageHeartrate: 165, maxHeartrate: 181 });
+  assert.deepEqual(RD.feedbackPatch({ painArea: 'none', hrAvg: null, hrMax: null }, o), { pain: null, averageHeartrate: null }, 'an emptied field is a change');
+});
+
+test('run feedback round-trips through VeyvoStore; an old 0.5 pain line moves into run.pain on edit', () => {
+  const today = '2026-12-01';
+  const base = Store.DEFAULT_STATE();
+  const input = Object.assign({ date: today, type: 'intervals', distance: '8', time: '45:00', effort: 8, note: 'Vítr' },
+    RD.feedbackPatch({ feel: 'asPlanned', completion: 'full', painArea: 'calf', painLevel: 3, hrAvg: 160, hrMax: 181 },
+      { isEdit: false, planSessionId: 'plan-2026-12-01', showPlan: true, showRace: false, showHr: true }));
+  const added = Store.addRun(base, input, { today });
+  assert.ok(added.ok, JSON.stringify(added.errors));
+  const run = added.state.runHistory[0];
+  assert.deepEqual([run.feel, run.completion, run.planSessionId, run.note], ['asPlanned', 'full', 'plan-2026-12-01', 'Vítr']);
+  assert.deepEqual(run.pain, { area: 'calf', level: 3 });
+  assert.deepEqual(RD.painOf(run), { area: 'calf', level: 3 });
+  assert.deepEqual([run.averageHeartrate, run.maxHeartrate], [160, 181]);
+  // a 0.5 run keeps its pain as the last note line; the edit form splits it off and saves it structured
+  const old = Store.addRun(base, { date: '2026-11-24', type: 'run', distance: '5', time: '21:02', effort: 9, note: 'Rychle\nBolest: koleno 4/10' }, { today });
+  const oldRun = old.state.runHistory[0];
+  assert.deepEqual(RD.painOf(oldRun), { area: 'knee', level: 4 });
+  const split = RD.splitPain(oldRun.note);
+  const patch = Object.assign({ note: split.note }, RD.feedbackPatch({ painArea: split.pain.area, painLevel: split.pain.level }, { isEdit: true }));
+  const edited = Store.updateRun(old.state, oldRun.id, patch, { today });
+  assert.ok(edited.ok, JSON.stringify(edited.errors));
+  const after = edited.state.runHistory[0];
+  assert.equal(after.note, 'Rychle');
+  assert.deepEqual(after.pain, { area: 'knee', level: 4 });
+  assert.deepEqual(RD.painOf(after), { area: 'knee', level: 4 });
+});
+
+test('run dialog: race questions, heart rate input, plan session lookup and the result classification', () => {
+  assert.equal(RD.needsRaceQuestions('race', null), true);
+  assert.equal(RD.needsRaceQuestions('test5k', 3), true);
+  assert.equal(RD.needsRaceQuestions('run', 9), true, 'an effort-9 run is a suggested anchor');
+  assert.equal(RD.needsRaceQuestions('run', 8), false);
+  assert.equal(RD.needsRaceQuestions('tempo', 10), false);
+  assert.equal(RD.parseHr(''), null);
+  assert.equal(RD.parseHr(' 152 '), 152);
+  assert.ok(Number.isNaN(RD.parseHr('15')));
+  assert.ok(Number.isNaN(RD.parseHr('152,5')));
+  assert.ok(Number.isNaN(RD.parseHr('300')));
+  const tue = { id: 'plan-2026-12-01', date: '2026-12-01', type: 'tenKPace', runType: 'intervals', key: true, workout: { name: 'Úseky 5× 1 km v tempu na 10 km' } };
+  const d = { today: '2026-12-01', weekStrip: [], plan: { status: 'active', weeks: [{ start: '2026-11-30', days: [{ date: '2026-12-01', session: tue }] }], today: tue, next: null } };
+  assert.equal(RD.planSessionFor(d, { id: 'plan-2026-12-01' }), tue);
+  assert.equal(RD.planSessionFor(d, { date: '2026-12-01' }), tue);
+  assert.equal(RD.planSessionFor(d, { date: '2026-12-02' }), null);
+  // without VeyvoPlanner the runner's own answers classify the run
+  const run = { id: 'r1', date: '2026-12-01', planSessionId: 'plan-2026-12-01' };
+  assert.equal(RD.classification(Object.assign({ feel: 'harder' }, run), d), 'harder');
+  assert.equal(RD.classification(Object.assign({ completion: 'stopped', feel: 'easier' }, run), d), 'stopped');
+  assert.equal(RD.classification(run, d), 'completed');
+  assert.equal(RD.classification({ id: 'r2', date: '2026-12-02' }, d), 'unplanned');
+  assert.equal(RD.classification(run, { plan: null }), null, 'no plan, no classification line');
+  I18n.setLocale('cs');
+  assert.equal(UI.app.t('run.result.plan.completed'), 'Splněno podle plánu.');
+});
+
+test('run result: "Nová tempa k potvrzení" after a test, "Plán je připravený" after the talk test, nextLine from the plan', () => {
+  const state = { training: { dismissed: [], plan: { test: { kind: 'timeTrial', sessionId: 'plan-2026-11-29' } } } };
+  const tt = { id: 'tt', date: '2026-11-29', planSessionId: 'plan-2026-11-29' };
+  const d = { plan: { status: 'awaitingTest' }, proposals: [{ key: 'initial:tt', kind: 'initial', evidenceRunIds: [] }] };
+  assert.equal(RD.proposalFor(tt, d, state).key, 'initial:tt');
+  assert.equal(RD.proposalFor(tt, d, { training: Object.assign({}, state.training, { dismissed: [{ key: 'initial:tt' }] }) }), null);
+  assert.equal(RD.proposalFor({ id: 'x', date: '2026-12-01' }, d, state), null);
+  assert.equal(RD.proposalFor({ id: 'race1' }, { proposals: [{ key: 'anchor:race1', kind: 'anchorUp', evidenceRunIds: ['race1'] }] }, state).kind, 'anchorUp');
+  assert.equal(RD.proposalFor({ id: 'race1' }, { proposals: [{ key: 'realign:w', kind: 'realign', evidenceRunIds: ['race1'] }] }, state), null);
+  const talk = { training: { dismissed: [], plan: { test: { kind: 'talkTest', sessionId: 'plan-2026-11-28' } } } };
+  assert.equal(RD.planReadyAfter({ id: 'tk', planSessionId: 'plan-2026-11-28' }, { plan: { status: 'active' }, proposals: [] }, talk), true);
+  assert.equal(RD.planReadyAfter({ id: 'tk', planSessionId: 'plan-2026-11-28' }, { plan: { status: 'awaitingTest' }, proposals: [] }, talk), false);
+  I18n.setLocale('cs');
+  const session = { id: 'plan-2026-12-03', date: '2026-12-03', workout: { name: 'Lehký běh 6 km' } };
+  const line = RD.nextLine({ today: '2026-12-01', nextSession: { source: 'plan', date: '2026-12-03', workout: session.workout, session } });
+  assert.match(line.line, /Lehký běh 6\skm/);
+  assert.match(line.rel, /za 2\sdny/);
+});
+
+test('readiness check: verdict levels from today\'s answers, the 3-tap verdict unchanged, the runner\'s choice', () => {
+  // verdict() stays the fatigue / soreness rule even when readiness answers are present
+  assert.equal(REC.verdict({ fatigue: 5, soreness: 2, ill: true, readiness: 1 }), null);
+  assert.equal(REC.readinessLevel({}), null);
+  assert.equal(REC.readinessLevel({ ill: null, pain: null, readiness: null, restingHr: null }), null);
+  assert.deepEqual(REC.readinessLevel({ ill: false, pain: false, readiness: 4 }), { level: 'green', reasons: [] });
+  assert.deepEqual(REC.readinessLevel({ ill: false, pain: false, readiness: 2 }), { level: 'yellow', reasons: [{ code: 'readiness', n: 2 }] });
+  assert.deepEqual(REC.readinessLevel({ ill: true, pain: false, readiness: 2 }), { level: 'red', reasons: [{ code: 'ill' }] });
+  assert.deepEqual(REC.readinessLevel({ pain: true }).level, 'red');
+  assert.deepEqual(REC.readinessLevel({ readiness: 5, fatigue: 8 }), { level: 'red', reasons: [{ code: 'fatigue', n: 8 }] }, 'the 0.3 rest rule maps to red');
+  assert.deepEqual(REC.readinessLevel({ soreness: 7 }).level, 'red');
+  // merge keeps the 3-tap fields by default and the nine-key log with ALL_FIELDS
+  assert.deepEqual(REC.merge({ date: 'x', sleepHours: 7, fatigue: 3, soreness: 1, readiness: 4, ill: false, pain: null, restingHr: 52 }, { pain: true, restingHr: null }, REC.ALL_FIELDS),
+    { sleepHours: 7, fatigue: 3, soreness: 1, readiness: 4, ill: false, pain: true, restingHr: null });
+  // the choice: yellow defaults to "Zkrátit"; an override for that date wins; other dates do not matter
+  assert.deepEqual(REC.readinessChoice([], '2026-12-01', 'yellow'), { kind: 'shorten', explicit: false });
+  assert.deepEqual(REC.readinessChoice([{ date: '2026-12-01', kind: 'move', to: '2026-12-02' }], '2026-12-01', 'yellow'), { kind: 'move', explicit: true });
+  assert.deepEqual(REC.readinessChoice([{ date: '2026-11-30', kind: 'rest' }], '2026-12-01', 'red'), { kind: null, explicit: false });
+  assert.deepEqual(REC.readinessChoice([{ date: '2026-12-01', kind: 'easy' }, { date: '2026-12-01', kind: 'rest' }], '2026-12-01', 'red'), { kind: 'rest', explicit: true });
+  assert.deepEqual(REC.CHOICES, { yellow: ['shorten', 'move'], red: ['easy', 'rest'] });
+  I18n.setLocale('cs');
+  assert.match(UI.app.t('recovery.ready.verdict.yellow'), /^Zkrať hlavní část asi o\střetinu\.$/);
+  assert.match(UI.app.t('recovery.ready.verdict.yellowMove'), /nebo ji přesuň o\sden/);
+});
+
+test('readiness answers save through VeyvoStore.upsertRecovery into the same day log', () => {
+  const today = '2026-12-01';
+  const r = Store.upsertRecovery(Store.DEFAULT_STATE(), { date: today, fatigue: 4 }, { today });
+  assert.ok(r.ok);
+  const r2 = Store.upsertRecovery(r.state, { date: today, readiness: 2, ill: false, pain: false, restingHr: 58 }, { today });
+  assert.ok(r2.ok, JSON.stringify(r2.errors));
+  const log = r2.state.recoveryLogs[0];
+  assert.deepEqual([log.fatigue, log.readiness, log.ill, log.pain, log.restingHr], [4, 2, false, false, 58]);
+  assert.equal(REC.readinessLevel(REC.merge(log, {}, REC.ALL_FIELDS)).level, 'yellow');
 });

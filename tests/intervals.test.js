@@ -371,3 +371,31 @@ test('source stays pure: no module syntax, DOM, network or hidden clock', () => 
   assert.doesNotMatch(source, /\b(document|window|fetch|XMLHttpRequest|localStorage)\b/);
   assert.doesNotMatch(source, /Date\.now|new Date\(/);
 });
+
+// ---------------------------------------------------------------- privacy: Apple Health heart rates are never sent
+
+test('stripHeartRate leaves out bpm and % targets and every sentence that states a heart rate (cs + en)', () => {
+  const steps = [step('active', distance(6000), hr(60, 151), 'Lehce'), repeat(4, [step('active', time(20), pace(230, 240)), step('recovery', time(60), hr(60, 142))])];
+  const cs = workout(steps, { description: 'Klidné tempo. Tempo 6:03–6:42 /km. Tep do 151.\nV teple nad 12 °C zpomal. Max. tepová frekvence 189, TF 151 bpm. Drž se pod 142 za minutu.' });
+  const en = workout(steps, { description: 'Easy does it. Pace 6:03–6:42 /km. Heart rate up to 151. Stay below 151! LTHR is 174; go 10 min.' });
+  for (const [w, kept] of [[cs, ['Klidné tempo. Tempo 6:03–6:42 /km.', 'V teple nad 12 °C zpomal.']], [en, ['Easy does it. Pace 6:03–6:42 /km.', 'go 10 min.']]]) {
+    for (const extra of [{}, { lthrBpm: 174, maxHrBpm: 189 }]) {
+      const out = I.convert(w, Object.assign({ stripHeartRate: true, locale: w === en ? 'en' : 'cs' }, extra));
+      assert.doesNotMatch(out.text, /151|142|174|189|% (HR|LTHR)/);
+      for (const line of kept) assert.ok(out.text.includes(line), line + '\n' + out.text);
+      assert.match(out.text, /Pace intensity/, 'pace targets stay');
+      assert.deepEqual(out.warnings.filter(x => x.code.startsWith('hr')).map(x => x.code), ['hr_private'], 'one warning, no other HR code');
+      assertGrammar(out.text);
+      const body = I.buildRequest(I.toEventsPayload([w], Object.assign({ stripHeartRate: true }, extra)), 'k').body;
+      assert.doesNotMatch(JSON.parse(body)[0].description, /151|142|174|189|% (HR|LTHR)/);
+    }
+    assert.match(I.convert(w, { lthrBpm: 174 }).text, /% LTHR/, 'without the option nothing changes');
+    assert.match(I.convert(w, { lthrBpm: 174 }).text, /151/);
+  }
+  const named = I.toEventsPayload([workout(steps, { name: 'Běh do tepu 151' })], { stripHeartRate: true })[0];
+  assert.equal(named.name, 'VEYVO');
+  // a workout without heart rate is not touched
+  const plainRun = workout([step('active', distance(5000), pace(300, 320))], { description: 'Tempo 5:00–5:20 /km.' });
+  assert.deepEqual(I.convert(plainRun, { stripHeartRate: true }), I.convert(plainRun, {}));
+  for (const loc of ['cs', 'en']) assert.ok(I.MESSAGES[loc].warning.hr_private, loc);
+});

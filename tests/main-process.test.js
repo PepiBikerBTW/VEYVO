@@ -41,7 +41,7 @@ function loadMain(options = {}) {
     BrowserWindow: { getAllWindows: () => [] },
     ipcMain: { handle: (channel, fn) => { handlers[channel] = fn; } },
     shell,
-    safeStorage: { isEncryptionAvailable: () => false },
+    safeStorage: options.safeStorage || { isEncryptionAvailable: () => false },
     dialog: {}, session: { defaultSession: { flushStorageData() {} } }, Notification: function () {},
     powerMonitor: { on: noop }
   };
@@ -157,4 +157,32 @@ test('main: PORTABLE_EXECUTABLE_FILE in a packaged app means the portable mode',
   assert.equal((await installed.call('updater-state')).install, 'restart');
   fs.rmSync(m.userData, { recursive: true, force: true });
   fs.rmSync(installed.userData, { recursive: true, force: true });
+});
+
+test('main: strava-sync maps runs with average and max heart rate (max_heartrate -> maxHeartrate)', async () => {
+  // A stand-in for Windows safeStorage: "encryption" that is the identity, so a token file can be seeded.
+  const safeStorage = { isEncryptionAvailable: () => true, encryptString: text => Buffer.from(text, 'utf8'), decryptString: buffer => Buffer.from(buffer).toString('utf8') };
+  const m = loadMain({ safeStorage });
+  fs.writeFileSync(path.join(m.userData, 'strava.secure'), JSON.stringify({ clientSecret: 'secret-123456', accessToken: 'token', refreshToken: 'refresh', expiresAt: Math.floor(Date.now() / 1000) + 3600 }));
+  const realFetch = globalThis.fetch;
+  const asked = [];
+  globalThis.fetch = async (url, init) => {
+    asked.push([String(url), init && init.headers && init.headers.Authorization]);
+    return { status: 200, ok: true, json: async () => [
+      { id: 16030002, name: 'Večerní běh', sport_type: 'Run', start_date: '2026-11-24T17:40:00Z', start_date_local: '2026-11-24T18:40:00Z', distance: 5040, moving_time: 1265, elapsed_time: 1300, average_heartrate: 171.4, max_heartrate: 186, total_elevation_gain: 12 },
+      { id: 16030003, name: 'Bez tepu', type: 'Run', start_date_local: '2026-11-25T07:00:00Z', distance: 8000, moving_time: 2900, elapsed_time: 2950 },
+      { id: 16030004, name: 'Kolo', sport_type: 'Ride', start_date_local: '2026-11-25T09:00:00Z', distance: 30000, moving_time: 3600, max_heartrate: 170 }
+    ] };
+  };
+  let list;
+  try { list = await m.call('strava-sync'); } finally { globalThis.fetch = realFetch; }
+  assert.match(asked[0][0], /^https:\/\/www\.strava\.com\/api\/v3\/athlete\/activities\?after=\d+&per_page=100$/);
+  assert.equal(asked[0][1], 'Bearer token');
+  assert.deepEqual(list, [
+    { id: '16030002', name: 'Večerní běh', sportType: 'Run', startDate: '2026-11-24T17:40:00Z', startDateLocal: '2026-11-24T18:40:00Z',
+      distanceKm: 5.04, movingTime: 1265, elapsedTime: 1300, averageHeartrate: 171.4, maxHeartrate: 186, totalElevationGain: 12 },
+    { id: '16030003', name: 'Bez tepu', sportType: 'Run', startDate: undefined, startDateLocal: '2026-11-25T07:00:00Z',
+      distanceKm: 8, movingTime: 2900, elapsedTime: 2950, averageHeartrate: null, maxHeartrate: null, totalElevationGain: 0 }
+  ]);
+  fs.rmSync(m.userData, { recursive: true, force: true });
 });

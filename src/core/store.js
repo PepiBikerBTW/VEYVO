@@ -1,14 +1,25 @@
 /*
- * VeyvoStore - VEYVO state schema v2 (see docs/architecture.md).
+ * VeyvoStore - VEYVO state schema v3 (see docs/architecture.md and docs/plan-engine.md §7).
  *
- *   DEFAULT_STATE()                         fresh v2 state
- *   migrate(raw) / migrateWithReport(raw)   any stored value (legacy 0.3.x, v2, junk) -> v2 state
+ *   DEFAULT_STATE() / DEFAULT_TRAINING()    fresh v3 state / the default `training` subtree
+ *   migrate(raw) / migrateWithReport(raw)   any stored value (legacy 0.3.x, v2, v3, junk) -> v3 state
  *   load(storage, { now, key }) / save(storage, state)
  *   exportBackup(state, nutritionRaw, { appVersion, exportedAt }) / parseBackup(text) / applyBackup
  *   mergeRuns(existing, incoming) / importStravaRuns(state, incoming)
  *   importHealthRuns(state, rows, { at }) / healthRunFrom(row) / healthImportSince(state, now)
  *   validateRun, addRun, updateRun, deleteRun, upsertRecovery, deleteRecovery, setProfile, applyUndo
  *   schedulePlanned, unschedulePlanned, logExport, restoreIgnoredStrava, restoreIgnoredHealth
+ *   plan engine (v3, undo op 'training'): setIntake, recordScreening, recordFirstMarathonAdvice,
+ *   startPlan, updatePlan, archivePlan, acceptFitness, declineProposal, addOverride, removeOverride;
+ *   bookkeeping (no undo): freezePrediction, attachPredictionResult
+ *
+ * v2 -> v3 (0.6.0) only adds: the profile goal fields (goalType 'race', raceDate null, birthYear
+ * null), the four readiness fields of every recovery log (null), the default `training` subtree and
+ * the optional per-run feedback fields. Nothing of a v2 state is changed or dropped, and load()
+ * keeps the untouched v2 string under 'veyvo-state-backup-v2' (a later, different one under
+ * '...-v2-2'). 0.5.0 opens a v3 file as 'schema-newer' and keeps it under 'veyvo-state-backup-v3':
+ * when 0.6 then loads the v2 file 0.5 saved, it takes the training data back from that copy
+ * (restoreTraining, 'training-restored'); settleRestore() frees the key once that is saved.
  *
  * Classic UMD script: no DOM, no network. Nothing reads the clock inside a calculation; "today"
  * is passed as 'YYYY-MM-DD'. (Two I/O conveniences fall back to the clock only when the caller
@@ -23,7 +34,7 @@
 (function (root) {
   'use strict';
 
-  const SCHEMA_VERSION = 2;
+  const SCHEMA_VERSION = 3;
   const STORAGE_KEY = 'veyvo-state';
   const NUTRITION_KEY = 'veyvo-pre-run-v1';
   const CORRUPT_KEY_PREFIX = 'veyvo-state-corrupt-';
@@ -42,9 +53,39 @@
   const DEFAULT_GOAL_KM = 5;
   const DEFAULT_TARGET_SECONDS = 1200;
 
-  const V2_KEYS = ['schemaVersion', 'profile', 'runHistory', 'recoveryLogs', 'legacyMilestones', 'ignoredStravaIds', 'ignoredHealthIds', 'plannedWorkouts', 'exportLog', 'theme', 'language', 'strava', 'intervals', 'health', 'ui'];
+  const STATE_KEYS = ['schemaVersion', 'profile', 'runHistory', 'recoveryLogs', 'training', 'legacyMilestones', 'ignoredStravaIds', 'ignoredHealthIds', 'plannedWorkouts', 'exportLog', 'theme', 'language', 'strava', 'intervals', 'health', 'ui'];
   const LEGACY_KEYS = ['milestones', 'stravaActivityIds', 'stravaConnected', 'stravaLastSync', 'sharedChatUrl'];
-  const RUN_KEYS = ['id', 'source', 'date', 'startTime', 'type', 'distance', 'movingSeconds', 'effort', 'note', 'name', 'stravaActivityId', 'stravaMovingSeconds', 'averageHeartrate', 'elevationGain', 'healthId', 'maxHeartrate', 'sourceName'];
+  // v3 per-run feedback (docs/plan-engine.md §7.1): optional, written only when the input has them.
+  const FEEDBACK_KEYS = ['feel', 'completion', 'pain', 'course', 'allOut', 'planSessionId'];
+  // Heart-rate bookkeeping of a run (written only when there is something to say):
+  //   hrCleared: HR fields of an imported run the runner emptied - an import never fills them again;
+  //   hrOwn: HR fields of a manual / Strava run with a healthId whose value did NOT come from Apple
+  //     Health (VeyvoRuns.heartRateSource: without it, HR on such a run counts as Apple Health data);
+  //   hrUnsure: true on a run that once belonged to Apple Health (source, id, writing app) but whose
+  //     workout id is lost or damaged: its HR counts as Apple Health data, except for the hrOwn fields.
+  // separate: true = the runner said this is not the same run as a similar one (VeyvoRuns.countedRuns).
+  const HR_FIELDS = Object.freeze(['averageHeartrate', 'maxHeartrate']);
+  const RUN_KEYS = ['id', 'source', 'date', 'startTime', 'type', 'distance', 'movingSeconds', 'effort', 'note', 'name', 'stravaActivityId', 'stravaMovingSeconds', 'averageHeartrate', 'elevationGain', 'healthId', 'maxHeartrate', 'sourceName', 'hrCleared', 'hrOwn', 'hrUnsure', 'separate'].concat(FEEDBACK_KEYS);
+  const FEELS = Object.freeze(['easier', 'asPlanned', 'harder']);
+  const COMPLETIONS = Object.freeze(['full', 'partial', 'stopped']);
+  const COURSES = Object.freeze(['fast', 'normal', 'hard', 'very']);
+  const PAIN_AREAS = Object.freeze(['knee', 'groin', 'calf', 'foot', 'other']);
+  const SESSION_ID_RE = /^plan-(\d{4}-\d{2}-\d{2})$/;
+  // v3 training subtree (docs/plan-engine.md §7).
+  const TRAINING_KEYS = ['intake', 'safety', 'plan', 'history', 'fitness', 'dismissed', 'overrides', 'predictions'];
+  const TRAINING_LIMITS = Object.freeze({ weeks: 60, history: 20, fitness: 100, dismissed: 200, overrides: 500, predictions: 200 });
+  const LEVELS = Object.freeze(['runner', 'beginner']);
+  const WEEKLY_HOURS = Object.freeze(['lt5', '5to8', 'gt8']);
+  const PHASES = Object.freeze(['base', 'build', 'specific', 'taper', 'race', 'walkToRun', 'bridge']);
+  const WEEK_KINDS = Object.freeze(['build', 'recovery', 'taper', 'race', 'test']);
+  const PLAN_STATUSES = Object.freeze(['active', 'archived']);
+  const HISTORY_STATUSES = Object.freeze(['archived', 'finished']);
+  const TEST_KINDS = Object.freeze(['timeTrial', 'talkTest']);
+  const FITNESS_SOURCES = Object.freeze(['initial', 'race', 'test', 'trend', 'retest', 'revert']);
+  const OVERRIDE_KINDS = Object.freeze(['skip', 'move', 'shorten', 'easy', 'rest', 'keepVolume']);
+  const GOAL_TYPES = Object.freeze(['race', 'fitness']);
+  const SCREENING = Object.freeze({ version: 1, questions: 7 });
+  const CODE_RE = /^[A-Za-z][A-Za-z0-9_.:-]{0,79}$/;
   // Apple Health (iOS, VeyvoPlatform.health): the first import reads firstImportDays back, later ones
   // start overlapDays before the last import (watch apps often sync a run into Health hours or days
   // later). Two Health workouts with different ids are one run only when they started at most
@@ -52,7 +93,7 @@
   const HEALTH = Object.freeze({ firstImportDays: 90, overlapDays: 7, twinStartMinutes: 10, maxIgnored: 5000, maxSourceName: 80 });
   const HEALTH_ID_RE = /^[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}$/;
   const LEGACY_RUN_KEYS = ['time', 'effortRecorded'];
-  const RECOVERY_KEYS = ['date', 'sleepHours', 'fatigue', 'soreness', 'note'];
+  const RECOVERY_KEYS = ['date', 'sleepHours', 'fatigue', 'soreness', 'note', 'readiness', 'ill', 'pain', 'restingHr'];
   const PLANNED_KEYS = ['date', 'templateId'];
   // ignoredStravaIds: Strava activities the runner deleted (never re-imported). plannedWorkouts: one
   // library session per date ({ date, templateId }). exportLog: the newest EXPORT_LOG_MAX exports.
@@ -216,7 +257,8 @@
   function healthIdOf(run) {
     const direct = cleanHealthId(run.healthId);
     if (direct !== null) return direct;
-    if (run.source === 'health' && typeof run.id === 'string' && /^health-./.test(run.id.trim())) return cleanHealthId(run.id.trim().slice(7));
+    // the id alone is enough: whatever the source says by now, this record came from Apple Health
+    if (typeof run.id === 'string' && /^health-./.test(run.id.trim())) return cleanHealthId(run.id.trim().slice(7));
     return null;
   }
 
@@ -266,12 +308,30 @@
 
   // ---------------------------------------------------------------- defaults
 
+  /** The v3 default `training` subtree (docs/plan-engine.md §7.1); a fresh copy every time. */
+  function DEFAULT_TRAINING() {
+    return {
+      intake: { level: null, weeklyKm: null, longestKm: null, weeklyHours: null, injury: null, at: null },
+      safety: { screening: null, firstMarathonAdvice: null },
+      plan: null,
+      history: [],
+      fitness: [],
+      dismissed: [],
+      overrides: [],
+      predictions: []
+    };
+  }
+
   function DEFAULT_STATE() {
     return {
       schemaVersion: SCHEMA_VERSION,
-      profile: { name: '', goalDistanceKm: DEFAULT_GOAL_KM, targetSeconds: DEFAULT_TARGET_SECONDS, days: DEFAULT_DAYS.slice(), onboarded: false },
+      profile: {
+        name: '', goalDistanceKm: DEFAULT_GOAL_KM, targetSeconds: DEFAULT_TARGET_SECONDS, days: DEFAULT_DAYS.slice(), onboarded: false,
+        goalType: 'race', raceDate: null, birthYear: null
+      },
       runHistory: [],
       recoveryLogs: [],
+      training: DEFAULT_TRAINING(),
       legacyMilestones: [],
       ignoredStravaIds: [],
       ignoredHealthIds: [],
@@ -405,7 +465,64 @@
     if (maxHeartrate !== null) run.maxHeartrate = maxHeartrate;
     if (source === 'strava' || elevationGain !== null) run.elevationGain = elevationGain;
     if (sourceName) run.sourceName = sourceName;
+    const hrCleared = hrFieldList(raw.hrCleared), hrOwn = hrFieldList(raw.hrOwn);
+    if (hrCleared === undefined) fieldInvalid('hrCleared', raw.hrCleared);
+    if (hrOwn === undefined) fieldInvalid('hrOwn', raw.hrOwn);
+    const clearedNow = (hrCleared || []).filter(f => blank(run[f]));
+    // Traces of Apple Health without a usable workout id: nobody knows where the heart rate came from.
+    const unsure = healthId === null && HR_FIELDS.some(f => filled(run[f])) &&
+      (raw.hrUnsure === true || raw.source === 'health' || filled(raw.healthId) || filled(raw.sourceName) || /^health-/.test(id));
+    const ownNow = (healthId !== null || unsure) && source !== 'health' ? (hrOwn || []).filter(f => filled(run[f])) : [];
+    if (clearedNow.length) run.hrCleared = clearedNow;
+    if (ownNow.length) run.hrOwn = ownNow;
+    if (unsure) run.hrUnsure = true;
+    if (raw.separate === true) run.separate = true;
+    // v3 feedback: a field present in the input is kept (a valid value or null); an absent one stays absent.
+    for (const field of FEEDBACK_KEYS) {
+      if (!hasOwn(raw, field) || raw[field] === undefined) continue;
+      const value = feedbackValue(field, raw[field]);
+      if (value === INVALID) { fieldInvalid(field, raw[field]); run[field] = null; } else run[field] = value;
+    }
     return copyExtras(run, raw, RUN_KEYS.concat(LEGACY_RUN_KEYS));
+  }
+
+  /** Known HR field names of a stored list, in HR_FIELDS order; [] for nothing, undefined when malformed. */
+  function hrFieldList(value) {
+    if (value === undefined || value === null) return [];
+    return Array.isArray(value) ? HR_FIELDS.filter(f => value.indexOf(f) >= 0) : undefined;
+  }
+  /** Where a run's HR value came from: 'own', 'health', 'unknown' (not recorded by 0.5) or null (no value). */
+  function hrOrigin(run, field) {
+    if (blank(run[field])) return null;
+    if (run.source === 'health') return 'health';
+    if ((!run.healthId && run.hrUnsure !== true) || (Array.isArray(run.hrOwn) && run.hrOwn.indexOf(field) >= 0)) return 'own';
+    return Array.isArray(run.hrOwn) ? 'health' : 'unknown';
+  }
+
+  const INVALID = { invalid: true };
+  /** A clean v3 feedback value, null for blank input, or INVALID. */
+  function feedbackValue(field, value) {
+    if (blank(value)) return null;
+    if (field === 'feel') return FEELS.indexOf(value) >= 0 ? value : INVALID;
+    if (field === 'completion') return COMPLETIONS.indexOf(value) >= 0 ? value : INVALID;
+    if (field === 'course') return COURSES.indexOf(value) >= 0 ? value : INVALID;
+    if (field === 'allOut') return typeof value === 'boolean' ? value : INVALID;
+    if (field === 'planSessionId') return cleanSessionId(value) || INVALID;
+    if (field === 'pain') return cleanPain(value) || INVALID;
+    return INVALID;
+  }
+  /** 'plan-YYYY-MM-DD' (a valid date) or null. */
+  function cleanSessionId(value) {
+    if (typeof value !== 'string') return null;
+    const m = SESSION_ID_RE.exec(value.trim());
+    return m && isDateKey(m[1]) ? 'plan-' + m[1] : null;
+  }
+  /** { area, level } with a known area and level 0..10 (or null); null when invalid. */
+  function cleanPain(value) {
+    if (!isPlainObject(value) || PAIN_AREAS.indexOf(value.area) < 0) return null;
+    if (blank(value.level)) return { area: value.area, level: null };
+    const n = toNumber(value.level);
+    return Number.isInteger(n) && n >= 0 && n <= 10 ? { area: value.area, level: n } : null;
   }
 
   function sameContent(a, b) {
@@ -487,16 +604,38 @@
    * distance, moving time, effort, note, name) and Health only fills its blanks (HEALTH_FILLS: start
    * time, heart rate, elevation, the writing app and the Health workout id).
    * Same source: existing wins and only fills its blanks from incoming.
+   * A heart rate the runner emptied on the existing record (hrCleared) stays empty.
    */
   const HEALTH_FILLS = ['startTime', 'averageHeartrate', 'maxHeartrate', 'elevationGain', 'sourceName', 'healthId'];
   function combineRuns(existing, incoming) {
+    const merged = combineFields(existing, incoming);
+    const cleared = [], own = [];
+    for (const f of HR_FIELDS) {
+      const clearedHere = Array.isArray(existing.hrCleared) && existing.hrCleared.indexOf(f) >= 0;
+      const clearedThere = Array.isArray(incoming.hrCleared) && incoming.hrCleared.indexOf(f) >= 0 && blank(existing[f]);
+      if (clearedHere || clearedThere) {
+        if (f === 'maxHeartrate') delete merged[f]; else if (f in merged) merged[f] = null;
+        cleared.push(f);
+      } else if (filled(merged[f])) {
+        // the record whose value was taken; an equal value the other copy owns proves where it came from
+        const origins = [existing, incoming].filter(r => r[f] === merged[f]).map(r => hrOrigin(r, f));
+        if (origins.indexOf('own') >= 0) own.push(f);
+      }
+    }
+    delete merged.hrCleared;
+    delete merged.hrOwn;
+    if (cleared.length) merged.hrCleared = cleared;
+    if (own.length) merged.hrOwn = own;
+    return normalizeRun(merged, { index: -1, warnings: null }) || existing;
+  }
+  function combineFields(existing, incoming) {
     if ((existing.source === 'health') !== (incoming.source === 'health')) {
       const record = existing.source === 'health' ? incoming : existing, health = existing.source === 'health' ? existing : incoming;
       const kept = Object.assign({}, health, record);
-      for (const k of HEALTH_FILLS) if (blank(record[k]) && filled(health[k])) kept[k] = health[k];
+      for (const k of HEALTH_FILLS.concat(FEEDBACK_KEYS)) if (blank(record[k]) && filled(health[k])) kept[k] = health[k];
       kept.id = record.id;
       kept.source = record.source;
-      return normalizeRun(kept, { index: -1, warnings: null }) || existing;
+      return kept;
     }
     const merged = Object.assign({}, incoming, existing);
     const existingStrava = existing.source === 'strava', incomingStrava = incoming.source === 'strava';
@@ -508,6 +647,9 @@
       merged.name = filled(strava.name) ? strava.name : manual.name;
       merged.averageHeartrate = filled(strava.averageHeartrate) ? strava.averageHeartrate : (filled(manual.averageHeartrate) ? manual.averageHeartrate : null);
       merged.elevationGain = filled(strava.elevationGain) ? strava.elevationGain : (filled(manual.elevationGain) ? manual.elevationGain : null);
+      if (filled(strava.maxHeartrate)) merged.maxHeartrate = strava.maxHeartrate;
+      else if (filled(manual.maxHeartrate)) merged.maxHeartrate = manual.maxHeartrate;
+      else delete merged.maxHeartrate;
       merged.movingSeconds = manual.movingSeconds;
       merged.stravaMovingSeconds = filled(strava.stravaMovingSeconds) ? strava.stravaMovingSeconds : strava.movingSeconds;
       merged.startTime = strava.startTime || manual.startTime || null;
@@ -516,21 +658,29 @@
       merged.type = manual.type;
       merged.effort = filled(manual.effort) ? manual.effort : (filled(strava.effort) ? strava.effort : null);
       merged.note = manual.note || strava.note || '';
+      // Feedback typed by the runner (feel, completion, pain, course, all-out, plan session) survives
+      // the twin merge in either order: the manual copy's value when it has one, else Strava's.
+      for (const k of FEEDBACK_KEYS) {
+        if (filled(manual[k])) merged[k] = manual[k];
+        else if (filled(strava[k])) merged[k] = strava[k];
+      }
     } else {
-      for (const k of ['startTime', 'effort', 'name', 'stravaMovingSeconds', 'averageHeartrate', 'elevationGain', 'maxHeartrate', 'sourceName', 'healthId']) {
+      for (const k of ['startTime', 'effort', 'name', 'stravaMovingSeconds', 'averageHeartrate', 'elevationGain', 'maxHeartrate', 'sourceName', 'healthId'].concat(FEEDBACK_KEYS)) {
         if (blank(existing[k]) && filled(incoming[k])) merged[k] = incoming[k];
       }
       if (!existing.note && incoming.note) merged.note = incoming.note;
     }
     if (blank(merged.name)) delete merged.name;
-    return normalizeRun(merged, { index: -1, warnings: null }) || existing;
+    return merged;
   }
 
   /**
-   * mergeRuns(existing, incoming) -> { runs, added, updated, unchanged, invalid, warnings }.
+   * mergeRuns(existing, incoming) -> { runs, added, updated, unchanged, invalid, warnings, renamed }.
    * An incoming run matches an existing one by id, then by Strava activity id, then by Apple Health
    * workout id, then by the duplicate rule (closest existing run that is not matched yet). Matches
    * are combined (combineRuns), everything else is added. Neither input is mutated; runs are sorted.
+   * renamed: { existing, incoming }: Maps old id -> id of the combined run, for the references other
+   * data keeps (remapTraining).
    */
   function mergeRuns(existing, incoming) {
     const warnings = [];
@@ -545,6 +695,7 @@
       if (run.stravaActivityId) byStrava.set(run.stravaActivityId, i);
       if (run.healthId) byHealth.set(run.healthId, i);
     });
+    const renamed = { existing: new Map(), incoming: new Map() };
     let added = 0, updated = 0, unchanged = 0;
     for (const run of extra) {
       let at = byId.get(run.id);
@@ -569,6 +720,13 @@
       matched.add(at);
       const current = runs[at];
       const merged = combineRuns(current, run);
+      if (run.id !== merged.id) renamed.incoming.set(run.id, merged.id);
+      if (current.id !== merged.id) {
+        for (const [from, to] of renamed.existing) if (to === current.id) renamed.existing.set(from, merged.id);
+        for (const [from, to] of renamed.incoming) if (to === current.id) renamed.incoming.set(from, merged.id);
+        if (at < baseCount) renamed.existing.set(current.id, merged.id);
+        else renamed.incoming.set(current.id, merged.id);
+      }
       if (deepEqual(current, merged)) { unchanged++; continue; }
       if (merged.id !== current.id) { byId.delete(current.id); byId.set(merged.id, at); }
       if (merged.stravaActivityId) byStrava.set(merged.stravaActivityId, at);
@@ -576,7 +734,33 @@
       runs[at] = merged;
       updated++;
     }
-    return { runs: sortRuns(runs), added, updated, unchanged, invalid, warnings };
+    return { runs: sortRuns(runs), added, updated, unchanged, invalid, warnings, renamed };
+  }
+
+  /**
+   * remapTraining(training, renames) -> the training subtree with the run ids of `renames` (a Map old id
+   * -> new id) replaced: accepted fitness (runIds), predictions (result.runId, anchor.runIds) and the
+   * declined proposals keyed by a run ('anchor:<runId>', 'initial:<runId>', 'testRun:<runId>'). The same object when nothing
+   * refers to a renamed run.
+   */
+  function remapTraining(training, renames) {
+    if (!isPlainObject(training) || !renames || !renames.size) return training;
+    let changed = false;
+    const one = id => { if (!renames.has(id)) return id; changed = true; return renames.get(id); };
+    const ids = list => list.map(one).filter((id, i, all) => all.indexOf(id) === i);
+    const listOf = key => (Array.isArray(training[key]) ? training[key] : []);
+    const fitness = listOf('fitness').map(e => (Array.isArray(e.runIds) && e.runIds.some(id => renames.has(id)) ? Object.assign({}, e, { runIds: ids(e.runIds) }) : e));
+    const predictions = listOf('predictions').map(e => {
+      const out = Object.assign({}, e);
+      if (isPlainObject(e.result) && renames.has(e.result.runId)) out.result = Object.assign({}, e.result, { runId: one(e.result.runId) });
+      if (isPlainObject(e.anchor) && Array.isArray(e.anchor.runIds) && e.anchor.runIds.some(id => renames.has(id))) out.anchor = Object.assign({}, e.anchor, { runIds: ids(e.anchor.runIds) });
+      return out.result !== e.result || out.anchor !== e.anchor ? out : e;
+    });
+    const dismissed = listOf('dismissed').map(e => {
+      const m = /^(anchor|initial|testRun):(.+)$/.exec(e.key);
+      return m && renames.has(m[2]) ? Object.assign({}, e, { key: m[1] + ':' + one(m[2]) }) : e;
+    });
+    return changed ? Object.assign({}, training, { fitness, predictions, dismissed: dedupeLast(dismissed, e => e.key) }) : training;
   }
 
   /**
@@ -643,13 +827,26 @@
     const sleepHours = metric('sleepHours', 0, LIMITS.maxSleepHours, 2);
     const fatigue = metric('fatigue', 1, 10, 0);
     const soreness = metric('soreness', 0, 10, 0);
+    // v3 readiness check-in (docs/plan-engine.md §7.1): subjective recovery 1..5, ill / pain, morning HR.
+    const readiness = metric('readiness', 1, 5, 0);
+    const restingHr = metric('restingHr', 30, 120, 0);
+    const flag = field => {
+      const value = raw[field];
+      if (value === undefined || value === null || value === '') return null;
+      if (typeof value === 'boolean') return value;
+      warn(warnings, 'recovery-field-invalid', { index, date, field, value: cloneJson(value) === undefined ? null : cloneJson(value) });
+      return null;
+    };
+    const ill = flag('ill');
+    const pain = flag('pain');
     let note = typeof raw.note === 'string' ? truncate(raw.note, LIMITS.maxNote) : '';
     if (typeof raw.note === 'string' && note !== raw.note) warn(warnings, 'recovery-note-truncated', { index, date });
-    if (sleepHours === null && fatigue === null && soreness === null && !note.trim()) {
+    if (sleepHours === null && fatigue === null && soreness === null && readiness === null && restingHr === null &&
+      ill === null && pain === null && !note.trim()) {
       warn(warnings, 'recovery-dropped', { index, reason: 'empty', record: cloneJson(raw) });
       return null;
     }
-    return copyExtras({ date, sleepHours, fatigue, soreness, note }, raw, RECOVERY_KEYS);
+    return copyExtras({ date, sleepHours, fatigue, soreness, note, readiness, ill, pain, restingHr }, raw, RECOVERY_KEYS);
   }
 
   /** One log per date (the later entry wins), sorted by date. */
@@ -817,7 +1014,24 @@
     }
 
     const onboarded = typeof p.onboarded === 'boolean' ? p.onboarded : !!hasData;
-    return { name, goalDistanceKm, targetSeconds, days, onboarded };
+
+    // v3 goal fields: a v2 profile is a race goal without a date; birthYear only feeds the Tanaka
+    // HRmax fallback. Migration accepts any birth year 1900..2100 (setProfile checks it against today).
+    let goalType = 'race';
+    if (!blank(p.goalType)) {
+      if (GOAL_TYPES.indexOf(p.goalType) >= 0) goalType = p.goalType; else invalid('goalType');
+    }
+    let raceDate = null;
+    if (!blank(p.raceDate)) {
+      if (isDateKey(p.raceDate)) raceDate = p.raceDate; else invalid('raceDate');
+    }
+    if (goalType === 'fitness' && raceDate !== null) { invalid('raceDate'); raceDate = null; }
+    let birthYear = null;
+    if (!blank(p.birthYear)) {
+      const n = toNumber(p.birthYear);
+      if (Number.isInteger(n) && n >= 1900 && n <= 2100) birthYear = n; else invalid('birthYear');
+    }
+    return { name, goalDistanceKm, targetSeconds, days, onboarded, goalType, raceDate, birthYear };
   }
 
   function normalizeStrava(raw) {
@@ -852,13 +1066,302 @@
     return ui;
   }
 
+  // ---------------------------------------------------------------- training (v3 plan engine)
+
+  const DAY_MS = 86400000;
+  const dateMs = key => Date.UTC(+key.slice(0, 4), +key.slice(5, 7) - 1, +key.slice(8, 10));
+  const addDaysKey = (key, n) => new Date(dateMs(key) + n * DAY_MS).toISOString().slice(0, 10);
+  const weekdayOf = key => (new Date(dateMs(key)).getUTCDay() + 6) % 7; // 0 = Monday ... 6 = Sunday
+  const isMonday = key => isDateKey(key) && weekdayOf(key) === 0;
+  /** A finite number in [lo, hi] (numbers only, no strings), else undefined. */
+  function numIn(value, lo, hi) {
+    return typeof value === 'number' && Number.isFinite(value) && value >= lo && value <= hi ? value : undefined;
+  }
+  const nullOr = (value, check) => (value === null || value === undefined ? null : check(value));
+  const shortText = (value, max) => (typeof value === 'string' && value.trim() && value.length <= max ? value : undefined);
+  function capNewest(list, max, warnings, name) {
+    if (list.length <= max) return list;
+    warn(warnings, 'training-list-truncated', { list: name, count: list.length - max });
+    return list.slice(list.length - max);
+  }
+
+  /** Plan goal { type, meters, raceDate, targetSeconds } or null when its shape is invalid. */
+  function normalizePlanGoal(raw) {
+    if (!isPlainObject(raw) || GOAL_TYPES.indexOf(raw.type) < 0) return null;
+    const meters = nullOr(raw.meters, v => numIn(v, 100, 300000));
+    const raceDate = nullOr(raw.raceDate, v => (isDateKey(v) ? v : undefined));
+    const targetSeconds = nullOr(raw.targetSeconds, v => (Number.isInteger(v) && v >= LIMITS.minTargetSeconds && v <= LIMITS.maxTargetSeconds ? v : undefined));
+    if (meters === undefined || raceDate === undefined || targetSeconds === undefined) return null;
+    return copyExtras({ type: raw.type, meters, raceDate, targetSeconds }, raw, ['type', 'meters', 'raceDate', 'targetSeconds']);
+  }
+
+  function normalizePlanInputs(raw) {
+    if (!isPlainObject(raw)) return null;
+    const days = daysFrom(raw.days);
+    return copyExtras({
+      level: LEVELS.indexOf(raw.level) >= 0 ? raw.level : null,
+      weeklyKm: numIn(raw.weeklyKm, 0, 300) === undefined ? null : raw.weeklyKm,
+      longestKm: numIn(raw.longestKm, 0, 100) === undefined ? null : raw.longestKm,
+      days: days || [],
+      weeklyHours: WEEKLY_HOURS.indexOf(raw.weeklyHours) >= 0 ? raw.weeklyHours : null,
+      singles: raw.singles === true
+    }, raw, ['level', 'weeklyKm', 'longestKm', 'days', 'weeklyHours', 'singles']);
+  }
+
+  /**
+   * One stored plan skeleton -> { plan, reason }. plan is null (reason names the first problem) when
+   * the shape is invalid: id, createdAt, rulesVersion, status, goal, inputs, test, or the weeks
+   * (1..60 consecutive Mondays starting at startDate, known phase and kind, km values or null).
+   * Unknown extra fields are kept (forward compatibility), like on runs.
+   */
+  function normalizePlanRecord(raw) {
+    const bad = reason => ({ plan: null, reason });
+    if (!isPlainObject(raw)) return bad('not-object');
+    const id = shortText(raw.id, 80);
+    if (id === undefined) return bad('id');
+    if (!isDateKey(raw.createdAt)) return bad('createdAt');
+    if (!Number.isInteger(raw.rulesVersion) || raw.rulesVersion < 1) return bad('rulesVersion');
+    const status = raw.status === undefined ? 'active' : raw.status;
+    if (PLAN_STATUSES.indexOf(status) < 0) return bad('status');
+    const goal = normalizePlanGoal(raw.goal);
+    if (!goal) return bad('goal');
+    // the planner cannot lay out a race without a distance, or one shorter than any goal (profile: 1 km)
+    if (goal.type === 'race' && !(goal.meters >= LIMITS.minGoalKm * 1000)) return bad('goal-meters');
+    const inputs = normalizePlanInputs(raw.inputs);
+    if (!inputs) return bad('inputs');
+    let test = null;
+    if (raw.test !== null && raw.test !== undefined) {
+      const sessionId = isPlainObject(raw.test) ? cleanSessionId(raw.test.sessionId) : null;
+      if (!sessionId || TEST_KINDS.indexOf(raw.test.kind) < 0) return bad('test');
+      test = copyExtras({ kind: raw.test.kind, sessionId }, raw.test, ['kind', 'sessionId']);
+    }
+    if (!isMonday(raw.startDate)) return bad('startDate');
+    if (!Array.isArray(raw.weeks) || raw.weeks.length < 1 || raw.weeks.length > TRAINING_LIMITS.weeks) return bad('weeks');
+    const weeks = [];
+    for (let i = 0; i < raw.weeks.length; i++) {
+      const w = raw.weeks[i];
+      if (!isPlainObject(w) || w.start !== addDaysKey(raw.startDate, 7 * i)) return bad('week-start');
+      if (PHASES.indexOf(w.phase) < 0) return bad('week-phase');
+      if (WEEK_KINDS.indexOf(w.kind) < 0) return bad('week-kind');
+      const plannedKm = nullOr(w.plannedKm, v => numIn(v, 0, LIMITS.maxDistanceKm));
+      const plannedLongKm = nullOr(w.plannedLongKm, v => numIn(v, 0, 100));
+      if (plannedKm === undefined || plannedLongKm === undefined) return bad('week-km');
+      if (w.tuneUp !== undefined && w.tuneUp !== true && w.tuneUp !== false) return bad('week-tuneUp');
+      const week = { start: w.start, phase: w.phase, kind: w.kind, plannedKm, plannedLongKm };
+      if (w.tuneUp === true) week.tuneUp = true;
+      weeks.push(copyExtras(week, w, ['start', 'phase', 'kind', 'plannedKm', 'plannedLongKm', 'tuneUp']));
+    }
+    const plan = { id, createdAt: raw.createdAt, rulesVersion: raw.rulesVersion, status, goal, startDate: raw.startDate, inputs, test, weeks };
+    return { plan: copyExtras(plan, raw, Object.keys(plan)), reason: null };
+  }
+
+  function normalizeIntake(raw, warnings) {
+    const out = DEFAULT_TRAINING().intake;
+    if (raw === undefined || raw === null) return out;
+    if (!isPlainObject(raw)) { warn(warnings, 'training-field-invalid', { field: 'intake', value: cloneJson(raw) === undefined ? null : cloneJson(raw) }); return out; }
+    const take = (field, check) => {
+      const value = raw[field];
+      if (value === undefined || value === null) return;
+      const clean = check(value);
+      if (clean === undefined) warn(warnings, 'training-field-invalid', { field: 'intake.' + field, value: cloneJson(value) === undefined ? null : cloneJson(value) });
+      else out[field] = clean;
+    };
+    take('level', v => (LEVELS.indexOf(v) >= 0 ? v : undefined));
+    take('weeklyKm', v => numIn(v, 0, 300));
+    take('longestKm', v => numIn(v, 0, 100));
+    take('weeklyHours', v => (WEEKLY_HOURS.indexOf(v) >= 0 ? v : undefined));
+    take('injury', v => (typeof v === 'boolean' ? v : undefined));
+    take('at', v => (isDateKey(v) ? v : undefined));
+    // optional: the day weeklyKm / longestKm was true when that is not `at` (intakeDate)
+    for (const field of ['weeklyKm', 'longestKm']) {
+      take(field + 'At', v => (isDateKey(v) ? v : undefined));
+      if (out[field] === null || out[field + 'At'] === out.at) delete out[field + 'At'];
+    }
+    // optional: the "singles" switch, kept for the next plan (only true in the 5-8.5 h family)
+    take('singles', v => (typeof v === 'boolean' ? v : undefined));
+    if (hasOwn(out, 'singles')) out.singles = out.singles && out.weeklyHours === '5to8';
+    return out;
+  }
+
+  /** { version, at, answers: [bool x 7], cleared } or null. cleared always follows the answers. */
+  function normalizeScreening(raw) {
+    if (!isPlainObject(raw) || !Number.isInteger(raw.version) || raw.version < 1 || !isDateKey(raw.at)) return null;
+    if (!Array.isArray(raw.answers) || raw.answers.length !== SCREENING.questions || !raw.answers.every(a => typeof a === 'boolean')) return null;
+    return { version: raw.version, at: raw.at, answers: raw.answers.slice(), cleared: raw.answers.every(a => a === false) };
+  }
+
+  function normalizeSafety(raw, warnings) {
+    const out = DEFAULT_TRAINING().safety;
+    if (raw === undefined || raw === null) return out;
+    if (!isPlainObject(raw)) { warn(warnings, 'training-field-invalid', { field: 'safety', value: cloneJson(raw) === undefined ? null : cloneJson(raw) }); return out; }
+    if (raw.screening !== undefined && raw.screening !== null) {
+      out.screening = normalizeScreening(raw.screening);
+      if (!out.screening) warn(warnings, 'screening-dropped', { record: cloneJson(raw.screening) === undefined ? null : cloneJson(raw.screening) });
+      else if (raw.screening.cleared !== out.screening.cleared) warn(warnings, 'training-field-invalid', { field: 'safety.screening.cleared', value: cloneJson(raw.screening.cleared) === undefined ? null : cloneJson(raw.screening.cleared) });
+    }
+    // optional: the runner confirmed "the pain is gone" / "a doctor cleared me" on that day
+    for (const field of ['painClearedAt', 'doctorConfirmedAt']) {
+      if (raw[field] === undefined || raw[field] === null) continue;
+      if (isDateKey(raw[field])) out[field] = raw[field];
+      else warn(warnings, 'training-field-invalid', { field: 'safety.' + field, value: cloneJson(raw[field]) === undefined ? null : cloneJson(raw[field]) });
+    }
+    if (raw.firstMarathonAdvice !== undefined && raw.firstMarathonAdvice !== null) {
+      if (isDateKey(raw.firstMarathonAdvice)) out.firstMarathonAdvice = raw.firstMarathonAdvice;
+      else warn(warnings, 'training-field-invalid', { field: 'safety.firstMarathonAdvice', value: cloneJson(raw.firstMarathonAdvice) === undefined ? null : cloneJson(raw.firstMarathonAdvice) });
+    }
+    return out;
+  }
+
+  function normalizeHistoryEntry(raw) {
+    if (!isPlainObject(raw)) return null;
+    const id = shortText(raw.id, 80);
+    const goal = normalizePlanGoal(raw.goal);
+    const endDate = nullOr(raw.endDate, v => (isDateKey(v) ? v : undefined));
+    if (id === undefined || !goal || !isDateKey(raw.startDate) || endDate === undefined || HISTORY_STATUSES.indexOf(raw.status) < 0) return null;
+    const entry = { id, goal, startDate: raw.startDate, endDate, status: raw.status };
+    if (isPlainObject(raw.test) && TEST_KINDS.indexOf(raw.test.kind) >= 0 && cleanSessionId(raw.test.sessionId)) {
+      entry.test = { kind: raw.test.kind, sessionId: cleanSessionId(raw.test.sessionId) };
+    }
+    return copyExtras(entry, raw, ['id', 'goal', 'startDate', 'endDate', 'status', 'test']);
+  }
+
+  function normalizeFitnessEntry(raw) {
+    if (!isPlainObject(raw) || !isDateKey(raw.at) || FITNESS_SOURCES.indexOf(raw.source) < 0) return null;
+    const score = numIn(raw.score, 1, 100);
+    const fromScore = nullOr(raw.fromScore, v => numIn(v, 0, 100));
+    if (score === undefined || fromScore === undefined) return null;
+    if (raw.runIds !== undefined && !Array.isArray(raw.runIds)) return null;
+    const runIds = (raw.runIds || []).filter(id => typeof id === 'string' && id.length <= 120);
+    const entry = { at: raw.at, score: roundTo(score, 2), source: raw.source, runIds, fromScore: fromScore === null ? null : roundTo(fromScore, 2) };
+    // optional: the basis the paces of this score were confirmed with (docs/plan-engine.md §14.6)
+    const fromMeters = numIn(raw.fromMeters, 100, 300000), weeklyKm = numIn(raw.weeklyKm, 0, 300);
+    if (fromMeters !== undefined) entry.fromMeters = fromMeters;
+    if (weeklyKm !== undefined) entry.weeklyKm = weeklyKm;
+    return entry;
+  }
+
+  function normalizeDismissed(raw) {
+    if (!isPlainObject(raw) || !isDateKey(raw.at)) return null;
+    const key = shortText(raw.key, 200);
+    return key === undefined ? null : { key, at: raw.at };
+  }
+
+  function normalizeOverride(raw) {
+    if (!isPlainObject(raw) || !isDateKey(raw.date) || OVERRIDE_KINDS.indexOf(raw.kind) < 0 || !isDateKey(raw.at)) return null;
+    const out = { date: raw.date, kind: raw.kind };
+    if (raw.kind === 'move') {
+      if (!isDateKey(raw.to) || raw.to === raw.date) return null;
+      out.to = raw.to;
+    } else if (raw.to !== undefined && raw.to !== null) {
+      if (!isDateKey(raw.to)) return null;
+      out.to = raw.to;
+    }
+    out.at = raw.at;
+    if (raw.reason !== undefined && raw.reason !== null) {
+      if (typeof raw.reason !== 'string' || !CODE_RE.test(raw.reason)) return null;
+      out.reason = raw.reason;
+    }
+    return out;
+  }
+
+  const finitePair = v => Array.isArray(v) && v.length === 2 && v.every(x => typeof x === 'number' && Number.isFinite(x));
+  /** Prediction result { runId, seconds, residual, course, allOut } or undefined when invalid. */
+  function normalizePredictionResult(raw) {
+    if (!isPlainObject(raw)) return undefined;
+    const runId = shortText(raw.runId, 120);
+    const seconds = numIn(raw.seconds, 1, LIMITS.maxSeconds);
+    const residual = numIn(raw.residual, -5, 5);
+    const course = nullOr(raw.course, v => (COURSES.indexOf(v) >= 0 ? v : undefined));
+    const allOut = nullOr(raw.allOut, v => (typeof v === 'boolean' ? v : undefined));
+    if (runId === undefined || seconds === undefined || residual === undefined || course === undefined || allOut === undefined) return undefined;
+    return copyExtras({ runId, seconds, residual, course, allOut }, raw, ['runId', 'seconds', 'residual', 'course', 'allOut']);
+  }
+
+  /**
+   * A frozen prediction (PredictionLogEntry, docs/plan-engine.md §7.1) or null. The fields the store
+   * relies on are checked (id, raceDate, meters, frozenAt, seconds, p50, p80, late, result); the
+   * model's own record (anchor, flags, shadow, personalBias, ...) is kept as written.
+   */
+  function normalizePrediction(raw) {
+    if (!isPlainObject(raw)) return null;
+    const id = shortText(raw.id, 80);
+    const meters = numIn(raw.meters, 100, 300000);
+    const seconds = numIn(raw.seconds, 1, LIMITS.maxSeconds);
+    if (id === undefined || !isDateKey(raw.raceDate) || meters === undefined || !isDateKey(raw.frozenAt) || seconds === undefined) return null;
+    if (!finitePair(raw.p50) || !finitePair(raw.p80)) return null;
+    if (raw.late !== undefined && typeof raw.late !== 'boolean') return null;
+    let result = null;
+    if (raw.result !== undefined && raw.result !== null) {
+      result = normalizePredictionResult(raw.result);
+      if (result === undefined) return null;
+    }
+    const entry = cloneJson(raw);
+    entry.late = raw.late === true;
+    entry.result = result;
+    return entry;
+  }
+
+  /** One list of the training subtree: entries normalized (invalid ones reported), newest `max` kept. */
+  function trainingList(raw, name, clean, warnings) {
+    if (raw === undefined || raw === null) return [];
+    if (!Array.isArray(raw)) { warn(warnings, 'list-invalid', { field: 'training.' + name }); return []; }
+    const out = [];
+    raw.forEach((item, index) => {
+      const entry = clean(item);
+      if (entry) out.push(entry);
+      else warn(warnings, 'training-entry-dropped', { list: name, index, record: cloneJson(item) === undefined ? null : cloneJson(item) });
+    });
+    return out;
+  }
+  /** Later entries with the same key replace earlier ones (and move to the end). */
+  function dedupeLast(list, keyOf) {
+    const map = new Map();
+    for (const item of list) { const k = keyOf(item); map.delete(k); map.set(k, item); }
+    return Array.from(map.values());
+  }
+
+  /**
+   * The v3 `training` subtree from any stored value. Never throws; every list is shape-checked and
+   * length-capped (newest kept). A plan with an invalid shape becomes null ('plan-dropped', the record
+   * kept in the warning); everything else stays intact.
+   */
+  function normalizeTraining(raw, warnings) {
+    const out = DEFAULT_TRAINING();
+    if (raw === undefined || raw === null) return out;
+    if (!isPlainObject(raw)) { warn(warnings, 'training-field-invalid', { field: 'training', value: cloneJson(raw) === undefined ? null : cloneJson(raw) }); return out; }
+    for (const key of Object.keys(raw)) if (TRAINING_KEYS.indexOf(key) < 0) warn(warnings, 'state-key-dropped', { key: 'training.' + key });
+    out.intake = normalizeIntake(raw.intake, warnings);
+    out.safety = normalizeSafety(raw.safety, warnings);
+    if (raw.plan !== undefined && raw.plan !== null) {
+      const checked = normalizePlanRecord(raw.plan);
+      if (checked.plan) out.plan = checked.plan;
+      else warn(warnings, 'plan-dropped', { reason: checked.reason, record: cloneJson(raw.plan) === undefined ? null : cloneJson(raw.plan) });
+    }
+    out.history = capNewest(dedupeLast(trainingList(raw.history, 'history', normalizeHistoryEntry, warnings), e => e.id), TRAINING_LIMITS.history, warnings, 'history');
+    const fitness = trainingList(raw.fitness, 'fitness', normalizeFitnessEntry, warnings)
+      .map((e, i) => ({ e, i })).sort((a, b) => (a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.i - b.i)).map(x => x.e);
+    out.fitness = capNewest(fitness, TRAINING_LIMITS.fitness, warnings, 'fitness');
+    out.dismissed = capNewest(dedupeLast(trainingList(raw.dismissed, 'dismissed', normalizeDismissed, warnings), e => e.key), TRAINING_LIMITS.dismissed, warnings, 'dismissed');
+    out.overrides = capNewest(dedupeLast(trainingList(raw.overrides, 'overrides', normalizeOverride, warnings), e => e.date + '|' + e.kind), TRAINING_LIMITS.overrides, warnings, 'overrides');
+    const seen = new Set();
+    const predictions = trainingList(raw.predictions, 'predictions', normalizePrediction, warnings).filter(e => {
+      if (seen.has(e.id)) { warn(warnings, 'training-entry-dropped', { list: 'predictions', index: -1, reason: 'duplicate', record: e }); return false; }
+      seen.add(e.id);
+      return true;
+    });
+    out.predictions = capNewest(predictions, TRAINING_LIMITS.predictions, warnings, 'predictions');
+    return out;
+  }
+
   // ---------------------------------------------------------------- migration
 
   /**
    * migrateWithReport(raw) -> { state, warnings, fromVersion, failed }.
    * fromVersion: 1 for legacy (no schemaVersion), the stored version otherwise, null for
    * nothing/junk. Unknown top-level keys are dropped ('state-key-dropped'). Legacy (pre-v2) data
-   * also gets its manual/Strava twins merged (mergeLegacyTwins, 'run-twins-merged'). Never throws.
+   * also gets its manual/Strava twins merged (mergeLegacyTwins, 'run-twins-merged'). A v2 state only
+   * gains the v3 defaults (no run, log or setting of it changes). A state newer than v3 is read as
+   * far as v3 understands it ('schema-newer'; load() keeps its raw copy). Never throws.
    */
   function migrateWithReport(raw) {
     const warnings = [];
@@ -872,10 +1375,11 @@
       const fromVersion = Number.isInteger(version) && version >= 1 ? version : 1;
       if (fromVersion > SCHEMA_VERSION) warn(warnings, 'schema-newer', { version: fromVersion });
       for (const key of Object.keys(raw)) {
-        if (V2_KEYS.indexOf(key) < 0 && LEGACY_KEYS.indexOf(key) < 0) warn(warnings, 'state-key-dropped', { key });
+        if (STATE_KEYS.indexOf(key) < 0 && LEGACY_KEYS.indexOf(key) < 0) warn(warnings, 'state-key-dropped', { key });
       }
       const runList = normalizeRunList(raw.runHistory, warnings, 'runHistory');
-      const runHistory = fromVersion < SCHEMA_VERSION ? mergeLegacyTwins(runList, warnings) : runList;
+      // Only 0.3.x (pre-v2) data can hold unmerged manual/Strava twins; v2+ imports merge them.
+      const runHistory = fromVersion < 2 ? mergeLegacyTwins(runList, warnings) : runList;
       const recoveryLogs = normalizeRecoveryList(raw.recoveryLogs, warnings);
       const legacyMilestones = normalizeMilestones(raw.legacyMilestones !== undefined ? raw.legacyMilestones : raw.milestones, warnings);
       const strava = normalizeStrava(raw);
@@ -893,7 +1397,7 @@
           if (id !== null && !present.has(id) && !seen.has(id)) { seen.add(id); orphaned.push(id); }
         }
         if (orphaned.length) warn(warnings, 'strava-ids-orphaned', { count: orphaned.length, ids: orphaned });
-        if (fromVersion >= SCHEMA_VERSION) orphaned = [];
+        if (fromVersion >= 2) orphaned = [];
       }
       const ignoredList = normalizeIgnoredIds(raw.ignoredStravaIds, warnings);
 
@@ -902,6 +1406,7 @@
         profile,
         runHistory,
         recoveryLogs,
+        training: normalizeTraining(raw.training, warnings),
         legacyMilestones,
         ignoredStravaIds: orphaned.length ? normalizeIgnoredIds(ignoredList.concat(orphaned), null) : ignoredList,
         ignoredHealthIds: normalizeIgnoredHealthIds(raw.ignoredHealthIds, warnings),
@@ -921,7 +1426,7 @@
     }
   }
 
-  /** migrate(raw) -> v2 state. Pure, idempotent (migrate(migrate(x)) deep-equals migrate(x)). */
+  /** migrate(raw) -> v3 state. Pure, idempotent (migrate(migrate(x)) deep-equals migrate(x)). */
   function migrate(raw) {
     return migrateWithReport(raw).state;
   }
@@ -953,20 +1458,25 @@
 
   /**
    * load(storage, { now, key }) -> { state, warnings, recoveredFromCorruption, corruptKey,
-   * backupKey, fromVersion, needsSave }.
+   * backupKey, fromVersion, needsSave, restoredKey }.
    * - Nothing stored: defaults. Unreadable storage: defaults + 'storage-read-failed'.
    * - Unparseable or non-object JSON: the raw string is copied to
    *   'veyvo-state-corrupt-<YYYYMMDDHHmmss>' (digits of options.now; '-2', '-3' on collision)
    *   and defaults are returned with recoveredFromCorruption = true.
-   * - A legacy (or newer) state is migrated; its raw string is first copied once to
-   *   'veyvo-state-backup-v<version>' so the original data survives the next save.
+   * - A legacy (or newer) state is migrated; its raw string is first copied to
+   *   'veyvo-state-backup-v<version>' so the original data survives the next save. A different one
+   *   that comes later goes to '...-2' (an older version: the first copy stays the first) or takes
+   *   the key and moves the previous one to '...-2' (a newer version: the key is always current).
+   * - A pre-v3 state next to 'veyvo-state-backup-v3' (0.5 opened the data once): the training data is
+   *   taken back from that copy (restoreTraining; warning 'training-restored', restoredKey = the key).
+   *   After a successful save the caller passes restoredKey to settleRestore().
    * Never throws. The caller decides when to save (needsSave hints that it should).
    */
   function load(storage, options) {
     const opts = isPlainObject(options) ? options : {};
     const key = typeof opts.key === 'string' && opts.key ? opts.key : STORAGE_KEY;
     const result = (state, extra) => Object.assign({
-      state, warnings: [], recoveredFromCorruption: false, corruptKey: null, backupKey: null, fromVersion: null, needsSave: false
+      state, warnings: [], recoveredFromCorruption: false, corruptKey: null, backupKey: null, fromVersion: null, needsSave: false, restoredKey: null
     }, extra);
     let raw;
     try {
@@ -1001,31 +1511,159 @@
     const warnings = report.warnings;
     let backupKey = null;
     if (report.fromVersion !== SCHEMA_VERSION) {
-      const candidate = MIGRATION_BACKUP_PREFIX + report.fromVersion;
-      if (storageHas(storage, candidate)) backupKey = candidate;
-      else {
-        try { storage.setItem(candidate, text); backupKey = candidate; } catch (error) {
-          warnings.push({ code: 'migration-backup-failed', key: candidate, message: String((error && error.message) || error) });
-        }
+      const kept = keepRawCopy(storage, MIGRATION_BACKUP_PREFIX + report.fromVersion, text, report.fromVersion > SCHEMA_VERSION);
+      backupKey = kept.key;
+      if (kept.error) warnings.push({ code: 'migration-backup-failed', key: kept.failedKey, message: kept.error });
+    }
+    let state = report.state, restoredKey = null;
+    if (report.fromVersion < SCHEMA_VERSION && key === STORAGE_KEY) {
+      const candidate = MIGRATION_BACKUP_PREFIX + SCHEMA_VERSION;
+      const restored = restoreTraining(state, storageGet(storage, candidate));
+      if (restored.found) restoredKey = candidate;
+      if (restored.changed) {
+        state = restored.state;
+        warnings.push({ code: 'training-restored', key: candidate });
       }
     }
     const needsSave = report.fromVersion !== SCHEMA_VERSION || warnings.length > 0;
-    return result(report.state, { warnings, backupKey, fromVersion: report.fromVersion, needsSave });
+    return result(state, { warnings, backupKey, fromVersion: report.fromVersion, needsSave, restoredKey });
   }
 
-  /** save(storage, state, { key }) -> { ok, error?, bytes? }. Writes JSON; never throws. */
+  function storageGet(storage, key) {
+    try { const v = storage.getItem(key); return typeof v === 'string' ? v : null; } catch (e) { return null; }
+  }
+  const SECOND_COPY = '-2';
+  /**
+   * Keeps `text` (the raw string of a state of another schema version) under `key`; nothing to do when
+   * it is there already. See load() for what happens to a different copy. -> { key, error?, failedKey? }.
+   */
+  function keepRawCopy(storage, key, text, newerWins) {
+    const write = (k, v) => {
+      try { storage.setItem(k, v); return null; } catch (error) { return String((error && error.message) || error); }
+    };
+    const first = storageGet(storage, key);
+    const second = key + SECOND_COPY;
+    if (first === text) return { key };
+    if (first === null) {
+      const error = write(key, text);
+      return error ? { key: null, error, failedKey: key } : { key };
+    }
+    if (!newerWins) {
+      if (storageGet(storage, second) === text) return { key: second };
+      const error = write(second, text);
+      return error ? { key, error, failedKey: second } : { key: second };
+    }
+    write(second, first);
+    const error = write(key, text);
+    return error ? { key: null, error, failedKey: key } : { key };
+  }
+
+  /**
+   * restoreTraining(state, raw) -> { state, found, changed }. state: migrated from a file 0.5 saved; raw:
+   * the v3 string 0.5 put aside when it opened 0.6 data. Takes back what 0.5 dropped and nothing else:
+   * the training subtree (mergeTraining: the current data wins), the birth year, the goal type and race
+   * date (only while the goal distance is still the same), and the recovery logs that only hold 0.6
+   * readiness fields (0.5 could neither show nor edit them). A copy none of whose runs is left belongs
+   * to data the runner deleted or replaced in 0.5 and is not used. found: raw is a usable v3 state.
+   */
+  function restoreTraining(state, raw) {
+    const none = { state, found: false, changed: false };
+    if (typeof raw !== 'string') return none;
+    let parsed;
+    try { parsed = JSON.parse(stripBom(raw)); } catch (error) { return none; }
+    if (!isPlainObject(parsed) || toNumber(parsed.schemaVersion) !== SCHEMA_VERSION) return none;
+    const report = migrateWithReport(parsed);
+    if (report.failed) return none;
+    const kept = report.state;
+    const renamed = mergeRuns(state.runHistory, kept.runHistory).renamed.incoming; // twins 0.5 merged since
+    const ids = new Set(state.runHistory.map(run => run.id));
+    if (kept.profile.onboarded && !state.profile.onboarded) return none;
+    if (kept.runHistory.length && !kept.runHistory.some(run => ids.has(run.id) || ids.has(renamed.get(run.id)))) return none;
+    const profile = Object.assign({}, state.profile);
+    if (profile.birthYear === null) profile.birthYear = kept.profile.birthYear;
+    if (profile.goalDistanceKm === kept.profile.goalDistanceKm && profile.goalType === 'race' && profile.raceDate === null) {
+      profile.goalType = kept.profile.goalType;
+      profile.raceDate = kept.profile.raceDate;
+    }
+    const days = new Set(state.recoveryLogs.map(log => log.date));
+    const only06 = kept.recoveryLogs.filter(log => !days.has(log.date) && log.sleepHours === null && log.fatigue === null && log.soreness === null && !log.note.trim());
+    const recoveryLogs = only06.length ? state.recoveryLogs.concat(only06).sort(byDateKey) : state.recoveryLogs;
+    const next = Object.assign({}, state, { profile, recoveryLogs, training: mergeTraining(state.training, remapTraining(kept.training, renamed)) });
+    return { state: next, found: true, changed: !deepEqual(next, state) };
+  }
+
+  /**
+   * settleRestore(storage, restoredKey) -> boolean. Call it once the state load() restored is saved: the
+   * v3 copy moves to '...-2' (or goes, when there is no room), so the next time 0.5 opens 0.6 data it
+   * keeps a fresh copy again.
+   */
+  function settleRestore(storage, restoredKey) {
+    if (typeof restoredKey !== 'string' || restoredKey.indexOf(MIGRATION_BACKUP_PREFIX) !== 0) return false;
+    const text = storageGet(storage, restoredKey);
+    if (text === null) return false;
+    try {
+      storage.removeItem(restoredKey);
+      try { storage.setItem(restoredKey + SECOND_COPY, text); } catch (error) { /* no room: its content is saved in the state */ }
+      return true;
+    } catch (error) { return false; }
+  }
+
+  /**
+   * save(storage, state, { key, release }) -> { ok, error?, bytes?, dropped? }. Writes JSON; never throws.
+   * When the storage is full, the copies of already converted data go one by one (the second copies,
+   * then 'veyvo-state-backup-v2', then `release`: the restoredKey of load()) until the write fits;
+   * dropped names them. When it never fits they are all put back and the error is 'storage-full'.
+   * The v1 copy (it holds 0.3 data nothing else has) and corrupt copies are never touched.
+   */
   function save(storage, state, options) {
     const opts = isPlainObject(options) ? options : {};
     const key = typeof opts.key === 'string' && opts.key ? opts.key : STORAGE_KEY;
     if (!isPlainObject(state) || state.schemaVersion !== SCHEMA_VERSION) return { ok: false, error: 'state-invalid' };
     let json;
     try { json = JSON.stringify(state); } catch (error) { return { ok: false, error: 'serialize-failed' }; }
-    try {
-      storage.setItem(key, json);
-      return { ok: true, bytes: json.length };
-    } catch (error) {
-      return { ok: false, error: isQuotaError(error) ? 'storage-full' : 'storage-write-failed' };
+    const write = () => {
+      try { storage.setItem(key, json); return null; } catch (error) { return isQuotaError(error) ? 'storage-full' : 'storage-write-failed'; }
+    };
+    let error = write();
+    if (!error) return { ok: true, bytes: json.length };
+    if (error !== 'storage-full' || typeof storage.removeItem !== 'function') return { ok: false, error };
+    const spare = [];
+    for (let v = 2; v <= SCHEMA_VERSION; v++) spare.push(MIGRATION_BACKUP_PREFIX + v + SECOND_COPY);
+    for (let v = 2; v < SCHEMA_VERSION; v++) spare.push(MIGRATION_BACKUP_PREFIX + v);
+    if (typeof opts.release === 'string' && opts.release.indexOf(MIGRATION_BACKUP_PREFIX) === 0) spare.push(opts.release);
+    const removed = [];
+    for (const k of spare) {
+      const text = storageGet(storage, k);
+      if (text === null) continue;
+      try { storage.removeItem(k); } catch (e) { continue; }
+      removed.push([k, text]);
+      error = write();
+      if (!error) return { ok: true, bytes: json.length, dropped: removed.map(r => r[0]) };
+      if (error !== 'storage-full') break;
     }
+    for (const [k, text] of removed) { try { storage.setItem(k, text); } catch (e) { /* it fitted before */ } }
+    return { ok: false, error };
+  }
+
+  /**
+   * takeRawCopies(storage) -> { key: text } of every raw copy of older data next to the state
+   * ('veyvo-state-backup-v*', 'veyvo-state-corrupt-*'), removed from the storage: "Smazat všechna data" must not
+   * leave runs or health answers behind. putRawCopies(storage, copies) puts them back (Undo). Never throw.
+   */
+  function takeRawCopies(storage) {
+    const out = {};
+    try {
+      const keys = [];
+      for (let i = 0; i < storage.length; i++) keys.push(storage.key(i));
+      keys.filter(k => typeof k === 'string' && (k.indexOf(MIGRATION_BACKUP_PREFIX) === 0 || k.indexOf(CORRUPT_KEY_PREFIX) === 0)).forEach(k => {
+        const text = storageGet(storage, k);
+        try { storage.removeItem(k); if (text !== null) out[k] = text; } catch (error) { /* stays */ }
+      });
+    } catch (error) { /* storage unavailable */ }
+    return out;
+  }
+  function putRawCopies(storage, copies) {
+    Object.keys(copies || {}).forEach(k => { try { storage.setItem(k, copies[k]); } catch (error) { /* no room */ } });
   }
 
   // ---------------------------------------------------------------- backups
@@ -1040,7 +1678,8 @@
 
   /**
    * exportBackup(state, nutritionRaw, { appVersion, exportedAt }) -> pretty JSON string
-   * { app: 'VEYVO', kind: 'backup', schemaVersion: 2, appVersion, exportedAt, state, nutrition }.
+   * { app: 'VEYVO', kind: 'backup', schemaVersion: 3, appVersion, exportedAt, state, nutrition }.
+   * (0.5.0 and older refuse a v3 backup with 'schema-newer'; this version reads backups v1..v3.)
    * state is normalized with migrate(); nutritionRaw is the 'veyvo-pre-run-v1' string (or object);
    * anything that is not a JSON object becomes null.
    */
@@ -1057,7 +1696,7 @@
     const out = {};
     let any = false;
     for (const key of Object.keys(value)) {
-      if (!safeKey(key) || V2_KEYS.indexOf(key) >= 0 || LEGACY_KEYS.indexOf(key) >= 0) continue;
+      if (!safeKey(key) || STATE_KEYS.indexOf(key) >= 0 || LEGACY_KEYS.indexOf(key) >= 0) continue;
       const copy = cloneJson(value[key]);
       if (copy === undefined) continue;
       out[key] = copy;
@@ -1127,8 +1766,48 @@
    * applyBackup(current, parsed, { mode: 'replace' | 'merge' }) -> { ok, mode, state, nutrition, stats, warnings }.
    * replace: the backup state as is. merge: runs via mergeRuns, recovery logs and milestones
    * added where missing (current wins on the same date); profile, theme, language and
-   * connections stay current unless the current profile is not onboarded yet.
+   * connections stay current unless the current profile is not onboarded yet; the training
+   * subtree merges by mergeTraining (current plan wins, logs are unions).
    */
+  /**
+   * Merge of two normalized training subtrees (current wins, as everywhere in merge): the plan, the
+   * intake and the screening are the current ones when set, else the incoming ones; history and the
+   * prediction log are unions by id, fitness entries a union by (at, score, source) sorted by date,
+   * overrides a union by (date, kind) and declined proposals a union by key. A list at its cap keeps
+   * every current entry; the newest incoming-only ones fill the room that is left.
+   */
+  function mergeTraining(a, b) {
+    const cur = isPlainObject(a) ? a : DEFAULT_TRAINING(), inc = isPlainObject(b) ? b : DEFAULT_TRAINING();
+    const intakeSet = i => isPlainObject(i) && Object.keys(i).some(k => i[k] !== null);
+    const union = (x, y, keyOf, dateOf, max) => {
+      const seen = new Set(x.map(keyOf));
+      const sorted = list => list.map((e, i) => ({ e, i, d: dateOf(e) || '' })).sort((p, q) => (p.d < q.d ? -1 : p.d > q.d ? 1 : p.i - q.i)).map(r => r.e);
+      const extra = sorted(y.filter(e => !seen.has(keyOf(e))));
+      const room = Math.max(0, max - x.length);
+      const kept = extra.slice(Math.max(0, extra.length - room));
+      if (!x.length && y.length <= max) return y;
+      return kept.length ? sorted(x.concat(kept)) : x;
+    };
+    const fitness = union(cur.fitness, inc.fitness, e => e.at + '|' + e.score + '|' + e.source, e => e.at, TRAINING_LIMITS.fitness);
+    const out = {
+      intake: intakeSet(cur.intake) ? cur.intake : inc.intake,
+      // a confirmation belongs to the answers (or the pain) of its own side: it never crosses over
+      safety: Object.assign({
+        screening: cur.safety.screening || inc.safety.screening,
+        firstMarathonAdvice: cur.safety.firstMarathonAdvice || inc.safety.firstMarathonAdvice
+      }, confirmationsOf(cur.safety.screening || !inc.safety.screening ? cur.safety : inc.safety)),
+      plan: cur.plan || inc.plan,
+      history: union(cur.history, inc.history, e => e.id, e => e.startDate, TRAINING_LIMITS.history),
+      fitness,
+      dismissed: union(cur.dismissed, inc.dismissed, e => e.key, e => e.at, TRAINING_LIMITS.dismissed),
+      overrides: union(cur.overrides, inc.overrides, e => e.date + '|' + e.kind, e => e.at, TRAINING_LIMITS.overrides),
+      predictions: union(cur.predictions, inc.predictions, e => e.id, e => e.raceDate, TRAINING_LIMITS.predictions)
+    };
+    // The plan that stays active is never also an archived history entry.
+    if (out.plan) out.history = out.history.filter(e => e.id !== out.plan.id);
+    return normalizeTraining(out, null);
+  }
+
   function applyBackup(current, parsed, options) {
     const mode = isPlainObject(options) && options.mode === 'merge' ? 'merge' : 'replace';
     if (!parsed || parsed.ok !== true || !isPlainObject(parsed.state)) return { ok: false, mode, error: 'backup-invalid', state: current, nutrition: null, stats: null, warnings: [] };
@@ -1152,15 +1831,22 @@
     const legacyMilestones = base.legacyMilestones.concat(incoming.legacyMilestones.filter(m => !seen.has(m.date + '\n' + m.label)));
     const profile = base.profile.onboarded ? base.profile : incoming.profile;
     // A run this device still has wins over the backup's deletion of it (current wins, as everywhere in merge).
-    const ignoredStravaIds = normalizeIgnoredIds(base.ignoredStravaIds.concat(incoming.ignoredStravaIds.filter(id => !keptHere.has(id))), null);
-    const ignoredHealthIds = normalizeIgnoredHealthIds(base.ignoredHealthIds.concat(incoming.ignoredHealthIds.filter(id => !keptHealthHere.has(id))), null);
+    // At the cap the current ids stay and the newest incoming ones fill the room that is left.
+    const withRoom = (here, there, max) => {
+      const known = new Set(here);
+      const extra = there.filter(id => !known.has(id));
+      return here.concat(extra.slice(Math.max(0, extra.length - Math.max(0, max - here.length))));
+    };
+    const ignoredStravaIds = normalizeIgnoredIds(withRoom(base.ignoredStravaIds, incoming.ignoredStravaIds.filter(id => !keptHere.has(id)), MAX_IGNORED_STRAVA), null);
+    const ignoredHealthIds = normalizeIgnoredHealthIds(withRoom(base.ignoredHealthIds, incoming.ignoredHealthIds.filter(id => !keptHealthHere.has(id)), HEALTH.maxIgnored), null);
     const plannedDates = new Set(base.plannedWorkouts.map(p => p.date));
     const plannedWorkouts = base.plannedWorkouts.concat(incoming.plannedWorkouts.filter(p => !plannedDates.has(p.date)))
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     const exportKeys = new Set(base.exportLog.map(e => e.at + '\n' + e.workoutId + '\n' + e.format));
     const exportLog = normalizeExportLog(base.exportLog.concat(incoming.exportLog.filter(e => !exportKeys.has(e.at + '\n' + e.workoutId + '\n' + e.format)))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), null);
-    const state = Object.assign({}, base, { profile, runHistory: merged.runs, recoveryLogs, legacyMilestones, ignoredStravaIds, ignoredHealthIds, plannedWorkouts, exportLog });
+    const training = mergeTraining(remapTraining(base.training, merged.renamed.existing), remapTraining(incoming.training, merged.renamed.incoming));
+    const state = Object.assign({}, base, { profile, runHistory: merged.runs, recoveryLogs, training, legacyMilestones, ignoredStravaIds, ignoredHealthIds, plannedWorkouts, exportLog });
     return {
       ok: true, mode, state, nutrition: parsed.nutrition || null,
       stats: { added: merged.added, updated: merged.updated, unchanged: merged.unchanged, invalid: merged.invalid, ignored: incoming.runHistory.length - incomingRuns.length },
@@ -1234,17 +1920,38 @@
       if (charLength(name) > LIMITS.maxRunName) errors.push('run-name-too-long');
     } else if (input.name !== undefined && input.name !== null) errors.push('run-name-invalid');
 
+    // v3 feedback and manual heart rate: written only when the input has the field (null clears it).
+    const extra = {};
+    const FEEDBACK_ERRORS = { feel: 'feel-invalid', completion: 'completion-invalid', pain: 'pain-invalid', course: 'course-invalid', allOut: 'all-out-invalid', planSessionId: 'plan-session-invalid' };
+    for (const field of FEEDBACK_KEYS) {
+      if (!hasOwn(input, field) || input[field] === undefined) continue;
+      const value = feedbackValue(field, input[field]);
+      if (value === INVALID) errors.push(FEEDBACK_ERRORS[field]); else extra[field] = value;
+    }
+    for (const field of ['averageHeartrate', 'maxHeartrate']) {
+      if (!hasOwn(input, field) || input[field] === undefined) continue;
+      if (blank(input[field])) { extra[field] = null; continue; }
+      const n = toNumber(input[field]);
+      if (n > 0 && n <= 300) extra[field] = roundTo(n, 1); else if (errors.indexOf('hr-invalid') < 0) errors.push('hr-invalid');
+    }
+    if (filled(extra.averageHeartrate) && filled(extra.maxHeartrate) && extra.averageHeartrate > extra.maxHeartrate && errors.indexOf('hr-invalid') < 0) errors.push('hr-invalid');
+
     if (distance !== null && movingSeconds !== null && movingSeconds / distance < MIN_PLAUSIBLE_PACE) warnings.push('pace-implausible');
     if (errors.length) return { ok: false, run: null, errors, warnings };
     const run = { date, startTime, type, distance, movingSeconds, effort, note };
     if (name) run.name = name;
+    Object.assign(run, extra);
     return { ok: true, run, errors, warnings };
   }
 
   /**
    * validateRun(input, today | { today }) -> { ok, run, errors: [codes], warnings: [codes] }.
    * input: { date 'YYYY-MM-DD', startTime? 'HH:MM', type? code, distance km (number or '5,2'),
-   * movingSeconds (number) or time ('21:02', '1:09:40'), effort? 1..10, note?, name? }.
+   * movingSeconds (number) or time ('21:02', '1:09:40'), effort? 1..10, note?, name?,
+   * feel?, completion?, pain? { area, level }, course?, allOut?, planSessionId?, averageHeartrate?,
+   * maxHeartrate? } (the v3 fields are kept only when given; null means "unknown").
+   * v3 error codes: feel-invalid, completion-invalid, pain-invalid, course-invalid, all-out-invalid,
+   * plan-session-invalid, hr-invalid (0 < bpm <= 300, average <= max).
    * Error codes: input-invalid, today-invalid, date-required, date-invalid, date-future,
    * start-time-invalid, type-invalid, distance-required, distance-invalid, distance-range,
    * duration-required, duration-invalid, duration-range, effort-invalid, note-invalid,
@@ -1273,7 +1980,8 @@
   /**
    * addRun(state, input, { today, nowMs?, id? }) -> { ok, state, run, errors, warnings,
    * duplicateOf, undo: { op: 'add', runId } }. New manual run with id 'm-<nowMs>' (unique).
-   * duplicateOf names an existing run that looks like the same activity (not blocking).
+   * duplicateOf names an existing run that looks like the same activity (not blocking). input.separate:
+   * true keeps it counted as a run of its own (VeyvoRuns.countedRuns).
    */
   function addRun(state, input, options) {
     const base = baseState(state);
@@ -1288,15 +1996,22 @@
       while (used.has('m-' + n)) n++;
       id = 'm-' + n;
     }
-    const run = Object.assign({ id, source: 'manual' }, check.run);
+    const typed = Object.assign({ id, source: 'manual' }, check.run);
+    if (isPlainObject(input) && input.separate === true) typed.separate = true; // "Je to jiný běh"
+    const run = normalizeRun(typed, { index: -1, warnings: null }) || typed;
     const next = Object.assign({}, base, { runHistory: sortRuns(runs.concat([run])) });
     return { ok: true, state: next, run, errors: [], warnings: check.warnings, duplicateOf: findDuplicateId(runs, run, id), undo: { op: 'add', runId: id } };
   }
 
   /**
    * updateRun(state, id, patch, { today }) -> { ok, state, run, errors, warnings, undo }.
-   * patch may change date, startTime, type, distance, movingSeconds or time, effort, note, name;
-   * id, source and Strava fields stay. The future-date check only applies when the date changes.
+   * patch may change date, startTime, type, distance, movingSeconds or time, effort, note, name,
+   * the v3 feedback (feel, completion, pain, course, allOut, planSessionId; null clears one) and the
+   * heart rate (averageHeartrate, maxHeartrate); id, source and Strava fields stay. A heart rate cleared
+   * on an imported run stays cleared: the next import does not bring it back (run.hrCleared). A heart rate
+   * that only differs by rounding from the stored one is not a change. separate: true / false says the run
+   * is (not) a run of its own next to a similar one (VeyvoRuns.countedRuns). The
+   * future-date check only applies when the date changes.
    */
   function updateRun(state, id, patch, options) {
     const base = baseState(state);
@@ -1309,7 +2024,7 @@
       date: existing.date, startTime: existing.startTime, type: existing.type, distance: existing.distance,
       movingSeconds: existing.movingSeconds, effort: existing.effort, note: existing.note, name: existing.name
     };
-    for (const field of ['date', 'startTime', 'type', 'distance', 'effort', 'note', 'name']) {
+    for (const field of ['date', 'startTime', 'type', 'distance', 'effort', 'note', 'name'].concat(FEEDBACK_KEYS, ['averageHeartrate', 'maxHeartrate'])) {
       if (hasOwn(patch, field)) candidate[field] = patch[field];
     }
     if (hasOwn(patch, 'movingSeconds')) candidate.movingSeconds = patch.movingSeconds;
@@ -1318,8 +2033,34 @@
     const today = todayOf(isPlainObject(options) ? options : { today: options });
     const check = validateRunInput(candidate, today, !dateChanged);
     if (!check.ok) return failure(base, check.errors, { run: null, warnings: check.warnings });
-    const run = Object.assign({}, existing, check.run);
-    if (!check.run.name) delete run.name;
+    const edited = Object.assign({}, existing, check.run);
+    if (!check.run.name) delete edited.name;
+    const imported = existing.source === 'strava' || existing.source === 'health' || !!existing.healthId;
+    const fromHealth = !!existing.healthId || existing.hrUnsure === true;
+    const cleared = new Set(hrFieldList(existing.hrCleared) || []), own = new Set(hrFieldList(existing.hrOwn) || []);
+    for (const f of HR_FIELDS) {
+      if (!hasOwn(check.run, f)) continue;
+      if (filled(check.run[f])) {
+        // Forms show whole beats: the same value rounded is not an edit and never turns an Apple Health
+        // value into the runner's own. Nor does typing one back where a Health value had been emptied.
+        if (fromHealth && filled(existing[f]) && Math.round(existing[f]) === Math.round(check.run[f])) {
+          edited[f] = existing[f];
+          continue;
+        }
+        if (!(fromHealth && cleared.has(f))) own.add(f); // typed by the runner
+        cleared.delete(f);
+      } else {
+        own.delete(f);
+        if (imported && filled(existing[f])) cleared.add(f);
+      }
+    }
+    if (HR_FIELDS.some(f => hasOwn(check.run, f)) && filled(edited.averageHeartrate) && filled(edited.maxHeartrate) && edited.maxHeartrate < edited.averageHeartrate) {
+      return failure(base, ['hr-invalid'], { run: null, warnings: check.warnings });
+    }
+    if (typeof patch.separate === 'boolean') { if (patch.separate) edited.separate = true; else delete edited.separate; }
+    edited.hrCleared = Array.from(cleared);
+    edited.hrOwn = Array.from(own);
+    const run = normalizeRun(edited, { index: -1, warnings: null }) || edited;
     const next = Object.assign({}, base, { runHistory: sortRuns(runs.map(r => (r === existing ? run : r))) });
     return { ok: true, state: next, run, errors: [], warnings: check.warnings, undo: { op: 'update', before: existing } };
   }
@@ -1362,6 +2103,14 @@
     return { ok: true, state: next, run, errors: [], warnings: [], undo };
   }
 
+  /** The state with the runs of a mergeRuns result; training follows the runs whose id changed. */
+  function withRuns(base, merged) {
+    const next = Object.assign({}, base, { runHistory: merged.runs });
+    const training = remapTraining(base.training, merged.renamed.existing);
+    if (training !== base.training) next.training = training;
+    return next;
+  }
+
   /**
    * importStravaRuns(state, incoming) -> { ok, state, added, updated, unchanged, invalid, ignored, warnings }.
    * Runs whose Strava activity id is in state.ignoredStravaIds are skipped (counted in `ignored`);
@@ -1375,7 +2124,7 @@
     const merged = mergeRuns(runsOf(base), kept);
     const changed = merged.added > 0 || merged.updated > 0;
     return {
-      ok: true, state: changed ? Object.assign({}, base, { runHistory: merged.runs }) : base,
+      ok: true, state: changed ? withRuns(base, merged) : base,
       added: merged.added, updated: merged.updated, unchanged: merged.unchanged, invalid: merged.invalid,
       ignored: list.length - kept.length, warnings: merged.warnings
     };
@@ -1459,7 +2208,7 @@
     const at = isoOrNull(opts.at);
     if (at) health.lastImport = at;
     const next = Object.assign({}, base, { health });
-    if (merged.added > 0 || merged.updated > 0) next.runHistory = merged.runs;
+    if (merged.added > 0 || merged.updated > 0) Object.assign(next, withRuns(next, merged));
     return {
       ok: true, state: next, added: merged.added, updated: merged.updated, unchanged: merged.unchanged,
       invalid: invalid + merged.invalid, ignored: ignoredCount, twins, warnings: merged.warnings
@@ -1558,10 +2307,12 @@
 
   /**
    * upsertRecovery(state, log, { today }?) -> { ok, state, log, errors, undo }.
-   * log: { date, sleepHours?, fatigue?, soreness?, note? }. Fields left undefined keep the value
-   * already logged for that date (a check-in can be filled in several taps); null clears one.
+   * log: { date, sleepHours?, fatigue?, soreness?, note?, readiness? 1..5, ill? bool, pain? bool,
+   * restingHr? 30..120 }. Fields left undefined keep the value already logged for that date (a
+   * check-in can be filled in several taps); null clears one. The stored log always has all nine keys.
    * Error codes: input-invalid, date-required, date-invalid, date-future, sleep-invalid,
-   * fatigue-invalid, soreness-invalid, note-invalid, note-too-long, recovery-empty.
+   * fatigue-invalid, soreness-invalid, readiness-invalid, resting-hr-invalid, note-invalid,
+   * note-too-long, recovery-empty.
    */
   function upsertRecovery(state, log, options) {
     const base = baseState(state);
@@ -1574,7 +2325,7 @@
     else if (today && date > today) errors.push('date-future');
     const logs = Array.isArray(base.recoveryLogs) ? base.recoveryLogs.filter(isPlainObject) : [];
     const before = logs.find(item => item.date === date) || null;
-    const next = Object.assign({ date, sleepHours: null, fatigue: null, soreness: null, note: '' }, before || {}, { date });
+    const next = Object.assign({ date, sleepHours: null, fatigue: null, soreness: null, note: '', readiness: null, ill: null, pain: null, restingHr: null }, before || {}, { date });
     const metric = (field, min, max, integer, code) => {
       if (!hasOwn(log, field) || log[field] === undefined) return;
       if (blank(log[field])) { next[field] = null; return; }
@@ -1585,6 +2336,13 @@
     metric('sleepHours', 0, LIMITS.maxSleepHours, false, 'sleep-invalid');
     metric('fatigue', 1, 10, true, 'fatigue-invalid');
     metric('soreness', 0, 10, true, 'soreness-invalid');
+    metric('readiness', 1, 5, true, 'readiness-invalid');
+    metric('restingHr', 30, 120, true, 'resting-hr-invalid');
+    for (const field of ['ill', 'pain']) {
+      if (!hasOwn(log, field) || log[field] === undefined) continue;
+      if (log[field] === null || typeof log[field] === 'boolean') next[field] = log[field];
+      else if (errors.indexOf('readiness-invalid') < 0) errors.push('readiness-invalid');
+    }
     if (hasOwn(log, 'note') && log.note !== undefined) {
       if (log.note === null) next.note = '';
       else if (typeof log.note !== 'string') errors.push('note-invalid');
@@ -1593,7 +2351,8 @@
         if (charLength(next.note) > LIMITS.maxNote) errors.push('note-too-long');
       }
     }
-    if (!errors.length && next.sleepHours === null && next.fatigue === null && next.soreness === null && !next.note) errors.push('recovery-empty');
+    if (!errors.length && next.sleepHours === null && next.fatigue === null && next.soreness === null && !next.note &&
+      next.readiness === null && next.restingHr === null && next.ill === null && next.pain === null) errors.push('recovery-empty');
     if (errors.length) return failure(base, errors, { log: null });
     const recoveryLogs = logs.filter(item => item.date !== date).concat([next]).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     return { ok: true, state: Object.assign({}, base, { recoveryLogs }), log: next, errors: [], warnings: [], undo: { op: 'recovery', date, before } };
@@ -1612,13 +2371,18 @@
    * setProfile(state, patch) -> { ok, state, profile, errors, undo }. All-or-nothing.
    * name <= 40 characters (trimmed), goalDistanceKm 1..100 (number or '21,1'), targetSeconds
    * 60..172800 / 'mm:ss' / 'h:mm:ss' or null, days 1..7 ints 0..6 (deduplicated, sorted),
-   * onboarded boolean. Unknown patch keys are ignored.
+   * onboarded boolean, goalType 'race' | 'fitness' (a fitness goal has no race date), raceDate
+   * 'YYYY-MM-DD' or null (with today given: not in the past), birthYear 1900..(year of today - 10)
+   * or null. Unknown patch keys are ignored. setProfile(state, patch, { today }?).
    * Error codes: input-invalid, name-invalid, name-too-long, goal-distance-invalid,
-   * target-invalid, days-invalid, onboarded-invalid.
+   * target-invalid, days-invalid, onboarded-invalid, goal-type-invalid, race-date-invalid,
+   * race-date-past, birth-year-invalid.
    */
-  function setProfile(state, patch) {
+  function setProfile(state, patch, options) {
     const base = baseState(state);
-    const current = isPlainObject(base.profile) ? base.profile : DEFAULT_STATE().profile;
+    const current = isPlainObject(base.profile) ? Object.assign({}, base.profile) : DEFAULT_STATE().profile;
+    for (const [key, value] of [['goalType', 'race'], ['raceDate', null], ['birthYear', null]]) if (!hasOwn(current, key)) current[key] = value;
+    const today = todayOf(isPlainObject(options) ? options : { today: options });
     if (!isPlainObject(patch)) return failure(base, ['input-invalid'], { profile: current });
     const errors = [];
     const next = Object.assign({}, current);
@@ -1648,14 +2412,368 @@
     if (hasOwn(patch, 'onboarded')) {
       if (typeof patch.onboarded !== 'boolean') errors.push('onboarded-invalid'); else next.onboarded = patch.onboarded;
     }
+    if (hasOwn(patch, 'goalType')) {
+      if (GOAL_TYPES.indexOf(patch.goalType) < 0) errors.push('goal-type-invalid'); else next.goalType = patch.goalType;
+    }
+    if (hasOwn(patch, 'raceDate')) {
+      if (blank(patch.raceDate)) next.raceDate = null;
+      else if (typeof patch.raceDate !== 'string' || !isDateKey(patch.raceDate.trim())) errors.push('race-date-invalid');
+      else if (today && patch.raceDate.trim() < today) errors.push('race-date-past');
+      else next.raceDate = patch.raceDate.trim();
+    }
+    if (hasOwn(patch, 'birthYear')) {
+      if (blank(patch.birthYear)) next.birthYear = null;
+      else {
+        const n = toNumber(patch.birthYear);
+        const max = today ? Number(today.slice(0, 4)) - 10 : 2100;
+        if (Number.isInteger(n) && n >= 1900 && n <= max) next.birthYear = n; else errors.push('birth-year-invalid');
+      }
+    }
+    // A fitness goal (Kondice) has no race date; its target time may stay (the planner ignores it).
+    if (next.goalType === 'fitness') next.raceDate = null;
     if (errors.length) return failure(base, errors, { profile: current });
     return { ok: true, state: Object.assign({}, base, { profile: next }), profile: next, errors: [], warnings: [], undo: { op: 'profile', before: current } };
+  }
+
+  // ---------------------------------------------------------------- plan engine helpers (v3)
+  // Each returns { ok, state, errors, warnings, undo } like the other helpers; the undo token
+  // { op: 'training', before } restores the whole previous training subtree.
+
+  function trainingOf(state) {
+    return isPlainObject(state.training) ? normalizeTraining(state.training, null) : DEFAULT_TRAINING();
+  }
+  function withTraining(base, before, training, extra) {
+    return Object.assign({ ok: true, state: Object.assign({}, base, { training }), errors: [], warnings: [], undo: { op: 'training', before } }, extra || {});
+  }
+  const optionsOf = options => (isPlainObject(options) ? options : { today: options });
+
+  const INTAKE_FRESH_DAYS = 30;
+  /** The day the declared weeklyKm / longestKm was true: its own date, else the day of the whole answer; or null. */
+  function intakeDate(intake, field) {
+    if (!isPlainObject(intake) || blank(intake[field])) return null;
+    const at = filled(intake[field + 'At']) ? intake[field + 'At'] : intake.at;
+    return isDateKey(at) ? at : null;
+  }
+  /**
+   * freshIntake(intake, today) -> the intake with weeklyKm / longestKm older than 30 days (or from the
+   * future) taken out: what the plan engine may build on. The same object when nothing is too old.
+   */
+  function freshIntake(intake, today) {
+    if (!isPlainObject(intake) || !isDateKey(today)) return intake;
+    let out = intake;
+    const dayOf = key => Date.parse(key + 'T00:00:00Z') / 86400000;
+    for (const field of ['weeklyKm', 'longestKm']) {
+      if (blank(intake[field])) continue;
+      const at = intakeDate(intake, field);
+      const age = at !== null ? dayOf(today) - dayOf(at) : null;
+      if (age !== null && age >= 0 && age <= INTAKE_FRESH_DAYS) continue;
+      out = Object.assign({}, out, { [field]: null });
+      delete out[field + 'At'];
+    }
+    return out;
+  }
+
+  /**
+   * setIntake(state, patch, { today }) -> result with intake. patch: { level 'runner'|'beginner',
+   * weeklyKm 0..300, longestKm 0..100, weeklyHours 'lt5'|'5to8'|'gt8', injury bool, singles bool } (null
+   * clears a field, missing fields stay; singles is stored only once given and is true only with
+   * weeklyHours '5to8'); `at` becomes today. weeklyKmAt / longestKmAt (stored only when it is not `at`):
+   * the day the value was true - the patch's own date (never after today), else today for a changed value
+   * and the old date for a repeated or untouched one. Errors: input-invalid, today-invalid, intake-invalid.
+   */
+  function setIntake(state, patch, options) {
+    const base = baseState(state);
+    if (!isPlainObject(patch)) return failure(base, ['input-invalid']);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const before = trainingOf(base);
+    const intake = Object.assign({}, before.intake);
+    const checks = {
+      level: v => (LEVELS.indexOf(v) >= 0 ? v : undefined),
+      weeklyKm: v => { const n = toNumber(v); return Number.isFinite(n) && n >= 0 && n <= 300 ? roundTo(n, 1) : undefined; },
+      longestKm: v => { const n = toNumber(v); return Number.isFinite(n) && n >= 0 && n <= 100 ? roundTo(n, 2) : undefined; },
+      weeklyHours: v => (WEEKLY_HOURS.indexOf(v) >= 0 ? v : undefined),
+      injury: v => (typeof v === 'boolean' ? v : undefined),
+      singles: v => (typeof v === 'boolean' ? v : undefined)
+    };
+    let bad = false;
+    for (const field of Object.keys(checks)) {
+      if (!hasOwn(patch, field) || patch[field] === undefined) continue;
+      if (blank(patch[field])) { intake[field] = null; continue; }
+      const clean = checks[field](patch[field]);
+      if (clean === undefined) bad = true; else intake[field] = clean;
+    }
+    for (const field of ['weeklyKm', 'longestKm']) {
+      const key = field + 'At';
+      const given = hasOwn(patch, key) && filled(patch[key]) ? patch[key] : null;
+      if (given !== null && !isDateKey(given)) bad = true;
+      let at = today;
+      if (given !== null && isDateKey(given)) at = given > today ? today : given;
+      else if (intake[field] === before.intake[field]) at = intakeDate(before.intake, field) || today;
+      if (intake[field] === null || at === today) delete intake[key]; else intake[key] = at;
+    }
+    if (bad) return failure(base, ['intake-invalid']);
+    if (intake.singles === null) delete intake.singles;
+    else if (hasOwn(intake, 'singles')) intake.singles = intake.singles && intake.weeklyHours === '5to8';
+    intake.at = today;
+    return withTraining(base, before, Object.assign({}, before, { intake }), { intake });
+  }
+
+  /**
+   * recordScreening(state, { answers: [bool x 7] }, { today }) -> result with screening. The VEYVO
+   * health questions (docs/plan-engine.md §8): cleared = every answer false; stored with version 1
+   * and at = today. Other answers than before take back doctorConfirmedAt. Errors: input-invalid,
+   * today-invalid, screening-invalid.
+   */
+  function recordScreening(state, input, options) {
+    const base = baseState(state);
+    if (!isPlainObject(input)) return failure(base, ['input-invalid']);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const screening = normalizeScreening({ version: SCREENING.version, at: today, answers: input.answers });
+    if (!screening) return failure(base, ['screening-invalid']);
+    const before = trainingOf(base);
+    const safety = Object.assign({}, before.safety, { screening });
+    if (!before.safety.screening || !deepEqual(before.safety.screening.answers, screening.answers)) delete safety.doctorConfirmedAt;
+    return withTraining(base, before, Object.assign({}, before, { safety }), { screening });
+  }
+
+  /** recordFirstMarathonAdvice(state, { today }) -> result: safety.firstMarathonAdvice = today. Error: today-invalid. */
+  function recordFirstMarathonAdvice(state, options) {
+    const base = baseState(state);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const before = trainingOf(base);
+    const safety = Object.assign({}, before.safety, { firstMarathonAdvice: today });
+    return withTraining(base, before, Object.assign({}, before, { safety }));
+  }
+
+  function confirmationsOf(safety) {
+    const out = {};
+    for (const field of ['painClearedAt', 'doctorConfirmedAt']) if (safety[field]) out[field] = safety[field];
+    return out;
+  }
+
+  /**
+   * confirmSafety(state, 'pain' | 'doctor', { today }) -> result: safety.painClearedAt (the runner says the pain is
+   * gone) or safety.doctorConfirmedAt (a doctor cleared the runner) = today. Errors: today-invalid, input-invalid.
+   */
+  function confirmSafety(state, what, options) {
+    const base = baseState(state);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const field = what === 'pain' ? 'painClearedAt' : what === 'doctor' ? 'doctorConfirmedAt' : null;
+    if (!field) return failure(base, ['input-invalid']);
+    const before = trainingOf(base);
+    return withTraining(base, before, Object.assign({}, before, { safety: Object.assign({}, before.safety, { [field]: today }) }));
+  }
+
+  /** History entry for a plan that ends today (finished once its last week is over). */
+  function historyEntryOf(plan, today, attempted) {
+    const lastSunday = addDaysKey(plan.weeks[plan.weeks.length - 1].start, 6);
+    const finished = plan.goal.type === 'race' && today > lastSunday;
+    const end = finished ? lastSunday : (today < plan.startDate ? plan.startDate : today);
+    const entry = { id: plan.id, goal: plan.goal, startDate: plan.startDate, endDate: end, status: finished ? 'finished' : 'archived' };
+    // its test day: a run on it may have been the all-out test, so the next plan waits with another one (§14.13)
+    if (plan.test) entry.test = { kind: plan.test.kind, sessionId: plan.test.sessionId };
+    const remembered = [attempted, plan.inputs && plan.inputs.attempted].filter(isDateKey).sort().pop();
+    if (remembered) entry.attempted = remembered;
+    return entry;
+  }
+  /** attempted: the day a run on a test day is remembered by (VeyvoPlanner, docs/plan-engine.md §14.17); else what the plan's inputs remember. */
+  function archiveInto(training, today, attempted) {
+    if (!training.plan) return training.history;
+    const history = training.history.filter(e => e.id !== training.plan.id).concat([historyEntryOf(training.plan, today, attempted)]);
+    return history.slice(Math.max(0, history.length - TRAINING_LIMITS.history));
+  }
+
+  /**
+   * The intake with the "singles" choice of a plan (plan.inputs.singles is the live switch; the intake
+   * keeps it for the next plan). Unchanged when both agree.
+   */
+  function intakeOf(training, plan) {
+    const singles = !!(plan && plan.inputs.singles && training.intake.weeklyHours === '5to8');
+    return singles === (training.intake.singles === true) ? training.intake : Object.assign({}, training.intake, { singles });
+  }
+
+  /**
+   * startPlan(state, plan, { today }) -> result with plan. plan: the skeleton VeyvoPlanner.generate
+   * returns (shape checked like a stored plan, docs/plan-engine.md §7.2); it becomes the active plan
+   * and a previous plan moves into history. Its id is made unique ('<id>-2', ...) when the active plan or
+   * the history already uses it. Errors: today-invalid, plan-invalid.
+   */
+  function startPlan(state, plan, options) {
+    const base = baseState(state);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const checked = normalizePlanRecord(isPlainObject(plan) ? Object.assign({}, plan, { status: 'active' }) : plan);
+    if (!checked.plan) return failure(base, ['plan-invalid'], { reason: checked.reason });
+    const before = trainingOf(base);
+    // VeyvoPlanner ids are 'pl-<day>-<goal>': a plan remade the same day for the same goal gets '-2', '-3', ...
+    const taken = new Set(before.history.map(e => e.id).concat(before.plan ? [before.plan.id] : []));
+    if (taken.has(checked.plan.id)) {
+      const stem = checked.plan.id.slice(0, 72);
+      let n = 2;
+      while (taken.has(stem + '-' + n)) n += 1;
+      checked.plan.id = stem + '-' + n;
+    }
+    const history = archiveInto(before, today);
+    // choices for days ahead (move, skip, shorten, ...) belong to the plan being replaced
+    const overrides = before.overrides.filter(o => o.date < today && !(o.to >= today));
+    return withTraining(base, before, Object.assign({}, before, { intake: intakeOf(before, checked.plan), plan: checked.plan, history, overrides }), { plan: checked.plan });
+  }
+
+  /**
+   * updatePlan(state, plan, { today, dismiss? }) -> result with plan. Saves a changed version of the active
+   * plan in place (VeyvoPlanner.applyProposal: same id and startDate, so no history entry); dismiss is a proposal
+   * key that is not offered again. When the plan's running days changed (one more run a week) the profile follows,
+   * and the undo token takes both back. Errors: today-invalid, plan-not-found, plan-invalid.
+   */
+  function updatePlan(state, plan, options) {
+    const base = baseState(state);
+    const o = optionsOf(options);
+    const today = todayOf(o);
+    if (!today) return failure(base, ['today-invalid']);
+    const before = trainingOf(base);
+    if (!before.plan) return failure(base, ['plan-not-found']);
+    const checked = normalizePlanRecord(plan);
+    if (!checked.plan) return failure(base, ['plan-invalid'], { reason: checked.reason });
+    if (checked.plan.id !== before.plan.id || checked.plan.startDate !== before.plan.startDate) return failure(base, ['plan-invalid'], { reason: 'other-plan' });
+    const training = Object.assign({}, before, { plan: checked.plan });
+    if (o.dismiss !== undefined && o.dismiss !== null) {
+      const entry = normalizeDismissed({ key: o.dismiss, at: today });
+      if (entry) training.dismissed = before.dismissed.filter(d => d.key !== entry.key).concat([entry]).slice(-TRAINING_LIMITS.dismissed);
+    }
+    const result = withTraining(base, before, training, { plan: checked.plan });
+    const days = checked.plan.inputs.days, had = before.plan.inputs.days;
+    if (!days.length || String(days) === String(had)) return result;
+    const set = setProfile(result.state, { days }, { today });
+    if (!set.ok) return failure(base, set.errors);
+    return Object.assign(result, { state: set.state, undo: { op: 'batch', steps: [result.undo, set.undo] } });
+  }
+
+  /** archivePlan(state, { today, attempted? }) -> result (attempted: the day of a run that may have been the plan's test): the active plan moves into history. Errors: today-invalid, plan-not-found. */
+  function archivePlan(state, options) {
+    const base = baseState(state);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const before = trainingOf(base);
+    if (!before.plan) return failure(base, ['plan-not-found']);
+    return withTraining(base, before, Object.assign({}, before, { intake: intakeOf(before, before.plan), plan: null, history: archiveInto(before, today, optionsOf(options).attempted) }));
+  }
+
+  /**
+   * acceptFitness(state, { score, source, runIds, fromMeters?, weeklyKm? }, { today }) -> result with entry.
+   * Appends an accepted fitness score (rounded to 0.01) dated today; fromScore is the score it replaces.
+   * fromMeters / weeklyKm (from Proposal.action) keep the basis of its paces. source 'revert' without a
+   * score goes back to the score, and the basis, before the last accepted one.
+   * Errors: input-invalid, today-invalid, fitness-invalid.
+   */
+  function acceptFitness(state, input, options) {
+    const base = baseState(state);
+    if (!isPlainObject(input)) return failure(base, ['input-invalid']);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const before = trainingOf(base);
+    const list = before.fitness;
+    const last = list.length ? list[list.length - 1] : null;
+    let score = input.score, basis = input;
+    if (input.source === 'revert' && blank(score)) {
+      const back = list.length >= 2 ? list[list.length - 2] : null;
+      score = back ? back.score : (last && last.fromScore !== null ? last.fromScore : undefined);
+      basis = back || {};
+    }
+    const runIds = input.runIds === undefined || input.runIds === null ? [] : input.runIds;
+    if (!Array.isArray(runIds) || !runIds.every(id => typeof id === 'string')) return failure(base, ['fitness-invalid']);
+    const entry = normalizeFitnessEntry({ at: today, score: typeof score === 'number' ? score : toNumber(score), source: input.source, runIds, fromScore: last ? last.score : null, fromMeters: basis.fromMeters, weeklyKm: basis.weeklyKm });
+    if (!entry || entry.score < 10) return failure(base, ['fitness-invalid']);
+    const fitness = list.concat([entry]).map((e, i) => ({ e, i })).sort((a, b) => (a.e.at < b.e.at ? -1 : a.e.at > b.e.at ? 1 : a.i - b.i)).map(x => x.e);
+    return withTraining(base, before, Object.assign({}, before, { fitness: fitness.slice(Math.max(0, fitness.length - TRAINING_LIMITS.fitness)) }), { entry });
+  }
+
+  /** declineProposal(state, key, { today }) -> result: the proposal key is not offered again. Errors: today-invalid, proposal-invalid. */
+  function declineProposal(state, key, options) {
+    const base = baseState(state);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const entry = normalizeDismissed({ key, at: today });
+    if (!entry) return failure(base, ['proposal-invalid']);
+    const before = trainingOf(base);
+    const dismissed = before.dismissed.filter(d => d.key !== entry.key).concat([entry]);
+    return withTraining(base, before, Object.assign({}, before, { dismissed: dismissed.slice(Math.max(0, dismissed.length - TRAINING_LIMITS.dismissed)) }));
+  }
+
+  /**
+   * addOverride(state, { date, kind, to?, reason? }, { today }) -> result with override. One override
+   * per date and kind (a new one replaces it); kind 'move' needs a different `to` date; at = today.
+   * Errors: input-invalid, today-invalid, override-invalid.
+   */
+  function addOverride(state, input, options) {
+    const base = baseState(state);
+    if (!isPlainObject(input)) return failure(base, ['input-invalid']);
+    const today = todayOf(optionsOf(options));
+    if (!today) return failure(base, ['today-invalid']);
+    const raw = { date: input.date, kind: input.kind, at: today };
+    if (input.to !== undefined && input.to !== null) raw.to = input.to;
+    if (input.reason !== undefined && input.reason !== null) raw.reason = input.reason;
+    const override = normalizeOverride(raw);
+    if (!override) return failure(base, ['override-invalid']);
+    const before = trainingOf(base);
+    const overrides = before.overrides.filter(o => !(o.date === override.date && o.kind === override.kind)).concat([override]);
+    return withTraining(base, before, Object.assign({}, before, { overrides: overrides.slice(Math.max(0, overrides.length - TRAINING_LIMITS.overrides)) }), { override });
+  }
+
+  /** removeOverride(state, date, kind?) -> result (every override of that date when kind is left out). Error: override-not-found. */
+  function removeOverride(state, date, kind) {
+    const base = baseState(state);
+    const before = trainingOf(base);
+    const match = o => o.date === date && (kind === undefined || kind === null || o.kind === kind);
+    if (!before.overrides.some(match)) return failure(base, ['override-not-found']);
+    return withTraining(base, before, Object.assign({}, before, { overrides: before.overrides.filter(o => !match(o)) }));
+  }
+
+  /**
+   * freezePrediction(state, entry) -> { ok, state, entry, added, errors }. Stores a frozen
+   * prediction (VeyvoFitness.freezeRecord) once: an entry with the same id already there leaves the
+   * state unchanged (added: false). Bookkeeping, no undo. Error: prediction-invalid.
+   */
+  function freezePrediction(state, entry) {
+    const base = baseState(state);
+    const clean = normalizePrediction(entry);
+    if (!clean) return failure(base, ['prediction-invalid'], { entry: null, added: false });
+    const training = trainingOf(base);
+    const existing = training.predictions.find(p => p.id === clean.id);
+    if (existing) return { ok: true, state: base, entry: existing, added: false, errors: [], warnings: [], undo: null };
+    const predictions = training.predictions.concat([clean]);
+    const next = Object.assign({}, training, { predictions: predictions.slice(Math.max(0, predictions.length - TRAINING_LIMITS.predictions)) });
+    return { ok: true, state: Object.assign({}, base, { training: next }), entry: clean, added: true, errors: [], warnings: [], undo: null };
+  }
+
+  /**
+   * attachPredictionResult(state, id, { runId, seconds, residual, course, allOut } | null) -> { ok, state,
+   * entry, changed, errors }. Records the race result of a frozen prediction, replaces it when the run
+   * changed, or clears it (null: the run is gone); the same result again changes nothing. Bookkeeping,
+   * no undo. Error: prediction-invalid.
+   */
+  function attachPredictionResult(state, id, result) {
+    const base = baseState(state);
+    const training = trainingOf(base);
+    const index = training.predictions.findIndex(p => p.id === id);
+    const clean = result === null ? null : normalizePredictionResult(result);
+    if (index < 0 || clean === undefined) return failure(base, ['prediction-invalid'], { entry: null, changed: false });
+    const current = training.predictions[index];
+    if (deepEqual(current.result, clean)) return { ok: true, state: base, entry: current, changed: false, errors: [], warnings: [], undo: null };
+    const entry = Object.assign({}, current, { result: clean });
+    const predictions = training.predictions.map((p, i) => (i === index ? entry : p));
+    return { ok: true, state: Object.assign({}, base, { training: Object.assign({}, training, { predictions }) }), entry, changed: true, errors: [], warnings: [], undo: null };
   }
 
   /**
    * applyUndo(state, undo) -> { ok, state, errors }. Reverts a token from addRun, updateRun,
    * deleteRun, upsertRecovery, deleteRecovery, setProfile, schedulePlanned, unschedulePlanned,
-   * restoreIgnoredStrava or restoreIgnoredHealth on the current state.
+   * restoreIgnoredStrava, restoreIgnoredHealth or a plan-engine helper (op 'training': the whole
+   * previous training subtree) on the current state. { op: 'batch', steps: [tokens] } reverts several
+   * tokens of one action, last first (all or nothing); anything else changed since stays.
    */
   function applyUndo(state, undo) {
     const base = baseState(state);
@@ -1693,6 +2811,19 @@
     }
     if (undo.op === 'profile' && isPlainObject(undo.before)) {
       return { ok: true, state: Object.assign({}, base, { profile: undo.before }), errors: [] };
+    }
+    if (undo.op === 'training' && isPlainObject(undo.before)) {
+      return { ok: true, state: Object.assign({}, base, { training: cloneJson(undo.before) }), errors: [] };
+    }
+    if (undo.op === 'batch' && Array.isArray(undo.steps)) {
+      let next = base;
+      for (const step of undo.steps.slice().reverse()) {
+        if (!isPlainObject(step) || step.op === 'batch') return failure(base, ['undo-invalid']);
+        const r = applyUndo(next, step);
+        if (!r.ok) return failure(base, r.errors);
+        next = r.state;
+      }
+      return { ok: true, state: next, errors: [] };
     }
     return failure(base, ['undo-invalid']);
   }
@@ -1750,9 +2881,40 @@
         'wrong-app': 'Soubor není záloha VEYVO.',
         'wrong-kind': 'Soubor není záloha VEYVO.',
         'schema-invalid': 'Verze zálohy není platná.',
-        'schema-newer': 'Záloha je z novější verze VEYVO. Nejdřív aktualizuj aplikaci.'
+        'schema-newer': 'Záloha je z novější verze VEYVO. Nejdřív aktualizuj aplikaci.',
+        'goal-type-invalid': 'Vyber cíl: závod, nebo kondici.',
+        'race-date-invalid': 'Datum závodu není platné.',
+        'race-date-past': 'Datum závodu nemůže být v minulosti.',
+        'birth-year-invalid': 'Rok narození zadej jako čtyřmístné číslo, např. 1990.',
+        'intake-invalid': 'Údaje o běhání nejsou platné.',
+        'screening-invalid': 'Odpověz na všech 7 zdravotních otázek.',
+        'plan-invalid': 'Plán se nepodařilo uložit, protože není platný.',
+        'plan-not-found': 'Žádný aktivní plán tu není.',
+        'planner-missing': 'Plán teď nejde vytvořit. Restartuj aplikaci a zkus to znovu.',
+        'planner-failed': 'Plán se nepodařilo sestavit.',
+        'test-date-invalid': 'Den testu musí být v nabízených dnech.',
+        'test-too-short': 'Běh je kratší než 5 km, test z něj nejde spočítat.',
+        'test-time-required': 'Zadej čas samotných 5 km.',
+        'test-time-invalid': 'Tenhle čas k celému běhu nesedí. Zadej čas samotných 5 km.',
+        'test-date-blocked': 'Test nemůže být do 2 dnů po tvrdém tréninku. Vyber jiný den.',
+        'fitness-invalid': 'Skóre kondice není platné.',
+        'proposal-invalid': 'Návrh se nepodařilo najít.',
+        'override-invalid': 'Změnu tréninku se nepodařilo uložit.',
+        'override-not-found': 'Změnu tréninku se nepodařilo najít.',
+        'prediction-invalid': 'Odhad času není platný.',
+        'feel-invalid': 'Vyber, jak trénink šel.',
+        'completion-invalid': 'Vyber, jestli jsi odběhl celý trénink.',
+        'pain-invalid': 'Místo bolesti nebo její sílu vyber ze seznamu.',
+        'course-invalid': 'Vyber náročnost trati.',
+        'all-out-invalid': 'Vyber, jestli to byl běh naplno.',
+        'plan-session-invalid': 'Trénink z plánu se nepodařilo najít.',
+        'hr-invalid': 'Tep zadej v rozmezí 1–300; průměr nesmí být vyšší než maximum.',
+        'readiness-invalid': 'Odpověz Ano nebo Ne a zotavení vyber na stupnici 1–5.',
+        'resting-hr-invalid': 'Ranní tep zadej v rozmezí 30–120.'
       },
       notice: {
+        painCleared: 'Zapsáno: bolest je pryč. Plán začne zlehka.', doctorConfirmed: 'Zapsáno: lékař ti trénink povolil.',
+        testConfirmed: 'Běh je zapsaný jako test.', testRejected: 'Dobře, test to nebyl.', testMissed: 'Dobře, test v ten den neproběhl. Plán najde nový den.',
         runsDropped: { one: '{n} běh se nepodařilo načíst.', few: '{n} běhy se nepodařilo načíst.', many: '{n} běhu se nepodařilo načíst.', other: '{n} běhů se nepodařilo načíst.' },
         runsAdded: { one: 'Přidán {n} běh.', few: 'Přidány {n} běhy.', many: 'Přidáno {n} běhu.', other: 'Přidáno {n} běhů.' },
         runsUpdated: { one: 'Doplněn {n} běh.', few: 'Doplněny {n} běhy.', many: 'Doplněno {n} běhu.', other: 'Doplněno {n} běhů.' },
@@ -1761,6 +2923,9 @@
         corrupt: 'Uložená data byla poškozená. Jejich kopie zůstala uschovaná a VEYVO začíná nanovo.',
         corruptCopyFailed: 'Uložená data byla poškozená a jejich kopii se nepodařilo uschovat.',
         storageReadFailed: 'Uložená data nejdou přečíst. Změny se nemusí uložit.',
+        trainingRestored: 'Plán a údaje o tréninku se vrátily z doby, než se data otevřela ve starší verzi VEYVO.',
+        migrationBackupFailed: 'Kopii dat z předchozí verze se nepodařilo uschovat. Stáhni si zálohu v Nastavení.',
+        copiesDropped: 'Úložiště je plné, proto VEYVO smazalo kopii dat z předchozí verze. Stáhni si zálohu v Nastavení.',
         migrated: 'Data z předchozí verze VEYVO byla převedena.',
         legacyKept: 'Starší data AI trenéra (chat, týdenní plány) se už nezobrazují, ale zůstávají v zálohách.',
         schemaNewer: 'Data pocházejí z novější verze VEYVO. Některé údaje se nemusí zobrazit.',
@@ -1778,6 +2943,19 @@
         recoverySaved: 'Regenerace uložena.',
         profileSaved: 'Profil uložen.',
         backupRestored: 'Záloha obnovena.',
+        planCreated: 'Plán je vytvořený.',
+        planArchived: 'Plán je ukončený.',
+        pacesUpdated: 'Nová tempa platí.',
+        pacesReverted: 'Platí zase předchozí tempa.',
+        planUpdated: 'Plán je upravený.',
+        planRealigned: 'Plán teď vychází z toho, co je opravdu odběháno.',
+        testScheduled: 'Test je v plánu {date}.',
+        proposalDeclined: 'Tempa zůstávají beze změny.',
+        planDeclined: 'Plán zůstává beze změny.',
+        overrideSaved: 'Změna tréninku uložena.',
+        overrideRemoved: 'Trénink je zase podle plánu.',
+        intakeSaved: 'Údaje o běhání uloženy.',
+        screeningSaved: 'Odpovědi uloženy.',
         undo: 'Vrátit'
       }
     },
@@ -1831,9 +3009,40 @@
         'wrong-app': 'This file is not a VEYVO backup.',
         'wrong-kind': 'This file is not a VEYVO backup.',
         'schema-invalid': 'The backup version is not valid.',
-        'schema-newer': 'This backup comes from a newer VEYVO. Update the app first.'
+        'schema-newer': 'This backup comes from a newer VEYVO. Update the app first.',
+        'goal-type-invalid': 'Choose a goal: a race or getting fitter.',
+        'race-date-invalid': 'The race date is not valid.',
+        'race-date-past': 'The race date cannot be in the past.',
+        'birth-year-invalid': 'Enter the birth year as four digits, e.g. 1990.',
+        'intake-invalid': 'The running details are not valid.',
+        'screening-invalid': 'Answer all 7 health questions.',
+        'plan-invalid': 'The plan could not be saved because it is not valid.',
+        'plan-not-found': 'There is no active plan.',
+        'planner-missing': 'The plan cannot be created right now. Restart the app and try again.',
+        'planner-failed': 'The plan could not be put together.',
+        'test-date-invalid': 'The test day must be one of the days on offer.',
+        'test-too-short': 'The run is shorter than 5 km, so it cannot be the test.',
+        'test-time-required': 'Enter the time of the 5 km alone.',
+        'test-time-invalid': 'That time does not fit the whole run. Enter the time of the 5 km alone.',
+        'test-date-blocked': 'The test cannot be within 2 days of a hard workout. Choose another day.',
+        'fitness-invalid': 'The fitness score is not valid.',
+        'proposal-invalid': 'The suggestion could not be found.',
+        'override-invalid': 'The workout change could not be saved.',
+        'override-not-found': 'The workout change could not be found.',
+        'prediction-invalid': 'The time prediction is not valid.',
+        'feel-invalid': 'Choose how the workout went.',
+        'completion-invalid': 'Choose whether you ran the whole workout.',
+        'pain-invalid': 'Choose the pain area and level from the list.',
+        'course-invalid': 'Choose how hard the course was.',
+        'all-out-invalid': 'Choose whether it was an all-out run.',
+        'plan-session-invalid': 'The plan workout could not be found.',
+        'hr-invalid': 'Enter heart rate between 1 and 300; the average cannot be above the maximum.',
+        'readiness-invalid': 'Answer Yes or No and pick recovery from 1 to 5.',
+        'resting-hr-invalid': 'Enter the morning heart rate between 30 and 120.'
       },
       notice: {
+        painCleared: 'Noted: the pain is gone. The plan starts gently.', doctorConfirmed: 'Noted: a doctor cleared you to train.',
+        testConfirmed: 'The run is logged as the test.', testRejected: 'All right, it was not the test.', testMissed: 'All right, there was no test that day. The plan finds a new day.',
         runsDropped: { one: '{n} run could not be loaded.', other: '{n} runs could not be loaded.' },
         runsAdded: { one: '{n} run added.', other: '{n} runs added.' },
         runsUpdated: { one: '{n} run updated.', other: '{n} runs updated.' },
@@ -1842,6 +3051,9 @@
         corrupt: 'Saved data was damaged. A copy was kept and VEYVO is starting fresh.',
         corruptCopyFailed: 'Saved data was damaged and a copy could not be kept.',
         storageReadFailed: 'Saved data cannot be read. Changes may not be saved.',
+        trainingRestored: 'Your plan and training data are back from before the data was opened in an older VEYVO.',
+        migrationBackupFailed: 'A copy of the data from the previous version could not be kept. Save a backup in Settings.',
+        copiesDropped: 'Storage is full, so VEYVO deleted its copy of the data from the previous version. Save a backup in Settings.',
         migrated: 'Data from the previous VEYVO version was converted.',
         legacyKept: 'Older AI coach data (chat, weekly plans) is no longer shown but stays in your backups.',
         schemaNewer: 'This data comes from a newer VEYVO. Some details may not show.',
@@ -1859,6 +3071,19 @@
         recoverySaved: 'Recovery saved.',
         profileSaved: 'Profile saved.',
         backupRestored: 'Backup restored.',
+        planCreated: 'The plan is ready.',
+        planArchived: 'The plan has ended.',
+        pacesUpdated: 'The new paces apply.',
+        pacesReverted: 'The previous paces apply again.',
+        planUpdated: 'The plan is updated.',
+        planRealigned: 'The plan follows what you have really run.',
+        testScheduled: 'The test is in the plan on {date}.',
+        proposalDeclined: 'The paces stay as they are.',
+        planDeclined: 'The plan stays as it is.',
+        overrideSaved: 'Workout change saved.',
+        overrideRemoved: 'The workout follows the plan again.',
+        intakeSaved: 'Running details saved.',
+        screeningSaved: 'Answers saved.',
         undo: 'Undo'
       }
     }
@@ -1869,14 +3094,19 @@
     RUN_TYPES, LIMITS, DUPLICATE, HEALTH, MESSAGES, EXPORT_LOG_MAX,
     DEFAULT_STATE,
     migrate, migrateWithReport, normalizeRun, typeCode, parseClockDuration, isDateKey,
-    load, save,
+    load, save, restoreTraining, settleRestore, takeRawCopies, putRawCopies,
     LEGACY_BACKUP_KEY: MIGRATION_BACKUP_PREFIX + '1',
     exportBackup, parseBackup, applyBackup, backupFileName, legacyExtras,
-    mergeRuns, importStravaRuns, isDuplicateRun, stravaActivityIds, sortRuns,
+    mergeRuns, remapTraining, importStravaRuns, isDuplicateRun, stravaActivityIds, sortRuns,
     importHealthRuns, healthRunFrom, healthImportSince, restoreIgnoredHealth,
     validateRun, addRun, updateRun, deleteRun, restoreIgnoredStrava,
     upsertRecovery, deleteRecovery, setProfile, applyUndo,
-    schedulePlanned, unschedulePlanned, logExport
+    schedulePlanned, unschedulePlanned, logExport,
+    // v3 plan engine
+    DEFAULT_TRAINING, TRAINING_LIMITS, SCREENING, FEEDBACK_KEYS, PAIN_AREAS,
+    normalizeTraining, normalizePlan: plan => normalizePlanRecord(plan).plan,
+    INTAKE_FRESH_DAYS, intakeDate, freshIntake, setIntake, recordScreening, recordFirstMarathonAdvice, confirmSafety, startPlan, updatePlan, archivePlan, acceptFitness,
+    declineProposal, addOverride, removeOverride, freezePrediction, attachPredictionResult
   };
 
   if (root.VeyvoI18n && typeof root.VeyvoI18n.register === 'function') {

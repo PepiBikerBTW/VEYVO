@@ -689,6 +689,53 @@ g:hover > .ch-bar-hover { opacity: .06; }
 .ln-tick { font: 500 13px var(--font-num); fill: var(--text-faint); font-variant-numeric: tabular-nums; }
 .ln-tick-goal { fill: var(--text); font-weight: 600; }
 .ln-empty { font: 500 12.5px var(--font-ui); fill: var(--text-faint); }
+/* prediction band (0.6): 80 % light, 50 % darker, point tick, dashed goal tick */
+.ch-band-track { fill: var(--mark-track); }
+.ch-band80 { fill: var(--accent-soft-2); }
+.ch-band80.is-low { stroke: var(--accent-line); stroke-width: 1; stroke-dasharray: 3 2; }
+.ch-band50 { fill: var(--accent); opacity: .55; }
+.ch-band80.is-proj { fill: var(--cool-soft); }
+.ch-band50.is-proj { fill: var(--cool); opacity: .5; }
+.ch-band-mark { fill: var(--text); transform-box: fill-box; transform-origin: center; }
+.ch-band-label { font: 600 12.5px var(--font-ui); fill: var(--text-muted); }
+.ch-band-time { font: 600 16px var(--font-num); fill: var(--text); font-variant-numeric: tabular-nums; }
+.ch-band-edge { font: 500 12px var(--font-num); fill: var(--text-faint); font-variant-numeric: tabular-nums; }
+.ch-band-edge-50 { fill: var(--text-muted); }
+.ch-band-key .ch-band50 { opacity: .55; }
+/* phase lane (0.6, HTML): one cell per week, phase labels below, progress rail with --f */
+.vchart-phase { display: flex; flex-direction: column; gap: 6px; }
+.ch-phase-lane {
+  display: grid;
+  grid-template-columns: repeat(var(--n, 1), minmax(0, 1fr));
+  grid-template-rows: 14px auto 3px;
+  column-gap: 2px; row-gap: 5px;
+  align-items: end;
+}
+.ch-phase-wk { grid-row: 1; display: block; height: 14px; background: var(--seg-off); border-radius: 2px; }
+.ch-phase-wk.is-seg-start { margin-left: 4px; }
+.ch-phase-wk.is-done { background: var(--seg-on); opacity: .55; }
+.ch-phase-wk.is-recovery { height: 8px; }
+.ch-phase-wk.is-taper { height: 10px; }
+.ch-phase-wk.is-race {
+  background: repeating-conic-gradient(var(--checker) 0 25%, transparent 0 50%) 0 0 / 6px 6px;
+  outline: 1px solid var(--line-strong); outline-offset: -1px; opacity: .8;
+}
+.ch-phase-wk.is-tuneup { box-shadow: inset 0 3px 0 var(--accent); }
+.ch-phase-wk.is-current { background: var(--accent); opacity: 1; height: 14px; }
+.ch-phase-name {
+  grid-row: 2; min-width: 0; padding-left: 4px;
+  font: 500 var(--fs-xs)/1.2 var(--font-ui); color: var(--text-faint);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border-left: 1px solid var(--line);
+}
+@media (max-width: 760px) { .ch-phase-name.is-narrow { visibility: hidden; } }
+.ch-phase-name.is-current { color: var(--text); font-weight: 600; border-left-color: var(--accent-line); }
+.ch-phase-rail { grid-row: 3; grid-column: 1 / -1; height: 3px; background: var(--mark-track); border-radius: 0 2px 2px 0; overflow: hidden; }
+.ch-phase-fill { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; transform: scaleX(var(--f, 0)); }
+.ch-phase-fill.is-anim { animation: veyvo-phase-fill var(--dur-5) var(--ease-out) .12s both; }
+@keyframes veyvo-phase-fill { from { transform: scaleX(0); } to { transform: scaleX(var(--f, 0)); } }
+[data-anim="off"] .ch-phase-fill.is-anim { animation: none; }
+.ch-phase-caption { margin: 0; font-size: var(--fs-sm); color: var(--text-muted); }
 .spark-line { fill: none; stroke: var(--text-muted); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .spark-area { fill: var(--text-muted); opacity: .1; }
 .spark-dot { fill: var(--accent); }
@@ -752,4 +799,6 @@ g:hover > .ch-bar-hover { opacity: .06; }
   .dlg-body { padding: 4px 16px 16px; }
   .dlg-foot { padding: 12px 16px; }
   .dlg-foot .btn { flex: 1; }
+  /* three buttons: each as wide as its label needs */
+  .dlg-foot .btn:first-child:nth-last-child(n + 3), .dlg-foot .btn:first-child:nth-last-child(n + 3) ~ .btn { flex-basis: auto; padding: 0 10px; }
 }

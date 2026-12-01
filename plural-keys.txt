@@ -1,4 +1,6 @@
-probe-plural-keys
+# Czech plural entries of every VeyvoI18n namespace: key :: text for n = 1 / text for n = 5.
+# tests/i18n.test.js checks that this list matches the registered plural objects exactly; add new plural keys here.
+charts.pace.desc :: 1 běh od {from} do {to}. Rychlejší tempo je výš. / 5 běhů od {from} do {to}. Rychlejší tempo je výš.
 common.count.days :: 1 den / 5 dní
 common.count.hours :: 1 hodina / 5 hodin
 common.count.km :: 1 kilometr / 5 kilometrů
@@ -9,15 +11,41 @@ common.count.weeks :: 1 týden / 5 týdnů
 common.count.workouts :: 1 trénink / 5 tréninků
 nutrition.calc.servingsWord :: porce / porcí
 nutrition.calc.squaresAria :: 1 porce / 5 porcí
+plan.header.weeksLeft :: za 1 týden / za 5 týdnů
 plan.week.ago :: Před 1 týdnem / Před 5 týdny
 plan.week.ahead :: Za 1 týden / Za 5 týdnů
+planSetup.running.weeklyLog :: Předvyplněno z tvých zápisů za poslední 1 týden. / Předvyplněno z tvých zápisů za posledních 5 týdnů.
+planSetup.summary.perWeekUnit :: trénink týdně / tréninků týdně
+planSetup.summary.weeksUnit :: týden / týdnů
+planner.count.strides :: 1 rovinka / 5 rovinek
+planner.count.weeks :: 1 týden / 5 týdnů
+planner.desc.strides :: Na konci 1 rovinka. / Na konci 5 rovinek.
+planner.proposal.realign :: 1 trénink vynechán. Přerovnáme plán? / 5 tréninků po sobě vynecháno. Přerovnáme plán?
+planner.proposal.trendUp :: 1 rychlý trénink šel lehčeji než plán. Navrhujeme skóre kondice o 1 bod výš, tedy o něco rychlejší tempa. / 5 rychlých tréninků po sobě šlo lehčeji než plán. Navrhujeme skóre kondice o 1 bod výš, tedy o něco rychlejší tempa.
+planner.reason.postRace :: Po závodě jen lehce, první rychlý trénink nejdřív za 1 den. / Po závodě jen lehce, první rychlý trénink nejdřív za 5 dní.
+planner.reason.repeatWeek :: Po 1 dni pauzy se vracíme na asi tři čtvrtiny dřívějšího objemu. / Po 5 dnech pauzy se vracíme na asi tři čtvrtiny dřívějšího objemu.
+planner.reason.restartBase :: Po 1 dni pauzy začínáme znovu zlehka, na asi {pct} % dřívějšího objemu a bez rychlých tréninků. / Po 5 dnech pauzy začínáme znovu zlehka, na asi {pct} % dřívějšího objemu a bez rychlých tréninků.
+planner.warning.breakStart :: Po 1 dni bez běhu plán začne zlehka, asi na {pct} % dřívějšího objemu. / Po 5 dnech bez běhu plán začne zlehka, asi na {pct} % dřívějšího objemu.
+planner.warning.bridge :: Plán začne 1 týdnem přípravy na plán. / Plán začne 5 týdny přípravy na plán.
+planner.warning.planExtended :: Aby příprava byla bezpečná, má plán 1 týden. / Aby příprava byla bezpečná, má plán 5 týdnů.
+planner.warning.planLong :: Do závodu zbývá 1 týden, plán je delší než obvykle. / Do závodu zbývá 5 týdnů, plán je delší než obvykle.
+planner.warning.planShort :: Do závodu zbývá jen 1 týden, plán je kratší než obvykle. / Do závodu zbývá jen 5 týdnů, plán je kratší než obvykle.
+settings.data.planWeeksLabel :: týden plánu / týdnů plánu
 settings.data.plannedLabel :: naplánovaný trénink / naplánovaných tréninků
+settings.data.predictionsLabel :: uložený odhad / uložených odhadů
 settings.data.preview.newRuns :: z toho 1 nový / z toho 5 nových
+settings.data.preview.planWeeks :: 1 týden / 5 týdnů
 settings.data.preview.warnings :: 1 záznam se nepodařilo načíst a obnoví se bez něj. / 5 záznamů se nepodařilo načíst a obnoví se bez nich.
 settings.data.recoveryLabel :: záznam regenerace / záznamů regenerace
 settings.data.runsLabel :: běh / běhů
+settings.health.ignored :: 1 smazaný běh z Apple Zdraví se znovu nenačítá. / 5 smazaných běhů z Apple Zdraví se znovu nenačítá.
+settings.health.imported :: Z Apple Zdraví přibyl 1 běh. / Z Apple Zdraví přibylo 5 běhů.
+settings.health.skipped :: 1 běh bez vzdálenosti se nenačetl. / 5 běhů bez vzdálenosti se nenačetlo.
+settings.health.updated :: 1 běh doplněn o údaje z Apple Zdraví. / 5 běhů doplněno o údaje z Apple Zdraví.
 settings.profile.daysCount :: 1 den v týdnu / 5 dní v týdnu
 settings.strava.ignored :: 1 smazaný běh ze Stravy se znovu nenačítá. / 5 smazaných běhů ze Stravy se znovu nenačítá.
+settings.training.plan.history :: V historii je 1 ukončený plán. / V historii je 5 ukončených plánů.
+store.notice.healthRestored :: 1 smazaný běh z Apple Zdraví se může znovu načíst. / 5 smazaných běhů z Apple Zdraví se může znovu načíst.
 store.notice.runsAdded :: Přidán 1 běh. / Přidáno 5 běhů.
 store.notice.runsDropped :: 1 běh se nepodařilo načíst. / 5 běhů se nepodařilo načíst.
 store.notice.runsMerged :: 1 běh ze Stravy byl spojen s ručním zápisem. / 5 běhů ze Stravy bylo spojeno s ručními zápisy.
@@ -26,4 +54,3 @@ store.notice.runsUpdated :: Doplněn 1 běh. / Doplněno 5 běhů.
 store.notice.stravaRestored :: 1 smazaný běh ze Stravy se může znovu načíst. / 5 smazaných běhů ze Stravy se může znovu načíst.
 ui.strava.imported :: Ze Stravy přibyl 1 běh. / Ze Stravy přibylo 5 běhů.
 workout.est.open :: Nezahrnuje 1 krok do stisku Lap. / Nezahrnuje 5 kroků do stisku Lap.
-probe-plural-keys: 0 checks passed in 0.6 s

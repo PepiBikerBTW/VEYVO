@@ -78,7 +78,8 @@ async function syncStrava() {
   return activities.filter(item => ['Run', 'TrailRun', 'VirtualRun'].includes(item.sport_type || item.type)).map(item => ({
     id: String(item.id), name: item.name, sportType: item.sport_type || item.type, startDate: item.start_date, startDateLocal: item.start_date_local,
     distanceKm: Math.round(item.distance / 10) / 100, movingTime: item.moving_time, elapsedTime: item.elapsed_time,
-    averageHeartrate: item.average_heartrate || null, totalElevationGain: item.total_elevation_gain || 0
+    averageHeartrate: item.average_heartrate || null, maxHeartrate: item.max_heartrate || null,
+    totalElevationGain: item.total_elevation_gain || 0
   }));
 }
 function closeOauthServer() { if (oauthServer) { oauthServer.close(); oauthServer = null; } }

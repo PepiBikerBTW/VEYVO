@@ -121,13 +121,14 @@
           one: 'Nezahrnuje {n} krok do stisku Lap.', few: 'Nezahrnuje {n} kroky do stisku Lap.',
           many: 'Nezahrnuje {n} kroku do stisku Lap.', other: 'Nezahrnuje {n} kroků do stisku Lap.'
         },
+        plan: 'Vzdálenost a čas počítá plán z tvého lehkého tempa.',
         unpaced: 'Kroky bez tempa odhad nezahrnuje.'
       },
       steps: {
-        title: 'Průběh',
+        title: 'Průběh', last: '{name} (poslední)',
         untilLap: 'do stisku Lap',
         byFeel: 'podle pocitu',
-        hr: '{low}–{high} tep/min',
+        hr: '{range} tep/min',
         repeat: '{n}× opakuj'
       },
       errors: {
@@ -386,13 +387,14 @@
         paced: 'Estimate: steps with a target pace count at the middle of the range, the rest at your easy pace of {pace} /km.',
         pacedOnly: 'Estimate: steps with a target pace count at the middle of the range.',
         open: { one: 'Leaves out {n} step that ends when you press Lap.', other: 'Leaves out {n} steps that end when you press Lap.' },
+        plan: 'Distance and time come from your plan and your easy pace.',
         unpaced: 'Steps without a pace are left out of the estimate.'
       },
       steps: {
-        title: 'Steps',
+        title: 'Steps', last: '{name} (last one)',
         untilLap: 'until you press Lap',
         byFeel: 'by feel',
-        hr: '{low}–{high} bpm',
+        hr: '{range} bpm',
         repeat: 'Repeat {n}×'
       },
       errors: {
@@ -689,6 +691,24 @@
   }
 
   /**
+   * estimateOf(workout, derived) -> { distanceM, seconds, ... } | null. A plan session has one distance and time, the
+   * planner's (Session.plannedKm / plannedMinutes; plan: true), so the sheet, the plan and the overview agree.
+   */
+  function estimateOf(w, d) {
+    const est = Workouts.estimate(w, { easyPaceSecPerKm: easyPaceOf(d && (d.paces || d.estimatePaces)) });
+    const p = d && d.plan;
+    if (!p || !w || typeof w.id !== 'string') return est;
+    for (const block of [p.pre].concat(p.weeks || [], [p.postRace])) {
+      for (const day of (block && block.days) || []) {
+        const sn = day.session;
+        if (!sn || sn.id !== w.id || !sn.workout || JSON.stringify(sn.workout.steps) !== JSON.stringify(w.steps)) continue;
+        return Object.assign({}, est, { distanceM: Math.round(sn.plannedKm * 1000), seconds: Math.round(sn.plannedMinutes * 60), plan: true });
+      }
+    }
+    return est;
+  }
+
+  /**
    * profileBlocks(workout, { easyPace, refPace }) -> [{ intensity, seconds, level, inRepeat }]
    * A drawing of the prescription, repeats expanded: width ~ planned seconds (distance at the step's
    * pace, else the easy pace, else 6:00 /km; lap-button steps 5 min), height ~ intensity (faster
@@ -778,6 +798,11 @@
   function paceRange(fast, slow) { return fmt.pace(fast) + EN_DASH + fmt.pace(slow) + NB + '/km'; }
   /** Czech typography plus no line break inside number ranges ('3:50–3:57', '15–20'). */
   function prose(text) { return fmt.typo(String(text || '')).replace(/(\d)\u2013(?=\d)/g, '$1\u2060\u2013\u2060'); }
+  /** The last repeat of a set stands alone (no recovery after it): the same step as the one repeated before it. */
+  function lastRep(before, step) {
+    const same = before && before.kind === 'repeat' && before.steps.find(x => x.intensity === 'active');
+    return !!same && !!step && step.intensity === 'active' && JSON.stringify(same.duration) === JSON.stringify(step.duration);
+  }
   function stepAmount(step, locale) {
     const d = step.duration;
     if (d.type === 'time') return fmt.typo(Workouts.format.time(d.seconds));
@@ -787,7 +812,7 @@
   function stepTarget(step) {
     const tg = step.target;
     if (tg && tg.type === 'pace') return { text: paceRange(tg.fastSecPerKm, tg.slowSecPerKm), strong: true };
-    if (tg && tg.type === 'hr') return { text: t('steps.hr', { low: Math.round(tg.lowBpm), high: Math.round(tg.highBpm) }), strong: true };
+    if (tg && tg.type === 'hr') return { text: t('steps.hr', { range: Workouts.format.hrRange(tg, I18n.getLocale()) }), strong: true };
     if (step.intensity === 'active' && typeof step.label === 'string' && step.label.trim()) return { text: '', strong: false };
     return { text: t('steps.byFeel'), strong: false };
   }
@@ -845,6 +870,28 @@
    */
   function appleNative(platform) { return !!(platform && platform.kind === 'ios' && platform.watch && platform.watch.supported); }
 
+  /**
+   * Heart-rate options for intervals.icu (0.6): bpm targets of plan sessions are written as % LTHR
+   * (preferred) or % HR, read from derived.fitness.hr (VeyvoFitness.assess); only plausible values.
+   * Apple Health data goes to no third party: when an anchor of the limits comes from a run of Apple
+   * Health, or it is not known where it comes from, the answer is { stripHeartRate: true } and the
+   * converter leaves out every heart rate, in the targets and in the description.
+   */
+  function intervalsHrOptions(d) {
+    const hr = d && d.fitness && d.fitness.hr;
+    const R = root.VeyvoRuns;
+    if (!hr || !R || typeof R.heartRateLimitsFrom !== 'function' || !R.heartRateLimitsFrom(hr, d.runs).shareable) return { stripHeartRate: true };
+    const bpmOf = v => {
+      const n = v && typeof v === 'object' ? v.bpm : null;
+      return typeof n === 'number' && Number.isFinite(n) && n >= 80 && n <= 230 ? Math.round(n) : null;
+    };
+    const out = {};
+    const lthr = bpmOf(hr.lthr), maxHr = bpmOf(hr.max);
+    if (lthr) out.lthrBpm = lthr;
+    if (maxHr) out.maxHrBpm = maxHr;
+    return out;
+  }
+
   /** The day "Naplánovat" uses: the workout's own date from today on, else today. */
   function watchDate(workout, today) { return workout && isKey(workout.date) && workout.date >= today ? workout.date : today; }
 
@@ -860,6 +907,7 @@
       params: params || {},
       resolved,
       workout: resolved ? resolved.workout : null,
+      hrPrivate: intervalsHrOptions(app.derived()).stripHeartRate === true,
       originalName: resolved ? resolved.workout.name : '',
       nameEdited: false,
       brand: lastBrand(app.state(), app.storage.get) || (kind === 'ios' ? 'apple' : null),
@@ -1055,7 +1103,7 @@
     }
 
     function figures(w, d) {
-      const est = Workouts.estimate(w, { easyPaceSecPerKm: easyPaceOf(d.paces) });
+      const est = estimateOf(w, d);
       const check = validation();
       const km = est && est.distanceM > 0 ? Math.round(est.distanceM / 100) / 10 : null;
       const minutes = est && est.seconds > 0 ? Math.max(1, Math.round(est.seconds / 60)) : null;
@@ -1089,26 +1137,28 @@
 
     function stepList(w) {
       const loc = locale();
-      const row = (step, inRepeat) => {
+      const row = (step, inRepeat, last) => {
         const target = stepTarget(step);
+        const name = Workouts.stepName(step, loc, inRepeat);
         return h('li.ws-step', { class: 'ws-step-' + step.intensity },
           h('i.ws-step-bar', { 'aria-hidden': 'true' }),
-          h('span.ws-step-name', Workouts.stepName(step, loc, inRepeat)),
+          h('span.ws-step-name', last ? t('steps.last', { name }) : name),
           h('span.ws-step-amt.num', stepAmount(step, loc)),
           h('span', { class: ['ws-step-tgt', target.strong ? 'num' : 'faint'] }, target.text));
       };
       return h('ol.ws-steps', { 'aria-label': t('steps.title') },
-        w.steps.map(item => item.kind === 'repeat'
+        w.steps.map((item, i) => item.kind === 'repeat'
           ? h('li.ws-rep',
             h('span.ws-rep-n.num', { 'aria-hidden': 'true' }, item.count + '\u00d7'),
             h('span.sr-only', t('steps.repeat', { n: item.count })),
             h('ol.ws-rep-steps', item.steps.map(s => row(s, true))))
-          : row(item, false)));
+          : row(item, lastRep(w.steps[i - 1], item), lastRep(w.steps[i - 1], item))));
     }
 
     function estimateNote(w, d) {
-      const est = Workouts.estimate(w, { easyPaceSecPerKm: easyPaceOf(d.paces) });
+      const est = estimateOf(w, d);
       if (!est) return null;
+      if (est.plan) return h('p.ws-est', prose(t('est.plan')));
       const easy = easyPaceOf(d.paces);
       const usesEasy = (function () {
         let any = false;
@@ -1677,8 +1727,10 @@
       if (w.date !== date) { w.date = date; w.id = idForDate(w.id, date); }
       let request, conv;
       try {
-        conv = I.convert(w, { locale: locale() });
-        request = I.buildRequest(I.toEventsPayload([w], { locale: locale() }), view.key.value);
+        // the workout carries the limits of the moment the sheet opened: both moments must allow sending them
+        const opts = Object.assign({ locale: locale() }, view.hrPrivate ? { stripHeartRate: true } : intervalsHrOptions(derived()));
+        conv = I.convert(w, opts);
+        request = I.buildRequest(I.toEventsPayload([w], opts), view.key.value);
       } catch (err) {
         const text = err && err.code === 'workout_invalid' ? t('export.invalid')
           : err && err.code && I18n.has('intervals.error.' + err.code) ? intervalsErrorText({ code: err.code }) : app.errorText(err);
@@ -1851,7 +1903,7 @@
       const w = view.workout;
       const d = derived();
       const loc = locale();
-      const est = Workouts.estimate(w, { easyPaceSecPerKm: easyPaceOf(d.paces) });
+      const est = estimateOf(w, d);
       const rows = [];
       let n = 0;
       const boxes = count => h('td.ws-p-box', Array.from({ length: count }, () => h('span')));
@@ -2014,6 +2066,6 @@
   UI.workoutSheet = Object.freeze({
     BRANDS, BRAND_IDS, NOT_ON_IOS, visibleBrands, FORMAT, MESSAGES, SECRET, LS_BRAND,
     brandOf, resolveWorkout, idForDate, groupOf, profileBlocks, errorEntries, textFor, newFilesPath, lastBrand, easyPaceOf,
-    garminViaIntervals, appleNative, watchDate
+    garminViaIntervals, appleNative, watchDate, intervalsHrOptions
   });
 })(globalThis);

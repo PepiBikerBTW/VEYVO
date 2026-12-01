@@ -11,8 +11,7 @@
  * One dialog swaps between four views: form (new / edit), result (after saving), detail.
  *  - Form: date (max today), type (7 codes), distance (decimal comma or dot), time ('21:02',
  *    '1:09:40', '69:40', also '21.02' and bare minutes '21'), effort 1-10 squares with descriptors,
- *    optional pain (stored as the last line of the note: VeyvoStore.validateRun has no pain field),
- *    note. Live pace, inline errors from VeyvoStore error codes, Strava twin check
+ *    optional pain (run.pain), heart rate of manual runs (an edit sends it only when it changed), note. Live pace, inline errors from VeyvoStore error codes, Strava twin check
  *    (VeyvoRuns.findDuplicate) that offers "Sloučit s během ze Stravy" instead of a second record.
  *  - Result: '5,0 km · 21:02 · 4:12 /km', personal-best banner from the derived notes (count-up)
  *    or a comparison with the most similar earlier run, the updated next run, "Do hodinek".
@@ -36,16 +35,23 @@
   const doc = root.document;
 
   const TYPES = ['run', 'easy', 'long', 'tempo', 'intervals', 'test5k', 'race'];
-  const PAIN_AREAS = ['knee', 'groin', 'calf', 'foot', 'other'];
+  // 0.6: the pain areas, note words and parser live in VeyvoRuns (docs/plan-engine.md §7.2)
+  const PAIN_AREAS = Runs.PAIN_AREAS;
+  const FEELS = ['easier', 'asPlanned', 'harder'];
+  const COMPLETIONS = ['full', 'partial', 'stopped'];
+  const COURSES = ['fast', 'normal', 'hard', 'very'];
+  const OUTCOMES = ['completed', 'harder', 'easier', 'partial', 'stopped', 'unplanned'];
+  const PACE_PROPOSALS = ['initial', 'anchorUp', 'anchorDown', 'trendUp'];
   const BANDS = ['easy', 'moderate', 'hard', 'max'];
   const FAST = { run: 1, test5k: 1, race: 1 };
   const FIELD_OF = {
     'date-required': 'date', 'date-invalid': 'date', 'date-future': 'date', 'type-invalid': 'type',
     'distance-required': 'distance', 'distance-invalid': 'distance', 'distance-range': 'distance',
     'duration-required': 'time', 'duration-invalid': 'time', 'duration-range': 'time',
-    'effort-invalid': 'effort', 'note-invalid': 'note', 'note-too-long': 'note'
+    'effort-invalid': 'effort', 'note-invalid': 'note', 'note-too-long': 'note', 'pain-invalid': 'note',
+    'heartrate-invalid': 'hr', 'heart-rate-invalid': 'hr', 'hr-invalid': 'hr'
   };
-  const FIELD_ORDER = ['date', 'distance', 'time', 'type', 'effort', 'note'];
+  const FIELD_ORDER = ['date', 'distance', 'time', 'type', 'effort', 'hr', 'note'];
 
   // ================================================================ texts (namespace 'run')
   const MESSAGES = {
@@ -86,14 +92,36 @@
         toggle: 'Bolest nebo nepohodlí',
         area: 'Kde',
         areas: { none: 'Nic', knee: 'Koleno', groin: 'Tříslo', calf: 'Lýtko / Achilovka', foot: 'Chodidlo', other: 'Jiné' },
-        word: { knee: 'koleno', groin: 'tříslo', calf: 'lýtko / achilovka', foot: 'chodidlo', other: 'jiné místo' },
-        prefix: 'Bolest',
         level: 'Síla bolesti',
         low: 'mírná',
         high: 'silná',
         option: 'Síla bolesti {n} z 10',
         summary: '{area} {level}/10',
-        hint: 'Uloží se jako poslední řádek poznámky, takže ji uvidíš i v historii.'
+        hint: 'Uloží se k běhu a plán ji vezme v úvahu.'
+      },
+      feedback: {
+        planFor: 'Trénink z plánu: {name}',
+        feel: 'Jak to šlo?',
+        feelOpts: { easier: 'Lehčí než plán', asPlanned: 'Podle plánu', harder: 'Těžší' },
+        completion: 'Rozsah tréninku',
+        completionOpts: { full: 'Celý', partial: 'Zkrácený', stopped: 'Nedokončený' },
+        effortHint: 'Úsilí celého tréninku. Z něj a z délky běhu plán počítá zátěž.'
+      },
+      race: {
+        course: 'Trať',
+        courseOpts: { fast: 'Rychlá', normal: 'Běžná', hard: 'Náročná', very: 'Velmi náročná' },
+        courseHint: 'Velmi náročná trať se do odhadu kondice nepočítá.',
+        allOut: 'Byl to běh naplno a ve formě?',
+        allOutHint: 'Tempa tréninků určují jen běhy naplno a ve formě.'
+      },
+      hr: {
+        label: 'Tep',
+        avg: 'Průměrný tep',
+        max: 'Maximální tep',
+        avgPh: 'průměr',
+        maxPh: 'max',
+        hint: 'Průměr a maximum z hodinek, v tepech za minutu.',
+        error: 'Tep zadej jako celé číslo od 30 do 250 a maximum aspoň stejné jako průměr.'
       },
       dup: {
         stravaTitle: 'Tenhle běh už máš ze Stravy.',
@@ -103,7 +131,13 @@
         mergeAgain: 'Přece jen sloučit',
         manualTitle: 'Podobný běh ze stejného dne už je zapsaný.',
         manualText: '{distance} za {time}. Zkontroluj, že ho nezapisuješ podruhé.',
-        open: 'Otevřít zapsaný běh'
+        open: 'Otevřít zapsaný běh',
+        twiceTitle: 'Dvojí záznam: tento se nepočítá',
+        twiceText: 'Stejný běh je v deníku dvakrát. Počítá se záznam {source}, {distance} za {time}. Oba záznamy zůstávají.',
+        src: { manual: 'zapsaný ručně', strava: 'ze Stravy', health: 'z Apple Zdraví' },
+        openOther: 'Otevřít druhý záznam', notSame: 'Je to jiný běh, počítat oba',
+        separateNow: 'Počítá se jako samostatný běh.', separateUndo: 'Zrušit',
+        countedToast: 'Počítají se oba běhy.', notCountedToast: 'Dvojí záznam se počítá jednou.'
       },
       button: {
         save: 'Uložit běh', saveEdit: 'Uložit změny', merge: 'Sloučit s během ze Stravy', toWatch: 'Do hodinek',
@@ -138,7 +172,20 @@
         advice: 'Podle dnešního check-inu dej přednost odpočinku ({reasons}).',
         reasonFatigue: 'únava {n}/10',
         reasonSoreness: 'bolest svalů {n}/10',
-        reasonBoth: '{a}, {b}'
+        reasonBoth: '{a}, {b}',
+        plan: {
+          completed: 'Splněno podle plánu.',
+          harder: 'Těžší než plán: další klíčový trénink zůstane beze změny, sleduj únavu.',
+          easier: 'Lehčí než plán. Když to tak půjde opakovaně, plán navrhne rychlejší tempa.',
+          partial: 'Zkrácený trénink. Nedoháněj ho, plán pokračuje dál.',
+          stopped: 'Nedokončený trénink. Jestli za tím je bolest nebo nemoc, dej si volno.',
+          unplanned: 'Běh mimo plán. Započítá se do týdenních kilometrů.'
+        },
+        proposalTitle: 'Nová tempa k potvrzení',
+        proposalText: 'Test ukázal tvou aktuální kondici. Tempa se změní, až je v plánu potvrdíš.',
+        proposalOpen: 'Otevřít plán',
+        planReady: 'Plán je připravený',
+        planReadyText: 'Vstupní test je zapsaný a plán podle něj pokračuje.'
       },
       detail: {
         figures: 'Údaje běhu',
@@ -155,7 +202,12 @@
         note: 'Poznámka',
         pain: 'Bolest',
         notFound: 'Tento běh už v deníku není.',
-        deleteLabel: 'Smazat běh'
+        deleteLabel: 'Smazat běh',
+        feedback: 'Jak to šlo',
+        addFeedback: 'Doplnit, jak to šlo',
+        maxHr: 'Maximální tep',
+        allOutYes: 'Naplno a ve formě',
+        allOutNo: 'Ne naplno'
       },
       notes: {
         firstRun: 'První zapsaný běh',
@@ -206,14 +258,36 @@
         toggle: 'Pain or discomfort',
         area: 'Where',
         areas: { none: 'None', knee: 'Knee', groin: 'Groin', calf: 'Calf / Achilles', foot: 'Foot', other: 'Other' },
-        word: { knee: 'knee', groin: 'groin', calf: 'calf / achilles', foot: 'foot', other: 'other area' },
-        prefix: 'Pain',
         level: 'Pain level',
         low: 'mild',
         high: 'severe',
         option: 'Pain level {n} of 10',
         summary: '{area} {level}/10',
-        hint: 'Saved as the last line of the note, so you also see it in your history.'
+        hint: 'Saved with the run; your plan takes it into account.'
+      },
+      feedback: {
+        planFor: 'Plan session: {name}',
+        feel: 'How did it go?',
+        feelOpts: { easier: 'Easier than planned', asPlanned: 'As planned', harder: 'Harder' },
+        completion: 'How much of it',
+        completionOpts: { full: 'All of it', partial: 'Shortened', stopped: 'Stopped' },
+        effortHint: 'Effort of the whole session. Your plan works out the load from it and the duration.'
+      },
+      race: {
+        course: 'Course',
+        courseOpts: { fast: 'Fast', normal: 'Normal', hard: 'Hard', very: 'Very hard' },
+        courseHint: 'A very hard course does not count towards your fitness estimate.',
+        allOut: 'Was it an all-out run in good shape?',
+        allOutHint: 'Only all-out runs in good shape set your training paces.'
+      },
+      hr: {
+        label: 'Heart rate',
+        avg: 'Average heart rate',
+        max: 'Maximum heart rate',
+        avgPh: 'average',
+        maxPh: 'max',
+        hint: 'Average and maximum from your watch, in beats per minute.',
+        error: 'Enter heart rate as a whole number from 30 to 250, with the maximum at least the average.'
       },
       dup: {
         stravaTitle: 'This run is already in from Strava.',
@@ -223,7 +297,13 @@
         mergeAgain: 'Merge after all',
         manualTitle: 'A similar run on the same day is already logged.',
         manualText: '{distance} in {time}. Check that you are not logging it twice.',
-        open: 'Open the logged run'
+        open: 'Open the logged run',
+        twiceTitle: 'Logged twice: this one does not count',
+        twiceText: 'The same run is in the log twice. The record {source}, {distance} in {time}, counts. Both records stay.',
+        src: { manual: 'entered by hand', strava: 'from Strava', health: 'from Apple Health' },
+        openOther: 'Open the other record', notSame: 'It is another run, count both',
+        separateNow: 'Counts as a run of its own.', separateUndo: 'Undo',
+        countedToast: 'Both runs count.', notCountedToast: 'The double record counts once.'
       },
       button: {
         save: 'Save run', saveEdit: 'Save changes', merge: 'Merge with the Strava run', toWatch: 'Send to watch',
@@ -258,7 +338,20 @@
         advice: 'From today’s check-in, put rest first ({reasons}).',
         reasonFatigue: 'fatigue {n}/10',
         reasonSoreness: 'muscle soreness {n}/10',
-        reasonBoth: '{a}, {b}'
+        reasonBoth: '{a}, {b}',
+        plan: {
+          completed: 'Done as planned.',
+          harder: 'Harder than planned: your next key session stays the same, keep an eye on fatigue.',
+          easier: 'Easier than planned. If that keeps happening, your plan will suggest faster paces.',
+          partial: 'Shortened session. Do not make it up, the plan carries on.',
+          stopped: 'Session not finished. If pain or illness is behind it, take a rest day.',
+          unplanned: 'A run outside the plan. It counts towards your weekly kilometres.'
+        },
+        proposalTitle: 'New paces to confirm',
+        proposalText: 'The test shows your current fitness. Your paces change once you confirm them in your plan.',
+        proposalOpen: 'Open plan',
+        planReady: 'Your plan is ready',
+        planReadyText: 'Your first test is logged and the plan carries on from it.'
       },
       detail: {
         figures: 'Run figures',
@@ -275,7 +368,12 @@
         note: 'Note',
         pain: 'Pain',
         notFound: 'This run is no longer in your log.',
-        deleteLabel: 'Delete run'
+        deleteLabel: 'Delete run',
+        feedback: 'How it went',
+        addFeedback: 'Add how it went',
+        maxHr: 'Maximum heart rate',
+        allOutYes: 'All-out, in good shape',
+        allOutNo: 'Not all-out'
       },
       notes: {
         firstRun: 'First logged run',
@@ -329,35 +427,103 @@
     return n <= 3 ? 'easy' : n <= 6 ? 'moderate' : n <= 8 ? 'hard' : 'max';
   }
 
-  function painWords() {
-    const map = Object.create(null);
-    for (const loc of ['cs', 'en']) for (const area of PAIN_AREAS) map[MESSAGES[loc].pain.word[area].toLowerCase()] = area;
-    return map;
-  }
-  const PAIN_RE = new RegExp('^(?:' + MESSAGES.cs.pain.prefix + '|' + MESSAGES.en.pain.prefix + '):\\s*(.+?)(?:\\s+(\\d{1,2})\\s*/\\s*10)?\\s*$', 'i');
-  /** Splits the pain line written by this dialog off the end of a note: { note, pain: { area, level } | null }. */
-  function splitPain(note) {
-    const text = typeof note === 'string' ? note : '';
-    const lines = text.replace(/\r\n?/g, '\n').split('\n');
-    let i = lines.length - 1;
-    while (i >= 0 && !lines[i].trim()) i--;
-    if (i < 0) return { note: text.trim(), pain: null };
-    const m = PAIN_RE.exec(lines[i].replace(/ /g, ' ').trim());
-    const area = m ? painWords()[m[1].trim().toLowerCase()] : null;
-    if (!area) return { note: text.trim(), pain: null };
-    const level = m[2] === undefined ? null : Math.min(10, Number(m[2]));
-    return { note: lines.slice(0, i).join('\n').trim(), pain: { area, level } };
-  }
-  /** The plain-text pain line ('Bolest: koleno 4/10') in the given locale. */
-  function painLine(pain, locale) {
-    const m = MESSAGES[locale === 'en' ? 'en' : 'cs'].pain;
-    if (!pain || !m.word[pain.area]) return '';
-    return m.prefix + ': ' + m.word[pain.area] + (isNum(pain.level) ? ' ' + pain.level + '/10' : '');
-  }
+  // The 0.5 pain line ('Bolest: koleno 4/10') lives in VeyvoRuns (one parser for the dialog and the
+  // planner, docs/plan-engine.md §7.2): splitPain = VeyvoRuns.parsePainLine, painLine = VeyvoRuns.painLine.
+  const splitPain = Runs.parsePainLine;
+  const painLine = Runs.painLine;
   function joinNote(note, pain, locale) {
     const base = String(note || '').trim();
     const line = painLine(pain, locale);
     return line ? (base ? base + '\n' + line : line) : base;
+  }
+
+  // ---------------------------------------------------------------- 0.6 plan feedback (pure)
+  /** Structured pain of a run: VeyvoRuns.painOf (run.pain, else the 0.5 note line). */
+  const painOf = run => (run ? Runs.painOf(run) : null);
+  /** The plan Session with this id or on this date (derived.weekStrip / derived.plan), or null. */
+  function planSessionFor(d, where) {
+    const w = where || {};
+    if (!d) return null;
+    const match = s => !!s && ((w.id && s.id === w.id) || (!w.id && w.date && s.date === w.date));
+    const strip = (d.weekStrip || []).find(x => match(x.planSession));
+    if (strip) return strip.planSession;
+    const p = d.plan;
+    if (!p) return null;
+    if (match(p.today)) return p.today;
+    if (match(p.next)) return p.next;
+    for (const wk of p.weeks || []) for (const day of wk.days || []) if (match(day.session)) return day.session;
+    return null;
+  }
+  /** Course and "naplno a ve formě?" are asked for races and tests, and for a 'run' at effort 9-10 (a suggested anchor). */
+  function needsRaceQuestions(type, effort) {
+    return type === 'race' || type === 'test5k' || (type === 'run' && isNum(effort) && effort >= 9);
+  }
+  /** '' -> null, a whole number 30-250 -> that number, anything else -> NaN. */
+  function parseHr(text) {
+    const s = clean(text);
+    if (!s) return null;
+    if (!/^\d{2,3}$/.test(s)) return NaN;
+    const n = Number(s);
+    return n >= 30 && n <= 250 ? n : NaN;
+  }
+  /**
+   * feedbackPatch(f, o) -> the 0.6 run fields for VeyvoStore.addRun / updateRun.
+   * f: { feel, completion, course, allOut, painArea, painLevel, hrAvg, hrMax } (form values);
+   * o: { isEdit, planSessionId, showPlan, showRace, showHr, hrBefore: { avg, max } }.
+   * Plan feedback only when the plan block is shown, race answers only when asked, heart rate only for
+   * manual runs, and in an edit only the field the runner really changed (hrBefore: the form's first values):
+   * sending an Apple Health value back would make it look typed. Pain is always structured (run.pain, no note line); an edit sends null to clear.
+   * A new run leaves unanswered fields out, an edit sends null for a shown, cleared one.
+   */
+  function feedbackPatch(f, o) {
+    const out = {};
+    const put = (key, value, shown) => {
+      if (!shown) return;
+      if (value === null || value === undefined) { if (o.isEdit) out[key] = null; return; }
+      out[key] = value;
+    };
+    put('feel', FEELS.indexOf(f.feel) >= 0 ? f.feel : null, o.showPlan);
+    put('completion', COMPLETIONS.indexOf(f.completion) >= 0 ? f.completion : null, o.showPlan);
+    if (o.planSessionId) out.planSessionId = o.planSessionId;
+    put('course', COURSES.indexOf(f.course) >= 0 ? f.course : null, o.showRace);
+    put('allOut', typeof f.allOut === 'boolean' ? f.allOut : null, o.showRace);
+    const pain = f.painArea && f.painArea !== 'none' && PAIN_AREAS.indexOf(f.painArea) >= 0 ? { area: f.painArea, level: isNum(f.painLevel) ? f.painLevel : null } : null;
+    put('pain', pain, true);
+    const hr = v => (isNum(v) ? v : null);
+    const before = o.hrBefore || null;
+    put('averageHeartrate', hr(f.hrAvg), o.showHr && !(o.isEdit && before && hr(before.avg) === hr(f.hrAvg)));
+    put('maxHeartrate', hr(f.hrMax), o.showHr && !(o.isEdit && before && hr(before.max) === hr(f.hrMax)));
+    return out;
+  }
+  /** Outcome of a logged run against its plan session: VeyvoPlanner.classifyRun, else the runner's own feedback. */
+  function classification(run, d) {
+    if (!run || !d || !d.plan) return null;
+    const session = planSessionFor(d, run.planSessionId ? { id: run.planSessionId } : { date: run.date });
+    const P = root.VeyvoPlanner;
+    if (P && typeof P.classifyRun === 'function') {
+      try { const c = P.classifyRun(run, session, d.fitness || null); if (c && OUTCOMES.indexOf(c.outcome) >= 0) return c.outcome; }
+      catch (err) { console.error('classifyRun', err); }
+    }
+    if (!session) return 'unplanned';
+    if (run.completion === 'stopped') return 'stopped';
+    if (run.completion === 'partial') return 'partial';
+    if (run.feel === 'harder') return 'harder';
+    if (run.feel === 'easier') return 'easier';
+    return 'completed';
+  }
+  /** A pending pace proposal this run created (its evidence, or the first test of the plan), or null. */
+  function proposalFor(run, d, state) {
+    if (!run || !d) return null;
+    const dismissed = new Set(((state && state.training && state.training.dismissed) || []).map(x => x && x.key));
+    const plan = state && state.training && state.training.plan;
+    const testId = plan && plan.test ? plan.test.sessionId : null;
+    return (d.proposals || []).find(p => p && !dismissed.has(p.key) && PACE_PROPOSALS.indexOf(p.kind) >= 0 &&
+      ((p.evidenceRunIds || []).indexOf(run.id) >= 0 || (p.kind === 'initial' && testId && run.planSessionId === testId))) || null;
+  }
+  /** The beginner's talk test activates the plan directly (contract R7): "Plán je připravený". */
+  function planReadyAfter(run, d, state) {
+    const plan = state && state.training && state.training.plan;
+    return !!(run && plan && plan.test && run.planSessionId === plan.test.sessionId && d && d.plan && d.plan.status === 'active' && !proposalFor(run, d, state));
   }
 
   /** Most similar earlier run: distance within 25 %, same type first, then same series group, newest on ties. */
@@ -380,6 +546,14 @@
     if (!run || !other) return null;
     if (Math.abs(run.distance - other.distance) <= 0.05) return { mode: 'time', delta: Math.round(run.movingSeconds - other.movingSeconds) };
     return { mode: 'pace', delta: Math.round(run.movingSeconds / run.distance - other.movingSeconds / other.distance) };
+  }
+
+  /** Display name of a plan session: its workout's name, else planner.session.<type>.name. */
+  function sessionLabel(session) {
+    if (!session) return '';
+    if (session.workout && session.workout.name) return String(session.workout.name);
+    if (session.nameKey && I18n.has(session.nameKey)) return I18n.t(session.nameKey, session.params || {});
+    return typeName(session.runType || 'run');
   }
 
   // ================================================================ small DOM helpers
@@ -537,24 +711,35 @@
     const run = cfg.run || null;
     const pre = cfg.prefill || {};
     const split = splitPain(run ? run.note : '');
+    const painNow = run ? painOf(run) : null;
     const profile = app.state().profile || {};
+    const dNow = app.derived();
+    const fixedSessionId = !isEdit && pre.planSessionId ? String(pre.planSessionId) : (run && run.planSessionId) || null;
+    const showHr = !run || (run.source !== 'strava' && !run.stravaActivityId);
+    const hrText = v => (isNum(v) ? String(Math.round(v)) : '');
     const f = {
       date: run ? run.date : clampDate(cfg.date, today),
       type: run ? (Runs.typeCode(run.type) || 'run') : (TYPES.indexOf(pre.type) >= 0 ? pre.type : 'run'),
       distance: run ? kmInput(run.distance) : (isNum(Number(pre.distance)) && Number(pre.distance) > 0 ? kmInput(Number(pre.distance)) : ''),
       time: run ? Format.duration(run.movingSeconds) : (isNum(pre.movingSeconds) && pre.movingSeconds > 0 ? Format.duration(pre.movingSeconds) : ''),
       effort: run ? (isNum(run.effort) ? run.effort : null) : (Number.isInteger(pre.effort) && pre.effort >= 1 && pre.effort <= 10 ? pre.effort : null),
-      painArea: split.pain ? split.pain.area : 'none',
-      painLevel: split.pain ? split.pain.level : null,
+      painArea: painNow ? painNow.area : 'none',
+      painLevel: painNow ? painNow.level : null,
       note: split.note,
-      separate: false
+      separate: false,
+      feel: run && FEELS.indexOf(run.feel) >= 0 ? run.feel : null,
+      completion: run && COMPLETIONS.indexOf(run.completion) >= 0 ? run.completion : null,
+      course: run && COURSES.indexOf(run.course) >= 0 ? run.course : null,
+      allOut: run && typeof run.allOut === 'boolean' ? run.allOut : null,
+      hrAvg: run ? hrText(run.averageHeartrate) : (isNum(pre.averageHeartrate) ? hrText(pre.averageHeartrate) : ''),
+      hrMax: run ? hrText(run.maxHeartrate) : (isNum(pre.maxHeartrate) ? hrText(pre.maxHeartrate) : '')
     };
     const snapshot = JSON.stringify(f);
     let submitted = false;
     let busy = false;
     const uid = dom.uid('rd');
     const ids = { form: uid + '-form' };
-    ['date', 'type', 'distance', 'time', 'effort', 'pain', 'note'].forEach(n => { ids[n] = uid + '-' + n; });
+    ['date', 'type', 'distance', 'time', 'effort', 'pain', 'note', 'feel', 'completion', 'course', 'allOut', 'hr'].forEach(n => { ids[n] = uid + '-' + n; });
     const boxes = {};
 
     function describe(name) {
@@ -750,6 +935,70 @@
     });
     paintPain();
 
+    // ------------------------------------------------ 0.6 plan feedback (feel, completion)
+    function planCtx() {
+      const session = planSessionFor(dNow, fixedSessionId ? { id: fixedSessionId } : { date: dateInput.value });
+      return { id: fixedSessionId || (session ? session.id : null), session };
+    }
+    const seg = (key, values, labels, value, label, onChange) => app.components.create('segmented', {
+      options: values.map(v => ({ value: v, label: labels[v] })), value, label, key, onChange
+    });
+    const optLabels = (path, values) => values.reduce((o, v) => { o[v] = t(path + '.' + v); return o; }, {});
+    const feelSeg = seg('rd-feel', FEELS, optLabels('feedback.feelOpts', FEELS), f.feel, t('feedback.feel'), v => { f.feel = v; changed('feel'); });
+    const completionSeg = seg('rd-completion', COMPLETIONS, optLabels('feedback.completionOpts', COMPLETIONS), f.completion, t('feedback.completion'), v => { f.completion = v; changed('completion'); });
+    feelSeg.classList.add('rd-seg');
+    completionSeg.classList.add('rd-seg');
+    const planFor = h('p.rd-plan-for');
+    const planBlock = h('div.rd-planfb', planFor,
+      fieldBox('feel', t('feedback.feel'), feelSeg, { legend: true, optional: true }),
+      fieldBox('completion', t('feedback.completion'), completionSeg, { legend: true, optional: true }));
+    function paintPlan() {
+      const c = planCtx();
+      const on = !!(c.id || c.session);
+      planBlock.hidden = !on;
+      planFor.replaceChildren();
+      if (c.session) planFor.append(icons.get('calendar-check', { size: 15 }), h('span', fmt.typo(t('feedback.planFor', { name: sessionLabel(c.session) }))));
+      planFor.hidden = !c.session;
+      return on;
+    }
+
+    // ------------------------------------------------ 0.6 race / test: course and all-out
+    const courseSeg = seg('rd-course', COURSES, optLabels('race.courseOpts', COURSES), f.course, t('race.course'), v => { f.course = v; changed('course'); });
+    const allOutSeg = app.components.create('segmented', {
+      options: [{ value: 'yes', label: tc('button.yes') }, { value: 'no', label: tc('button.no') }],
+      value: f.allOut === true ? 'yes' : f.allOut === false ? 'no' : null, label: t('race.allOut'), key: 'rd-allout',
+      onChange: v => { f.allOut = v === 'yes'; changed('allOut'); }
+    });
+    courseSeg.classList.add('rd-seg');
+    allOutSeg.classList.add('rd-seg');
+    const raceBlock = h('div.rd-race',
+      fieldBox('course', t('race.course'), courseSeg, { legend: true, optional: true, hint: t('race.courseHint') }),
+      fieldBox('allOut', t('race.allOut'), allOutSeg, { legend: true, optional: true, hint: t('race.allOutHint') }));
+    let raceShown = null;
+    function paintRace() {
+      const on = needsRaceQuestions(f.type, f.effort);
+      raceBlock.hidden = !on;
+      if (on && raceShown === false) enter(raceBlock);
+      raceShown = on;
+      return on;
+    }
+
+    // ------------------------------------------------ 0.6 heart rate (manual runs)
+    const hrAvgInput = h('input.input.input-num.rd-hr-in', { id: ids.hr, type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: t('hr.avgPh'), 'aria-label': t('hr.avg'), value: f.hrAvg, 'data-key': 'rd-hr-avg' });
+    const hrMaxInput = h('input.input.input-num.rd-hr-in', { type: 'text', inputmode: 'numeric', autocomplete: 'off', placeholder: t('hr.maxPh'), 'aria-label': t('hr.max'), value: f.hrMax, 'data-key': 'rd-hr-max' });
+    hrAvgInput.addEventListener('input', () => { f.hrAvg = hrAvgInput.value; changed('hr'); });
+    hrMaxInput.addEventListener('input', () => { f.hrMax = hrMaxInput.value; changed('hr'); });
+    const hrRow = showHr ? fieldBox('hr', t('hr.label'),
+      h('div.rd-hr', h('div.affix.rd-affix', hrAvgInput, h('span.affix-suffix', I18n.t('common.unit.bpm'))), h('span.rd-hr-sep', { 'aria-hidden': 'true' }, '/'),
+        h('div.affix.rd-affix', hrMaxInput, h('span.affix-suffix', I18n.t('common.unit.bpm')))),
+      { optional: true, hint: t('hr.hint'), target: hrAvgInput }) : null;
+    function hrError() {
+      if (!showHr) return null;
+      const a = parseHr(hrAvgInput.value), m = parseHr(hrMaxInput.value);
+      if (Number.isNaN(a) || Number.isNaN(m) || (isNum(a) && isNum(m) && m < a)) return t('hr.error');
+      return null;
+    }
+
     // ------------------------------------------------ note
     const noteInput = h('textarea.textarea.rd-note-in', { id: ids.note, rows: 3, placeholder: t('form.notePh'), 'data-key': 'rd-note' });
     noteInput.value = f.note;
@@ -814,15 +1063,20 @@
 
     // ------------------------------------------------ validation
     function collect() {
-      const pain = f.painArea && f.painArea !== 'none' ? { area: f.painArea, level: f.painLevel } : null;
-      return {
+      const c = planCtx();
+      const fb = feedbackPatch(Object.assign({}, f, { hrAvg: parseHr(hrAvgInput.value), hrMax: parseHr(hrMaxInput.value) }), {
+        isEdit, planSessionId: c.id, showPlan: !planBlock.hidden, showRace: !raceBlock.hidden, showHr: showHr && !hrError(),
+        hrBefore: isEdit ? { avg: parseHr(hrText(run.averageHeartrate)), max: parseHr(hrText(run.maxHeartrate)) } : null
+      });
+      // pain is stored structured (run.pain); an old 0.5 pain line in the note is dropped on edit (splitPain)
+      return Object.assign({
         date: dateInput.value.trim(),
         type: f.type,
         distance: normalizeDistance(distInput.value),
         time: normalizeTime(timeInput.value),
         effort: f.effort,
-        note: joinNote(noteInput.value, pain, I18n.getLocale())
-      };
+        note: String(noteInput.value || '').trim()
+      }, f.separate && !isEdit ? { separate: true } : null, fb);
     }
     function validate(input) {
       if (isEdit) return Store.updateRun(app.state(), run.id, input, { today }).errors || [];
@@ -836,6 +1090,7 @@
         if (field) { if (!byField[field]) byField[field] = app.t('store.error.' + code); }
         else general.push(code);
       });
+      if (!byField.hr) { const he = hrError(); if (he) byField.hr = he; }
       FIELD_ORDER.forEach(name => { if (!only || only === name) setError(name, byField[name] || null); });
       if (!only) {
         if (general.length) { dom.mount(formError, h('div.callout.callout-danger', icons.get('warning'), h('div', t('form.formError', { message: errorList(general) })))); formError.hidden = false; }
@@ -845,6 +1100,8 @@
     function changed(name) {
       if (name === 'distance' || name === 'time') { paintPace(); paintTimeRead(); }
       if (name === 'type') paintPace();
+      if (name === 'type' || name === 'effort') paintRace();
+      if (name === 'date') paintPlan();
       if (submitted) {
         const fieldName = name === 'pain' ? 'note' : name;
         paintErrors(validate(collect()), fieldName);
@@ -858,7 +1115,7 @@
       if (!el || motion.prefersReduced() || typeof el.animate !== 'function') return;
       el.animate([{ transform: 'none' }, { transform: 'translateX(-4px)' }, { transform: 'translateX(4px)' }, { transform: 'translateX(-2px)' }, { transform: 'none' }], { duration: 260, easing: 'ease-out' });
     }
-    const focusTarget = { date: () => dateInput, distance: () => distInput, time: () => timeInput, type: () => typeButtons.find(b => b.tabIndex === 0), effort: () => effortButtons.find(b => b.tabIndex === 0), note: () => noteInput };
+    const focusTarget = { date: () => dateInput, distance: () => distInput, time: () => timeInput, type: () => typeButtons.find(b => b.tabIndex === 0), effort: () => effortButtons.find(b => b.tabIndex === 0), hr: () => hrAvgInput, note: () => noteInput };
 
     function submit() {
       if (busy) return;
@@ -867,6 +1124,7 @@
       paintDup();
       const input = collect();
       const codes = validate(input);
+      if (hrError()) codes.push('hr-invalid');
       paintErrors(codes);
       if (codes.length) {
         const first = FIELD_ORDER.find(n => codes.some(c => FIELD_OF[c] === n));
@@ -916,13 +1174,18 @@
       rowMain,
       paceEl,
       dupEl,
+      planBlock,
       fieldBox('type', t('form.type'), typeGroup, { legend: true }),
-      fieldBox('effort', t('effort.label'), h('div.rd-effort', effortScale, bandRow), { legend: true, optional: true, end: effortEnd, hint: t('effort.hint'), target: effortScale }),
+      fieldBox('effort', t('effort.label'), h('div.rd-effort', effortScale, bandRow), { legend: true, optional: true, end: effortEnd, hint: planCtx().id || planCtx().session ? t('feedback.effortHint') : t('effort.hint'), target: effortScale }),
+      raceBlock,
+      hrRow,
       h('div.rd-pain', painToggle, painBody),
       fieldBox('note', t('form.note'), noteInput, { optional: true, end: noteCount, target: noteInput }));
     formEl.addEventListener('submit', e => { e.preventDefault(); submit(); });
     paintTimeRead();
     paintPace();
+    paintPlan();
+    paintRace();
     if (!isEdit) paintDup();
 
     const phone = app.isPhone();
@@ -932,7 +1195,7 @@
       actions: [cancelBtn, saveBtn],
       focusEl: focusEl || formEl,
       date: () => f.date,
-      isDirty: () => !busy && JSON.stringify(Object.assign({}, f, { distance: distInput.value, time: timeInput.value, note: noteInput.value, date: dateInput.value })) !== snapshot,
+      isDirty: () => !busy && JSON.stringify(Object.assign({}, f, { distance: distInput.value, time: timeInput.value, note: noteInput.value, date: dateInput.value, hrAvg: hrAvgInput.value, hrMax: hrMaxInput.value })) !== snapshot,
       done() { busy = false; }
     };
     return form;
@@ -953,6 +1216,8 @@
     const patch = { type: input.type, distance: input.distance, time: input.time };
     if (isNum(input.effort)) patch.effort = input.effort;
     if (input.note) patch.note = input.note;
+    // 0.6 feedback typed in the form (a heart rate typed here does not replace Strava's)
+    ['feel', 'completion', 'pain', 'course', 'allOut', 'planSessionId'].forEach(k => { if (input[k] !== undefined && input[k] !== null) patch[k] = input[k]; });
     const r = app.update(s => {
       const res = Store.updateRun(s, twin.id, patch, { today });
       if (res.ok && !(Number(twin.stravaMovingSeconds) > 0)) {
@@ -1000,13 +1265,15 @@
   // ================================================================ result view
   function showResult(ctl, runId, opts) {
     const d = app.derived();
-    const run = d.runs.find(r => r.id === runId);
+    const run = (d.allRuns || d.runs).find(r => r.id === runId);
     ctl.form = null;
     if (!run) { ctl.closing = true; ctl.handle.close(); return; }
     ctl.runId = runId;
     ctl.afterClose = () => flashRun(runId);
     const notes = resultNotes(Runs.notesOf(d.notes, runId), run, d);
     const blocks = [resultMain(run)];
+    const planBlocks = planResultBlocks(ctl, run, d);
+    planBlocks.forEach(b => blocks.push(b));
     const pb = notes.find(n => n.code === 'personalBest5k');
     const others = notes.filter(n => n.code !== 'personalBest5k');
     if (pb) blocks.push(pbBanner(run, pb, others, d));
@@ -1038,12 +1305,40 @@
     show(ctl, { view: 'result', title: t(opts.merged ? 'title.merged' : 'title.saved'), eyebrow, body, actions, focus: done });
   }
 
+  /** 0.6: the classification line, "Nová tempa k potvrzení" after a test, "Plán je připravený" after the talk test. */
+  function planResultBlocks(ctl, run, d) {
+    const out = [];
+    const state = app.state();
+    const proposal = proposalFor(run, d, state);
+    if (proposal) {
+      out.push(h('section.rd-prop', { 'aria-live': 'polite', 'aria-labelledby': 'rd-prop-t' },
+        h('span.rd-prop-ic', icons.get('gauge')),
+        h('div.rd-prop-main', h('p.rd-prop-title#rd-prop-t', t('result.proposalTitle')), h('p.rd-prop-text', t('result.proposalText'))),
+        h('button.btn.btn-primary.btn-sm.rd-prop-open', {
+          type: 'button', 'data-key': 'rd-prop-open',
+          onClick: () => { ctl.afterClose = null; ctl.closing = true; ctl.handle.close('plan'); app.navigate('plan'); }
+        }, t('result.proposalOpen'), icons.get('arrow-right', { className: 'ic-end' }))));
+    } else if (planReadyAfter(run, d, state)) {
+      out.push(h('section.rd-prop.is-ready', { 'aria-live': 'polite' },
+        h('span.rd-prop-ic', icons.get('check-circle')),
+        h('div.rd-prop-main', h('p.rd-prop-title', t('result.planReady')), h('p.rd-prop-text', t('result.planReadyText')))));
+    }
+    const outcome = classification(run, d);
+    if (outcome) {
+      const tone = outcome === 'completed' ? 'good' : outcome === 'easier' ? 'cool' : outcome === 'unplanned' ? 'plain' : 'warn';
+      out.push(h('p', { class: ['rd-class', 'rd-class-' + tone], 'aria-live': 'polite' },
+        icons.get(outcome === 'completed' ? 'check-circle' : outcome === 'unplanned' ? 'info' : outcome === 'easier' ? 'trend' : 'warning', { size: 16 }),
+        h('span', t('result.plan.' + outcome))));
+    }
+    return out;
+  }
+
   function resultMain(run) {
     const pace = run.movingSeconds / run.distance;
     const meta = [h('span', typeName(run.type))];
     meta.push(sep(), h('span', fmt.date(run.date, 'short')));
     if (isNum(run.effort)) meta.push(sep(), h('span', fmt.typo(app.t('run.effort.label') + ' ' + t('effort.value', { n: run.effort, band: t('effort.band.' + effortBand(run.effort)) }))));
-    const pain = splitPain(run.note).pain;
+    const pain = painOf(run);
     if (pain) meta.push(sep(), h('span.rd-meta-pain', fmt.typo(painLine(pain, I18n.getLocale()))));
     return h('div.rd-res',
       h('p.rd-res-line.num', { 'aria-label': t('result.summary', { distance: kmUnitPrecise(run.distance), time: Format.duration(run.movingSeconds), pace: fmt.paceUnit(pace) }) },
@@ -1176,6 +1471,12 @@
 
   function nextLine(d) {
     const ns = d.nextSession;
+    // 0.6: the plan's next session (derived.nextSession.source === 'plan')
+    if (ns && ns.source === 'plan' && ns.date) {
+      const session = ns.session || planSessionFor(d, { date: ns.date });
+      const name = session ? sessionLabel(session) : String((ns.workout && ns.workout.name) || '');
+      return { line: t('result.nextPlanned', { date: fmt.date(ns.date, 'short'), name: fmt.typo(name) }), sub: null, rel: fmt.relDay(ns.date, d.today) };
+    }
     // A library session booked before the engine's run comes first (home, plan and the nav badge agree).
     if (ns && ns.source === 'planned' && ns.date) {
       const tpl = ns.planned && ns.planned.template;
@@ -1219,7 +1520,7 @@
   function showDetail(ctl, runId, o) {
     const opts = o || {};
     const d = app.derived();
-    const run = d.runs.find(r => r.id === runId) || null;
+    const run = (d.allRuns || d.runs).find(r => r.id === runId) || null;
     ctl.form = null;
     if (!run) {
       if (ctl.handle.isOpen()) { ctl.closing = true; ctl.handle.close(); }
@@ -1228,6 +1529,7 @@
     ctl.runId = runId;
     ctl.afterClose = () => flashRun(runId);
     const split = splitPain(run.note);
+    const pain = painOf(run);
     const notes = Runs.notesOf(d.notes, runId);
     const strava = run.source === 'strava' || !!run.stravaActivityId;
     const typeLabel = typeName(run.type);
@@ -1243,14 +1545,17 @@
       h('span', { class: ['chip', strava ? 'chip-cool' : null] }, icons.get(strava ? 'link' : 'edit'), tc('source.' + (strava ? 'strava' : 'manual'))),
       run.startTime ? h('span.chip', icons.get('clock'), t('detail.start') + ' ' + run.startTime) : null);
 
-    const blocks = [figs, tags, effortSection(ctl, run)];
+    const blocks = [figs, tags, duplicateNote(ctl, run, d), effortSection(ctl, run)].filter(Boolean);
     const metrics = [];
     if (isNum(run.averageHeartrate)) metrics.push(figure(t('detail.hr'), Format.number(Math.round(run.averageHeartrate)), I18n.t('common.unit.bpm'), 'rd-fig-sm'));
+    if (isNum(run.maxHeartrate)) metrics.push(figure(t('detail.maxHr'), Format.number(Math.round(run.maxHeartrate)), I18n.t('common.unit.bpm'), 'rd-fig-sm'));
     if (isNum(run.elevationGain)) metrics.push(figure(t('detail.elevation'), Format.number(Math.round(run.elevationGain)), I18n.t('common.unit.m'), 'rd-fig-sm'));
     if (isNum(run.stravaMovingSeconds) && run.stravaMovingSeconds !== run.movingSeconds) metrics.push(figure(t('detail.stravaTime'), Format.duration(run.stravaMovingSeconds), null, 'rd-fig-sm'));
-    if (metrics.length) blocks.push(h('section.rd-sec', h('h3.eyebrow.rd-sec-t', t('detail.stravaData')), h('div.rd-kv', metrics)));
+    if (metrics.length) blocks.push(h('section.rd-sec', h('h3.eyebrow.rd-sec-t', strava ? t('detail.stravaData') : t('detail.figures')), h('div.rd-kv', metrics)));
+    const fb = feedbackSection(ctl, run, d);
+    if (fb) blocks.push(fb);
     const chips = notes.map(noteChip);
-    if (split.pain) chips.push(h('span.chip.chip-warn.rd-note-chip', icons.get('warning'), fmt.typo(painLine(split.pain, I18n.getLocale()))));
+    if (pain) chips.push(h('span.chip.chip-warn.rd-note-chip', icons.get('warning'), fmt.typo(painLine(pain, I18n.getLocale()))));
     if (chips.length) blocks.push(h('section.rd-sec', h('h3.eyebrow.rd-sec-t', t('detail.notes')), h('div.rd-note-chips', chips)));
     if (split.note) blocks.push(h('section.rd-sec', h('h3.eyebrow.rd-sec-t', t('detail.note')), h('p.rd-note', split.note)));
 
@@ -1269,6 +1574,47 @@
     if (!ctl.first) blocks.forEach((b, i) => { b.classList.add('reveal'); b.style.setProperty('--i', String(i)); });
     show(ctl, { view: 'detail', title: run.name || typeLabel, eyebrow, body, actions: [del, edit], animate: !opts.saved, focus: opts.saved ? edit : undefined });
     if (opts.saved) motion.flash(figs);
+  }
+
+  /** "Stejný běh je v deníku dvakrát": which record counts, and "Je to jiný běh" / back. null for other runs. */
+  function duplicateNote(ctl, run, d) {
+    const otherId = d.duplicates && d.duplicates[run.id];
+    const other = otherId ? (d.allRuns || d.runs).find(r => r.id === otherId) : null;
+    if (!other && run.separate !== true) return null;
+    const set = separate => app.update(s => Store.updateRun(s, run.id, { separate }, { today: app.today() }),
+      { reason: 'run-separate', toast: t(separate ? 'dup.countedToast' : 'dup.notCountedToast'), undo: true });
+    if (!other) {
+      return h('div.rd-dup-line', icons.get('info', { size: 15 }), h('span', t('dup.separateNow')),
+        h('button.btn-link.rd-dup-link', { type: 'button', 'data-key': 'rd-dup-count-off', onClick: () => set(false) }, t('dup.separateUndo')));
+    }
+    return h('div.callout.callout-warn.rd-dup-box', icons.get('link'),
+      h('div.rd-dup-main',
+        h('b', t('dup.twiceTitle')),
+        h('p', t('dup.twiceText', { distance: kmUnitPrecise(other.distance), time: Format.duration(other.movingSeconds), source: t('dup.src.' + (other.source === 'strava' || other.source === 'health' ? other.source : 'manual')) })),
+        h('div.rd-dup-actions',
+          h('button.btn-link.rd-dup-link', { type: 'button', 'data-key': 'rd-dup-other', onClick: () => showDetail(ctl, other.id, {}) }, t('dup.openOther')),
+          h('button.btn-link.rd-dup-link', { type: 'button', 'data-key': 'rd-dup-count', onClick: () => set(true) }, t('dup.notSame')))));
+  }
+
+  /** 0.6: how the run went against the plan (feel, completion, course, all-out), or "Doplnit, jak to šlo". */
+  function feedbackSection(ctl, run, d) {
+    const chips = [];
+    if (FEELS.indexOf(run.feel) >= 0) chips.push(h('span.chip', t('feedback.feelOpts.' + run.feel)));
+    if (COMPLETIONS.indexOf(run.completion) >= 0) chips.push(h('span.chip', t('feedback.completion') + ': ' + t('feedback.completionOpts.' + run.completion)));
+    if (COURSES.indexOf(run.course) >= 0) chips.push(h('span.chip', t('race.course') + ': ' + t('race.courseOpts.' + run.course)));
+    if (typeof run.allOut === 'boolean') chips.push(h('span', { class: ['chip', run.allOut ? 'chip-accent' : null] }, run.allOut ? t('detail.allOutYes') : t('detail.allOutNo')));
+    const session = planSessionFor(d, run.planSessionId ? { id: run.planSessionId } : { date: run.date });
+    const canAdd = !!session && FEELS.indexOf(run.feel) < 0;
+    if (!chips.length && !canAdd) return null;
+    const sec = h('section.rd-sec.rd-fb-sec', h('h3.eyebrow.rd-sec-t', t('detail.feedback')));
+    if (session) sec.append(h('p.rd-plan-for', icons.get('calendar-check', { size: 15 }), h('span', fmt.typo(t('feedback.planFor', { name: sessionLabel(session) })))));
+    if (chips.length) sec.append(h('div.rd-note-chips', chips));
+    if (canAdd) {
+      sec.append(h('button.btn.btn-secondary.btn-sm.rd-fb-add', {
+        type: 'button', 'data-key': 'rd-fb-add', onClick: () => showForm(ctl, { mode: 'edit', run, origin: 'detail' })
+      }, icons.get('plus'), t('detail.addFeedback')));
+    }
+    return sec;
   }
 
   function effortSection(ctl, run) {
@@ -1321,6 +1667,8 @@
 
   UI.runDialog = {
     normalizeTime, parseTime, normalizeDistance, parseDistance, effortBand, splitPain, painLine, joinNote,
-    similarRun, compareRuns, resultNotes, watchParams, nextLine, MESSAGES
+    similarRun, compareRuns, resultNotes, watchParams, nextLine, MESSAGES,
+    painOf, planSessionFor, needsRaceQuestions, parseHr, feedbackPatch, classification, proposalFor, planReadyAfter,
+    FEELS, COMPLETIONS, COURSES, PAIN_AREAS
   };
 })(globalThis);

@@ -127,6 +127,7 @@ dialog.rd-dlg { --dlg-w: 580px; }
 .rd-dup-link { margin-top: 4px; align-self: flex-start; color: var(--text); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
 .rd-dup-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; font-size: 13px; color: var(--text-muted); }
 .rd-dup-line .rd-dup-link { margin: 0; }
+.rd-dup-actions { display: flex; flex-wrap: wrap; gap: 2px 16px; }
 .rd-in { animation: veyvo-rise var(--dur-3) var(--ease-out) both; }
 .rd-save-ic { display: inline-flex; }
 .rd-dlg .rd-save { min-width: 0; white-space: normal; line-height: 1.15; text-align: center; }
@@ -273,3 +274,40 @@ dialog.rd-dlg { --dlg-w: 580px; }
   .rd-pace { flex-wrap: wrap; row-gap: 4px; }
   .rd-pace-cmp { margin-left: 0; text-align: left; flex-basis: 100%; }
 }
+
+/* ---------------------------------------------------------------- 0.6 plan feedback, race questions, heart rate */
+.rd-planfb { display: flex; flex-direction: column; gap: 12px; padding: 12px; border-radius: var(--r-md); border: 1px dashed var(--accent-line); }
+.rd-planfb[hidden], .rd-race[hidden] { display: none; }
+.rd-plan-for { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; color: var(--text-muted); }
+.rd-plan-for .ic { color: var(--accent-text); flex: none; }
+.rd-seg { max-width: 100%; overflow-x: auto; }
+.rd-race { display: flex; flex-direction: column; gap: 12px; }
+.rd-hr { display: flex; align-items: center; gap: 8px; }
+.rd-hr .rd-affix { flex: 1; min-width: 0; max-width: 160px; }
+.rd-hr-sep { color: var(--text-faint); }
+.rd-prop {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px; border-radius: var(--r-md);
+  background: var(--accent-soft); border: 1px solid var(--accent-line);
+}
+.rd-prop.is-ready { background: var(--good-soft); border-color: transparent; }
+.rd-prop-ic { flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: var(--r-sm); background: var(--surface-1); color: var(--accent-text); }
+.rd-prop.is-ready .rd-prop-ic { color: var(--good); }
+.rd-prop-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.rd-prop-title { margin: 0; font-weight: 600; color: var(--text); }
+.rd-prop-text { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.rd-prop-open { flex: none; }
+.rd-class { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: 14px; line-height: 1.45; color: var(--text-muted); }
+.rd-class .ic { flex: none; margin-top: 2px; }
+.rd-class-good .ic { color: var(--good); }
+.rd-class-cool .ic { color: var(--cool-text); }
+.rd-class-warn .ic { color: var(--warn); }
+.rd-class-plain .ic { color: var(--text-faint); }
+.rd-fb-sec .rd-plan-for { margin-bottom: 8px; }
+.rd-fb-add { margin-top: 10px; }
+@media (max-width: 760px) {
+  .rd-prop { flex-wrap: wrap; }
+  .rd-prop-open { width: 100%; justify-content: center; }
+  .rd-hr-in { font-size: 16px; }
+}
+.rd-hr-in::placeholder { font: 400 14px var(--font-ui); color: var(--text-faint); opacity: 1; }

@@ -22,27 +22,31 @@ Plan, goal and watch workouts
 Can be changed at any time without a new version.
 <!-- field: promo | max: 170 -->
 ```text
-Log a run and VEYVO works out your pace, shows how far you are from your goal and suggests your next session. No account, no ads, your data stays on your iPhone.
+A plan for 5 km to a marathon, or general fitness, built from how much you run now. Log runs and follow your pace and goal. No account, no ads, data on your iPhone.
 ```
 
 ## Description (max 4000 characters)
 <!-- field: description | max: 4000 -->
 ```text
-VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and suggests the next session for the days you can run. Then add the workout to your watch. No account needed: everything stays on your iPhone.
+VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and builds a plan for the days you can run. Then add the workout to your watch. No account needed: your data is on your iPhone and VEYVO does not send it anywhere on its own.
 
 Overview
 • Today's suggestion: run or rest, and when your next session is
 • Your next run with its distance and pace range
 • A goal for 5 km, 10 km, a half marathon, a marathon or your own distance: your best time, the target and what is left
-• Recovery in three taps: sleep, fatigue and muscle soreness. When fatigue or soreness is high, VEYVO suggests rest.
+• Recovery: sleep, fatigue and muscle soreness. Before a key session also illness, pain and an optional morning heart rate. From your answers VEYVO suggests training as planned, shortening, moving, an easy run or rest.
 
 Runs from Apple Health
-If you allow it, VEYVO imports your runs from Apple Health. Access is read-only: VEYVO writes nothing to Apple Health, and the imported data stays on your iPhone. You can also log runs by hand.
+If you allow it, VEYVO imports your runs from Apple Health. Access is read-only: VEYVO writes nothing to Apple Health and does not send the imported runs anywhere. It uses them in your journal and plan, for example for an easy-run heart-rate limit. You can also log runs by hand.
 
 My plan
-• A week built around the days you pick
+• A plan built from your goal, race date, running days and how much you run now: 5 km, 10 km, half marathon, marathon, or general fitness without a race
+• New to running? The plan can start with run-walk sessions
+• An overview of weeks and phases; move, skip or ease sessions
+• A few health questions before the plan includes an all-out test
 • A session library: easy run, long run, 6 × 400 m, 5 × 1 km, 3 × 2 km at threshold pace and a 5 km test
-• Paces based on your best 5 km run and your goal time
+• Plan paces come from a race or a test, not from your target time, and apply once you confirm them
+• A race time estimate shown as a range, not a promise
 
 Progress
 • A chart of the pace of every run with your goal line
@@ -62,14 +66,14 @@ A timeline for food and drink before you run, a fuel estimate for runs longer th
 
 Your data
 • No account, no ads, no analytics, no tracking
-• Your data stays on your iPhone and the app works offline
+• Your data is on your iPhone and the app works offline
 • A backup file you can restore on another device
 • The intervals.icu link is optional and uses your own API key
 • Czech and English, dark and light theme
 
 VEYVO is free.
 
-VEYVO is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Its training, recovery and nutrition tips are general guidance. Consult a healthcare professional before starting a training or nutrition program.
+VEYVO is not a medical device and does not diagnose, treat, cure, or prevent any medical condition. Its training plan and its training, recovery and nutrition tips are general guidance and promise no result. Consult a healthcare professional before starting a training or nutrition program.
 
 Garmin, COROS, Suunto, Huawei, Amazfit, Zwift, TrainingPeaks and intervals.icu are trademarks of their respective owners. VEYVO is not affiliated with or endorsed by them.
 ```
@@ -85,7 +89,7 @@ run,runner,pace,5k,10k,half marathon,marathon,intervals,tracker,training,recover
 App Store Connect does not show this field for an app's first version; keep it for the next version or use it for TestFlight (*What to Test*).
 <!-- field: whats-new | max: 4000 -->
 ```text
-First release for iPhone. A run journal, a training plan built around the days you can run, progress from your own runs, workouts for Apple Watch and other watches, run import from Apple Health and tips before you run. In Czech and English, with no account and no ads.
+First release for iPhone. A run journal, a training plan for 5 km to a marathon or general fitness, time estimates shown as a range, progress from your own runs, workouts for Apple Watch and other watches, run import from Apple Health and tips before you run. In Czech and English, with no account and no ads.
 ```
 
 ## Other fields
@@ -107,4 +111,4 @@ First release for iPhone. A run journal, a training plan built around the days y
 | iPhone 6.9-inch (required set) | `ios-6.9-en-1-overview.png` … `ios-6.9-en-6-result.png` | 1320 × 2868 |
 | iPhone 6.3-inch (extra set) | `ios-6.3-en-1-overview.png` … `ios-6.3-en-6-result.png` | 1206 × 2622 |
 
-The screenshots come from the real app (`appstore` build) with demo data: the developer's own nine runs from 27 Oct to 24 Nov 2026, with today set to 27 Nov 2026. Once the iPhone build has its own platform adapter (file sharing, intervals.icu, Apple Health), render them again with `tests/visual/store-graphics.cjs --only ios69,ios63` (see the script header) so the Send to watch sheet shows the same options as the app on an iPhone.
+The screenshots come from the real app (`appstore` build) with demo data: the developer's own nine runs from 27 Oct to 24 Nov 2026, with today set to 27 Nov 2026. **They predate 0.6** and do not show the generated plan: render them again before submitting. Once the iPhone build has its own platform adapter (file sharing, intervals.icu, Apple Health), render them again with `tests/visual/store-graphics.cjs --only ios69,ios63` (see the script header) so the Send to watch sheet shows the same options as the app on an iPhone.

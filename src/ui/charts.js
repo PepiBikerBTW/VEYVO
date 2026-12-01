@@ -12,6 +12,10 @@
  *       pace per run, y inverted (faster = higher), dashed goal line, labelled 5 km results,
  *       hover/keyboard tooltip (arrow keys move between runs).
  *   goalLanes(goalProgress, { width })      the Track lane board (previous vs current best).
+ *   predictionBand(prediction, { goalSeconds, width, projection, legend })   0.6: 80 % / 50 % band, point and
+ *       goal tick of a VeyvoFitness Prediction (plus a "if you follow the plan" row from prediction.projection).
+ *   phaseLane(weeks, currentIndex, { labels, caption, fraction })   0.6: plan phases, one cell per week (HTML).
+ *   bandModel / phaseModel                   the pure models behind the two (tested in Node).
  *   meter(value, max = 10, { variant, size, label, animate })   10-segment meter (HTML)
  *   sparkline(values, { width, height, area, invert })
  *   legend({ groups, goal, plan })         HTML legend for the shared series encoding
@@ -64,7 +68,43 @@
         reached: 'Cíl {target} je splněný.',
         empty: 'Zatím žádný měřený běh na {distance} km'
       },
-      meter: '{value} z {max}'
+      meter: '{value} z {max}',
+      band: {
+        title: 'Odhad času: {distance}',
+        titlePlain: 'Odhad času',
+        now: 'Dnes',
+        projection: 'Pokud splníš plán',
+        row: '{label}: odhad {time}. Na 50 % mezi {lo50} a {hi50}, na 80 % mezi {lo80} a {hi80}.',
+        goal: 'Cíl {time}',
+        goalDesc: 'Cíl {time}.',
+        low: 'Odhad má nízkou jistotu.',
+        key50: '50 %',
+        key80: '80 %',
+        keyPoint: 'odhad',
+        faster: 'vpravo rychleji',
+        empty: 'Odhad zatím není k dispozici.',
+        distance: { '5k': '5 km', '10k': '10 km', half: 'půlmaraton', marathon: 'maraton' }
+      },
+      phase: {
+        title: 'Fáze plánu',
+        names: {
+          base: 'Základní příprava', build: 'Tempová příprava', specific: 'Specifická příprava', taper: 'Ladění formy',
+          race: 'Závodní týden', walkToRun: 'Od chůze k běhu', bridge: 'Příprava na plán'
+        },
+        recovery: 'Odlehčovací týden',
+        tuneUp: 'Přípravný závod',
+        seg: '{phase}: {weeks}',
+        weekOne: 'týden {from}',
+        weekRange: 'týdny {from}–{to}',
+        now: 'Teď týden {n} z {total}: {phase}.',
+        nowOpen: 'Teď týden {n}: {phase}.',
+        recoveryList: 'Odlehčovací týdny: {list}.',
+        tuneUpList: 'Přípravný závod v týdnu {list}.',
+        caption: 'Týden {n} z {total} · {phase}',
+        before: 'Plán začíná {date}',
+        done: 'Plán je dokončený',
+        empty: 'Plán zatím nemá žádné týdny.'
+      }
     },
     en: {
       group: { fast: 'Run & race', quality: 'Intervals & tempo', easy: 'Easy & long' },
@@ -92,7 +132,43 @@
         reached: 'The {target} goal is reached.',
         empty: 'No timed {distance} km run yet'
       },
-      meter: '{value} of {max}'
+      meter: '{value} of {max}',
+      band: {
+        title: 'Predicted time: {distance}',
+        titlePlain: 'Predicted time',
+        now: 'Today',
+        projection: 'If you follow the plan',
+        row: '{label}: predicted {time}. 50% likely between {lo50} and {hi50}, 80% between {lo80} and {hi80}.',
+        goal: 'Goal {time}',
+        goalDesc: 'Goal {time}.',
+        low: 'This prediction has low confidence.',
+        key50: '50%',
+        key80: '80%',
+        keyPoint: 'predicted',
+        faster: 'faster to the right',
+        empty: 'No prediction yet.',
+        distance: { '5k': '5 km', '10k': '10 km', half: 'half marathon', marathon: 'marathon' }
+      },
+      phase: {
+        title: 'Plan phases',
+        names: {
+          base: 'Base phase', build: 'Build phase', specific: 'Specific phase', taper: 'Taper',
+          race: 'Race week', walkToRun: 'Walk to run', bridge: 'Getting ready'
+        },
+        recovery: 'Recovery week',
+        tuneUp: 'Tune-up race',
+        seg: '{phase}: {weeks}',
+        weekOne: 'week {from}',
+        weekRange: 'weeks {from}–{to}',
+        now: 'Now week {n} of {total}: {phase}.',
+        nowOpen: 'Now week {n}: {phase}.',
+        recoveryList: 'Recovery weeks: {list}.',
+        tuneUpList: 'Tune-up race in week {list}.',
+        caption: 'Week {n} of {total} · {phase}',
+        before: 'The plan starts {date}',
+        done: 'The plan is finished',
+        empty: 'The plan has no weeks yet.'
+      }
     }
   };
   if (root.VeyvoI18n) root.VeyvoI18n.register('charts', MESSAGES);
@@ -550,6 +626,249 @@
     return wrap(svgEl, 'vchart-lanes', o.animate);
   }
 
+  // ---------------------------------------------------------------- prediction band (0.6)
+  const DISTANCE_KEY = { 5000: '5k', 10000: '10k', 21097.5: 'half', 42195: 'marathon' };
+  function range2(v) {
+    if (!Array.isArray(v) || v.length < 2 || !finite(v[0]) || !finite(v[1]) || v[0] <= 0 || v[1] <= 0) return null;
+    return v[0] <= v[1] ? [v[0], v[1]] : [v[1], v[0]];
+  }
+  function bandRow(id, p) {
+    if (!p || !finite(p.seconds) || p.seconds <= 0) return null;
+    const p50 = range2(p.p50), p80 = range2(p.p80);
+    if (!p50 || !p80) return null;
+    // the 80 % range always contains the 50 % range and the point (guards rounding in stored records)
+    const lo80 = Math.min(p80[0], p50[0], p.seconds), hi80 = Math.max(p80[1], p50[1], p.seconds);
+    return { id, seconds: p.seconds, p50, p80: [lo80, hi80], lowConfidence: !!p.lowConfidence };
+  }
+  /**
+   * bandModel(prediction, { goalSeconds, projection = true }) -> { rows, goal, domain: [fast, slow], meters } | null
+   * Pure: the rows the band draws ('now', plus 'projection' when the prediction carries one).
+   */
+  function bandModel(prediction, options) {
+    const o = Object.assign({ goalSeconds: null, projection: true }, options || {});
+    const now = bandRow('now', prediction);
+    if (!now) return null;
+    const rows = [now];
+    if (o.projection !== false && prediction.projection) {
+      const pr = bandRow('projection', Object.assign({ lowConfidence: prediction.lowConfidence }, prediction.projection));
+      if (pr) rows.push(pr);
+    }
+    const goal = finite(o.goalSeconds) && o.goalSeconds > 0 ? o.goalSeconds : null;
+    let fast = Math.min.apply(null, rows.map(r => r.p80[0]).concat(goal !== null ? [goal] : []));
+    let slow = Math.max.apply(null, rows.map(r => r.p80[1]).concat(goal !== null ? [goal] : []));
+    const pad = Math.max((slow - fast) * 0.06, 2);
+    fast -= pad; slow += pad;
+    return { rows, goal, domain: [fast, slow], meters: finite(prediction.meters) ? prediction.meters : null };
+  }
+  function distanceLabel(meters) {
+    if (!finite(meters)) return null;
+    const key = DISTANCE_KEY[meters];
+    return key ? t('band.distance.' + key) : fmt.kmUnit(meters / 1000, { trim: true });
+  }
+  /** Rough rendered width of a Barlow Condensed label (viewBox px) for collision checks. */
+  const labelWidth = (s, size) => String(s).length * (size || 12) * 0.5 + 4;
+
+  /**
+   * predictionBand(prediction, { goalSeconds, width, rowHeight, animate, title, projection, legend })
+   * prediction = VeyvoFitness Prediction ({ seconds, p50, p80, meters, lowConfidence, projection? }).
+   * Faster is to the right (as on the lane board): the light bar is the 80 % range, the darker bar the
+   * 50 % range, the solid tick the point prediction and the dashed tick the goal.
+   */
+  function predictionBand(prediction, options) {
+    const o = Object.assign({ width: 520, goalSeconds: null, animate: true, projection: true, legend: true, title: null, rowHeight: 14 }, options || {});
+    const model = bandModel(prediction, o);
+    const W = Math.max(240, Math.round(o.width));
+    const anim = o.animate !== false;
+    const dist = model ? distanceLabel(model.meters) : null;
+    const title = o.title || (dist ? t('band.title', { distance: dist }) : t('band.titlePlain'));
+    if (!model) {
+      const svgEmpty = frame(W, 40, title, t('band.empty'), 'ch-band');
+      svgEmpty.append(S('rect', { class: 'ch-band-track', x: 0, y: 6, width: W, height: 28, rx: 4 }));
+      svgEmpty.append(txt(12, 24, t('band.empty'), 'ln-empty'));
+      return wrap(svgEmpty, 'vchart-band', o.animate);
+    }
+    const bh = Math.max(8, o.rowHeight);
+    const goalTop = model.goal !== null ? 20 : 4;
+    const rowH = 18 + bh + 22;            // label line, bar, edge labels
+    const legendH = o.legend ? 20 : 0;
+    const H = goalTop + rowH * model.rows.length + legendH;
+    const padX = 4;
+    const [fast, slow] = model.domain;
+    const x = sec => padX + ((slow - sec) / (slow - fast)) * (W - padX * 2);   // slow left, fast right
+
+    const label = id => id === 'now' ? t('band.now') : t('band.projection');
+    const desc = model.rows.map(r => t('band.row', {
+      label: label(r.id), time: fmt.duration(r.seconds),
+      lo50: fmt.duration(r.p50[0]), hi50: fmt.duration(r.p50[1]), lo80: fmt.duration(r.p80[0]), hi80: fmt.duration(r.p80[1])
+    }));
+    if (model.goal !== null) desc.push(t('band.goalDesc', { time: fmt.duration(model.goal) }));
+    if (model.rows.some(r => r.lowConfidence)) desc.push(t('band.low'));
+    const svgEl = frame(W, H, title, desc.join(' '), 'ch-band');
+    const defs = S('defs');
+    svgEl.append(defs);
+
+    model.rows.forEach((r, i) => {
+      const top = goalTop + i * rowH;
+      const by = top + 18;
+      const head = S('g', { class: anim ? 'fade-in' : '', style: { '--i': i } });
+      head.append(txt(padX, top + 12, label(r.id), 'ch-band-label', 'start'));
+      head.append(S('text', { x: W - padX, y: top + 13, class: 'ch-band-time', 'text-anchor': 'end' }, fmt.duration(r.seconds)));
+      svgEl.append(head);
+
+      const clipId = dom.uid('clip');
+      defs.append(S('clipPath', { id: clipId }, S('rect', { class: anim ? 'draw-line' : '', style: { '--i': i }, x: 0, y: by - 4, width: W, height: bh + 8 })));
+      const g = S('g', { 'clip-path': 'url(#' + clipId + ')' });
+      g.append(S('rect', { class: 'ch-band-track', x: padX, y: by, width: W - padX * 2, height: bh, rx: 3 }));
+      const x80a = x(r.p80[1]), x80b = x(r.p80[0]);
+      g.append(S('rect', { class: 'ch-band80' + (r.lowConfidence ? ' is-low' : '') + (r.id === 'projection' ? ' is-proj' : ''), x: r1(x80a), y: by, width: r1(Math.max(2, x80b - x80a)), height: bh, rx: 3 }));
+      const x50a = x(r.p50[1]), x50b = x(r.p50[0]);
+      g.append(S('rect', { class: 'ch-band50' + (r.id === 'projection' ? ' is-proj' : ''), x: r1(x50a), y: by, width: r1(Math.max(2, x50b - x50a)), height: bh, rx: 2 }));
+      svgEl.append(g);
+      const px = x(r.seconds);
+      svgEl.append(S('rect', { class: 'ch-band-mark' + (anim ? ' pop' : ''), style: { '--i': 4 + i }, x: r1(px - 1.5), y: by - 4, width: 3, height: bh + 8, rx: 1 }));
+
+      // edge labels under the bar: 80 % ends always, 50 % ends when they fit between them
+      const ly = by + bh + 14;
+      const placed = [];
+      const put = (sec, cls, anchor) => {
+        const s = fmt.duration(sec), w = labelWidth(s, 12);
+        let cx = x(sec);
+        let a0 = anchor === 'start' ? cx : anchor === 'end' ? cx - w : cx - w / 2;
+        a0 = Math.max(0, Math.min(W - w, a0));
+        if (placed.some(p => a0 < p[1] + 6 && a0 + w > p[0] - 6)) return;
+        placed.push([a0, a0 + w]);
+        svgEl.append(S('text', { x: r1(a0), y: r1(ly), class: cls, 'text-anchor': 'start' }, s));
+      };
+      put(r.p80[1], 'ch-band-edge', 'start');
+      put(r.p80[0], 'ch-band-edge', 'end');
+      put(r.p50[1], 'ch-band-edge ch-band-edge-50', 'middle');
+      put(r.p50[0], 'ch-band-edge ch-band-edge-50', 'middle');
+    });
+
+    if (model.goal !== null) {
+      const gx = r1(x(model.goal));
+      const g = S('g', { class: anim ? 'fade-in' : '', style: { '--i': 6 } });
+      g.append(S('line', { class: 'ch-goal', x1: gx, x2: gx, y1: goalTop - 2, y2: goalTop + rowH * model.rows.length - 22 }));
+      const s = t('band.goal', { time: fmt.duration(model.goal) });
+      const w = labelWidth(s, 12) + 8;
+      let lx = gx - w / 2;
+      lx = Math.max(0, Math.min(W - w, lx));
+      g.append(S('text', { x: r1(lx + w / 2), y: 12, class: 'ch-goal-label', 'text-anchor': 'middle' }, s));
+      svgEl.append(g);
+    }
+
+    if (o.legend) {
+      const ly = H - 6;
+      const lg = S('g', { class: 'ch-band-key', 'aria-hidden': 'true' });
+      let lx = padX;
+      [['ch-band80', t('band.key80')], ['ch-band50', t('band.key50')]].forEach(([cls, s]) => {
+        lg.append(S('rect', { class: cls, x: lx, y: ly - 9, width: 14, height: 9, rx: 2 }));
+        lg.append(txt(lx + 19, ly, s, 'ch-sub'));
+        lx += 19 + labelWidth(s, 11) + 12;
+      });
+      lg.append(S('rect', { class: 'ch-band-mark', x: lx + 5, y: ly - 11, width: 3, height: 13, rx: 1 }));
+      lg.append(txt(lx + 13, ly, t('band.keyPoint'), 'ch-sub'));
+      const faster = t('band.faster');
+      if (lx + 13 + labelWidth(t('band.keyPoint'), 11) + labelWidth(faster, 11) + 16 < W) lg.append(S('text', { x: W - padX, y: ly, class: 'ch-sub', 'text-anchor': 'end' }, faster));
+      svgEl.append(lg);
+    }
+    return wrap(svgEl, 'vchart-band', o.animate);
+  }
+
+  // ---------------------------------------------------------------- phase lane (0.6, HTML)
+  const PHASES = Object.freeze(['walkToRun', 'bridge', 'base', 'build', 'specific', 'taper', 'race']);
+  function phaseName(phase) {
+    return PHASES.indexOf(phase) >= 0 ? t('phase.names.' + phase) : String(phase || '');
+  }
+  /**
+   * phaseModel(weeks, currentIndex) -> { n, segments: [{ phase, from, to, len, current }], current, recovery: [n], tuneUp: [n] }
+   * Pure. `weeks` are stored skeleton weeks or materialized weeks ({ start, phase, kind, tuneUp? }); week numbers are 1-based.
+   */
+  function phaseModel(weeks, currentIndex) {
+    const list = Array.isArray(weeks) ? weeks.filter(w => w && typeof w === 'object') : [];
+    const n = list.length;
+    const cur = Number.isInteger(currentIndex) ? currentIndex : -1;
+    const segments = [];
+    list.forEach((w, i) => {
+      const last = segments[segments.length - 1];
+      if (last && last.phase === w.phase) { last.to = i; last.len += 1; }
+      else segments.push({ phase: w.phase, from: i, to: i, len: 1 });
+    });
+    segments.forEach(s => { s.current = cur >= s.from && cur <= s.to; });
+    return {
+      n, segments, current: cur,
+      state: !n ? 'empty' : cur < 0 ? 'before' : cur >= n ? 'done' : 'active',
+      recovery: list.map((w, i) => w.kind === 'recovery' ? i + 1 : 0).filter(Boolean),
+      tuneUp: list.map((w, i) => w.tuneUp ? i + 1 : 0).filter(Boolean)
+    };
+  }
+  /**
+   * phaseLane(weeks, currentIndex, { animate, labels = true, caption = true, fraction }) -> <div class="vchart">
+   * One cell per week, grouped by phase with a text label; recovery weeks are lower cells, the race week is
+   * checkered, the current week orange. The rail below fills to --f (the share of the plan behind you).
+   * `fraction` overrides the fill (0..1), e.g. to include the days already done this week; `rolling`: no total.
+   */
+  function phaseLane(weeks, currentIndex, options) {
+    const o = Object.assign({ animate: true, labels: true, caption: true, fraction: null, rolling: false }, options || {});
+    const m = phaseModel(weeks, currentIndex);
+    const list = Array.isArray(weeks) ? weeks.filter(w => w && typeof w === 'object') : [];
+    const el = h('div', { class: ['vchart', 'vchart-phase'], dataset: o.animate === false ? { anim: 'off' } : {} });
+    if (!m.n) {
+      el.append(h('p.ch-phase-caption.faint', t('phase.empty')));
+      return el;
+    }
+    const descParts = m.segments.map(s => t('phase.seg', {
+      phase: phaseName(s.phase),
+      weeks: s.len === 1 ? t('phase.weekOne', { from: s.from + 1 }) : t('phase.weekRange', { from: s.from + 1, to: s.to + 1 })
+    }));
+    const curWeek = m.state === 'active' ? list[m.current] : null;
+    let caption;
+    if (m.state === 'active') {
+      descParts.push(t(o.rolling ? 'phase.nowOpen' : 'phase.now', { n: m.current + 1, total: m.n, phase: phaseName(curWeek.phase) }));
+      caption = t('phase.caption', { n: m.current + 1, total: m.n, phase: phaseName(curWeek.phase) }) +
+        (curWeek.kind === 'recovery' ? ' · ' + t('phase.recovery') : '') + (curWeek.tuneUp ? ' · ' + t('phase.tuneUp') : '');
+    } else if (m.state === 'before') {
+      caption = list[0].start ? t('phase.before', { date: fmt.date(list[0].start, 'dayMonth') }) : null;
+    } else caption = t('phase.done');
+    const joinList = arr => arr.join(', ');
+    if (m.recovery.length) descParts.push(t('phase.recoveryList', { list: joinList(m.recovery) }));
+    if (m.tuneUp.length) descParts.push(t('phase.tuneUpList', { list: joinList(m.tuneUp) }));
+    if (caption && m.state !== 'active') descParts.push(/\.$/.test(caption) ? caption : caption + '.');
+    const descId = dom.uid('ch-d');
+
+    const lane = h('div.ch-phase-lane', {
+      role: 'img', 'aria-label': fmt.typo(t('phase.title')), 'aria-describedby': descId,
+      style: { '--n': m.n }
+    });
+    list.forEach((w, i) => {
+      const cls = ['ch-phase-wk'];
+      if (m.segments.some(s => s.from === i && i > 0)) cls.push('is-seg-start');
+      if (w.kind === 'recovery') cls.push('is-recovery');
+      if (w.kind === 'taper') cls.push('is-taper');
+      if (w.kind === 'race' || w.phase === 'race') cls.push('is-race');
+      if (w.tuneUp) cls.push('is-tuneup');
+      if (i < m.current || m.state === 'done') cls.push('is-done');
+      if (i === m.current) cls.push('is-current');
+      lane.append(h('i', { class: cls, style: { gridColumn: String(i + 1) } }));
+    });
+    if (o.labels) {
+      m.segments.forEach(s => {
+        const name = phaseName(s.phase);
+        lane.append(h('span', {
+          class: ['ch-phase-name', s.current ? 'is-current' : null, s.from > 0 ? 'is-seg-start' : null, s.len / m.n < 0.3 ? 'is-narrow' : null],
+          style: { gridColumn: (s.from + 1) + ' / span ' + s.len }, title: name
+        }, name));
+      });
+    }
+    const frac = finite(o.fraction) ? Math.max(0, Math.min(1, o.fraction))
+      : m.state === 'done' ? 1 : m.state === 'before' ? 0 : (m.current + 0.5) / m.n;
+    const rail = h('span.ch-phase-rail', h('span', { class: ['ch-phase-fill', o.animate === false ? null : 'is-anim'], style: { '--f': String(Math.round(frac * 1000) / 1000) } }));
+    lane.append(rail);
+    el.append(lane, h('span.sr-only', { id: descId }, fmt.typo(descParts.join(' '))));
+    if (o.caption && caption) el.append(h('p.ch-phase-caption', fmt.typo(caption)));
+    return el;
+  }
+
   // ---------------------------------------------------------------- meter (HTML)
   function meter(value, max, options) {
     const o = options || {};
@@ -629,5 +948,8 @@
     };
   }
 
-  UI.charts = { weeklyVolume, paceChart, goalLanes, meter, sparkline, legend, mount, groupOf, typeLabel, GROUPS, RANGE_DAYS, MESSAGES };
+  UI.charts = {
+    weeklyVolume, paceChart, goalLanes, predictionBand, phaseLane, meter, sparkline, legend, mount, groupOf, typeLabel,
+    bandModel, phaseModel, phaseName, GROUPS, PHASES, RANGE_DAYS, MESSAGES
+  };
 })(globalThis);

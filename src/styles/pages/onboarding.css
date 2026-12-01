@@ -41,6 +41,22 @@ dialog.onb-dlg { --dlg-w: 620px; }
 .onb-dist-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .onb-km { width: 124px; }
 .onb-km .input { height: 38px; }
+.onb-race .input { width: 190px; }
+.onb-fitness, .onb-plan-note {
+  display: flex; align-items: flex-start; gap: 8px;
+  max-width: 64ch;
+  font-size: 13.5px; line-height: 1.45; color: var(--text-muted);
+}
+.onb-fitness {
+  padding: 11px 14px;
+  background: var(--surface-1);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--r-md);
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+:root[data-theme="light"] .onb-fitness { background: var(--bg); }
+.onb-fitness > .ic, .onb-plan-note > .ic { flex: none; margin-top: 3px; color: var(--accent-text); }
+.onb-plan-note { font-size: 13px; color: var(--text-faint); }
 .onb-goal-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px; gap: 14px; align-items: start; }
 .onb-pace {
   display: flex; flex-direction: column; gap: 6px;
@@ -125,6 +141,10 @@ dialog.onb-dlg { --dlg-w: 620px; }
   .onb-pace-s { order: 3; }
   .onb-km { width: 132px; }
   .onb-km .input { height: 44px; }
+  .onb-race .input { width: 100%; }
+  /* six goal options do not fit one row on a phone */
+  .onb-dist-row .segmented { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%; }
+  .onb-dist-row .segmented > button { justify-content: center; padding: 0 6px; }
   .onb-step-days .day-toggles { flex-wrap: nowrap; gap: 5px; }
   .onb-step-days .day-toggle { flex: 1 1 0; width: auto; min-width: 44px; height: 52px; }
 }

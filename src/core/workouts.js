@@ -627,11 +627,11 @@
   const WORDS = Object.freeze({
     cs: {
       warmup: 'rozklus', cooldown: 'vyklus', recovery: 'klus', rest: 'pauza', active: 'běh', activeInRepeat: 'úsek',
-      pace: ' v tempu {range} /km', hr: ' při tepu {range} tep/min', untilLap: ' do stisku tlačítka Lap'
+      pace: ' v tempu {range} /km', hr: ' při tepu {range} tep/min', upTo: 'do {high}', untilLap: ' do stisku tlačítka Lap'
     },
     en: {
       warmup: 'warm-up', cooldown: 'cool-down', recovery: 'jog', rest: 'rest', active: 'run', activeInRepeat: 'interval',
-      pace: ' at {range} /km', hr: ' at {range} bpm', untilLap: ' until you press Lap'
+      pace: ' at {range} /km', hr: ' at {range} bpm', upTo: 'up to {high}', untilLap: ' until you press Lap'
     }
   });
 
@@ -643,9 +643,16 @@
     return capitalize(intensity === 'active' && inRepeat ? words.activeInRepeat : words[intensity]);
   }
 
+  /** '140–155', or 'do 146' / 'up to 146' for a cap: its low end (60) is only what watches need, not an instruction. */
+  function formatHrRange(target, locale) {
+    const high = Math.round(target.highBpm);
+    if (target.lowBpm <= 60) return fill(WORDS[normalizeLocale(locale)].upTo, { high: high });
+    return Math.round(target.lowBpm) + EN_DASH + high;
+  }
+
   function targetText(t, words) {
     if (t.type === 'pace') return fill(words.pace, { range: formatPace(t.fastSecPerKm) + EN_DASH + formatPace(t.slowSecPerKm) });
-    if (t.type === 'hr') return fill(words.hr, { range: Math.round(t.lowBpm) + EN_DASH + Math.round(t.highBpm) });
+    if (t.type === 'hr') return fill(words.hr, { range: formatHrRange(t, words === WORDS.cs ? 'cs' : 'en') });
     return '';
   }
 
@@ -707,7 +714,7 @@
     toText: toText,
     stepName: stepName,
     registerMessages: registerMessages,
-    format: Object.freeze({ pace: formatPace, distance: formatDistance, time: formatTime, number: formatNumber }),
+    format: Object.freeze({ pace: formatPace, distance: formatDistance, time: formatTime, number: formatNumber, hrRange: formatHrRange }),
     normalizeLocale: normalizeLocale,
     isDateKey: isDateKey
   };

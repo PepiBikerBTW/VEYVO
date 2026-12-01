@@ -1,6 +1,6 @@
 # VEYVO 0.4 UI architecture
 
-The binding contract for everyone who builds on the 0.4 UI foundation. Read [`architecture.md`](architecture.md) first: classic UMD scripts, no bundler, CSP `script-src 'self'`, state schema v2, the workout model and `VeyvoPlatform`. This document covers `src/ui/**`, `src/styles/**` and `src/index.html`.
+The binding contract for everyone who builds on the 0.4 UI foundation. Read [`architecture.md`](architecture.md) first: classic UMD scripts, no bundler, CSP `script-src 'self'`, state schema v3 (0.6), the workout model and `VeyvoPlatform`. This document covers `src/ui/**`, `src/styles/**` and `src/index.html`.
 
 Design base: concept A "Track". It uses graphite near-black, ONE orange signal (`--accent`) and a sparing cool blue (`--cool`). Barlow Condensed (`.num`) sets every number, time and distance, and Inter sets UI text. Icons are stroke SVGs and the geometry is square-ish. The grafted ideas are:
 - D's "today" headline sentence and the inline 3-tap recovery check-in (home + recovery agents)
@@ -28,6 +28,7 @@ Design base: concept A "Track". It uses graphite near-black, ONE orange signal (
 | `src/ui/recovery.js` | recovery agent | dialog `recovery`, component `recoveryCheckin` | `recovery` | `styles/pages/recovery.css` (`rec-`) |
 | `src/ui/workout-sheet.js` | workout agent | dialog `workout` | `workout` | `styles/pages/workout-sheet.css` (`ws-`) |
 | `src/ui/settings.js` | settings agent | dialog `settings` | `settings` | `styles/pages/settings.css` (`set-`) |
+| `src/ui/plan-setup.js` (0.6) | plan-setup agent | dialog `planSetup`, `VeyvoUI.planSetup` (pure helpers) | `planSetup` | `styles/pages/plan-setup.css` (`ps-`) |
 | `src/ui/onboarding.js` | onboarding agent | dialog `onboarding` | `onboarding` | `styles/pages/onboarding.css` (`onb-`) |
 | `src/ui/boot.js` | foundation | calls `VeyvoUI.app.start()` | — | — |
 
@@ -35,11 +36,13 @@ Every page or dialog file is currently a **stub** that registers a placeholder. 
 
 Script order (checked by `tests/ui-foundation.test.js`):
 0. `build-info.js` (the build channel, see [Build channels](architecture.md#build-channels))
-1. Vendor and core: `vendor/workoutkit.js` → `core/format.js` → `core/i18n.js` → `core/runs-model.js` → `core/store.js` → `core/workouts.js` → `core/export/{fit,apple,zwo,intervals}.js`
+1. Vendor and core: `vendor/workoutkit.js` → `core/format.js` → `core/i18n.js` → `core/runs-model.js` → `core/store.js` → `core/workouts.js` → `core/fitness.js` → `core/planner.js` → `core/export/{fit,apple,zwo,intervals}.js`
 2. Engines and platform: `training-context.js` → `nutrition-context.js` → `platform.js`
 3. UI foundation: `ui/dom.js` → `ui/icons.js` → `ui/motion.js` → `ui/charts.js` → `ui/app.js`
-4. Pages and dialogs: `ui/home.js`, `plan.js`, `progress.js`, `run-dialog.js`, `recovery.js`, `workout-sheet.js`, `settings.js`, `onboarding.js`, `nutrition.js`
+4. Pages and dialogs: `ui/home.js`, `plan.js`, `progress.js`, `run-dialog.js`, `recovery.js`, `workout-sheet.js`, `settings.js`, `plan-setup.js`, `onboarding.js`, `nutrition.js`
 5. `ui/boot.js` last
+
+The 0.6 plan engine (`core/fitness.js` = `VeyvoFitness`, `core/planner.js` = `VeyvoPlanner`) and its dialog are specified in [`plan-engine.md`](plan-engine.md); `tests/load-order.test.js` also checks the core order and that a core file loaded without its dependencies fails with a clear message. Stylesheets: the shared ones, then the page CSS in the order `home`, `plan`, `progress`, `nutrition`, `run-dialog`, `recovery`, `workout-sheet`, `settings`, `plan-setup`, `onboarding`.
 
 The 0.3 UI (`journal.js`, `nutrition-ui.js`, `styles.css`, `calendar-context.js`, `time-context.js`) was removed in 0.4: `VeyvoRuns.weekStrip` replaces the calendar and `time-context` hard-coded "Pepa".
 
@@ -61,7 +64,7 @@ Module pattern for UI files (classic script, no `module.exports`):
 |---|---|
 | `start()` | Called once by `boot.js`. It loads state with `VeyvoStore.load(localStorage)`, applies language and theme, builds the shell, navigates to `location.hash` or `home`, and starts the timers, Strava, updates, the back button and the daily backup. It opens `onboarding` when `profile.onboarded` is false and there are no runs. |
 | `isReady()` | True after `start()`. |
-| `state()` | The current v2 state, **deep-frozen**. Never mutate it; use `update`. |
+| `state()` | The current v3 state, **deep-frozen**. Never mutate it; use `update`. |
 | `update(mutator, opts?)` | See §3. Returns `{ ok, state, prev, result, errors? }`. |
 | `derived()` | Memoized per (state version, today, locale) and deep-frozen. Fields are in §4. |
 | `today()` | Local `'YYYY-MM-DD'`. The app re-renders after midnight, on `visibilitychange` and on window `focus`, and emits `'today'`. Dev override: `index.html?today=2026-11-27`. |
@@ -87,6 +90,8 @@ Module pattern for UI files (classic script, no `module.exports`):
 | `storage.get(key)` / `storage.set(key, value)` | Safe `localStorage` that never throws. Use it for small per-device flags. The runtime's own update keys (`veyvo-update-next`, `veyvo-update-failures`, `veyvo-update-status`, `veyvo-update-toasted`, `veyvo-last-version`) are listed in §9; never write them from a page. |
 | `backupStatus()` | `{ ok, path \| error, at }` of the latest daily backup this session, or `null`. Settings › Data shows a failure. |
 | `errorText(err)` | Readable text for an error: the localized `platform.error.<code>` text when one exists, otherwise the message. |
+| `plan.*` (0.6) | The plan engine actions: `setGoal`, `setIntake`, `recordScreening`, `recordFirstMarathonAdvice`, `generate(extra?)` (stores nothing), `create(input)` / `createState` / `checkTestDate` (everything plan setup decides in one update with one Undo; the pure preview of it), `acceptProposal` (paces, or the stored plan changed in place), `declineProposal`, `revertPaces`, `addOverride`, `removeOverride`, `archive`, `runFeedback`, `readiness`. Each one runs `update` with its toast (and Undo where it edits the plan) and returns the update result. Inputs and error codes: [plan-engine.md §7.5](plan-engine.md#75-runtime-actions-veyvouiappplan-wp-c). |
+| `predictionsDue(state, today, { materialized }?)`, `accuracyOf(predictions)`, `deriveFrom(state, today)` | Pure helpers: the prediction bookkeeping the runtime writes itself (§4, plan-engine.md §7.4), the accuracy metrics behind `derived.accuracy`, and `computeDerived` for any v3 state (tests). |
 | `on(event, cb)` | Returns `off()`. Events are listed below. |
 
 | Event | Payload |
@@ -118,7 +123,7 @@ app.update(s => { s.profile = Object.assign({}, s.profile, { name: 'Pepa' }); },
 // 3) return false to cancel
 ```
 
-The mutator can mutate the draft, return a whole v2 state, return a `VeyvoStore` result `{ ok, state, undo, errors }` (with `ok: false` nothing changes and you get `errors` back), or return `false` to cancel.
+The mutator can mutate the draft, return a whole v3 state, return a `VeyvoStore` result `{ ok, state, undo, errors }` (with `ok: false` nothing changes and you get `errors` back), or return `false` to cancel.
 
 After a change, `update` runs these steps in order:
 0. `derived` is computed for the new state. If that throws, the change is rolled back and never saved (a state the app cannot show would fail on every launch).
@@ -148,6 +153,7 @@ Never write to `localStorage['veyvo-state']` yourself. Nutrition keeps its own k
   - `importStravaRuns(state, runs)`
   - `importHealthRuns(state, rows, { at })`, `restoreIgnoredHealth(state, ids?)`, `healthImportSince(state, now)` (iPhone, Apple Health; Settings › Propojení)
   - `applyUndo`
+- **New in 0.6** (plan engine, undo op `training`; pages normally call them through `app.plan`): `setIntake`, `recordScreening`, `recordFirstMarathonAdvice`, `confirmSafety`, `startPlan`, `archivePlan`, `acceptFitness`, `declineProposal`, `addOverride`, `removeOverride`; bookkeeping without undo: `freezePrediction`, `attachPredictionResult`.
 
 Error and notice texts are under `store.error.<code>` and `store.notice.*`, including `runSaved`, `runUpdated`, `runDeleted`, `runDeletedStrava`, `runDeletedHealth`, `healthRestored`, `recoverySaved`, `profileSaved`, `plannedSaved`, `plannedRemoved`, `stravaRestored` and `undo`.
 
@@ -160,8 +166,8 @@ Everything is computed from the user's data with the core modules; there are no 
 | Field | Source / meaning |
 |---|---|
 | `today`, `locale`, `profile` | Inputs. |
-| `runs` | `VeyvoRuns.sortRuns(runHistory)`, oldest first. |
-| `runsDesc` | Newest first. |
+| `runs`, `allRuns`, `runsDesc`, `duplicates` | `runs`: each real run once, oldest first (`VeyvoRuns.countedRuns`), what the statistics and the engine read. `allRuns` / `runsDesc`: every record of the log (lists, run detail). `duplicates`: `{ id that does not count: id that counts }`. |
+| `predictionHidden` | After a "yes" in the health questions: `prediction`, `fitness.goal`, `fitness.predictions` and `fitness.realism` are empty for the UI. |
 | `hasRuns` | — |
 | `latestRun` | The last run dated ≤ today. |
 | `baselineRun` | The latest `test5k` of 4.95–5.2 km, else the latest 5 km effort (`VeyvoRuns.isFiveKAttempt`, 4.95–5.2 km): the easy-pace basis for the engine, which uses the same window. |
@@ -175,13 +181,23 @@ Everything is computed from the user's data with the core modules; there are no 
 | `streak` | `VeyvoRuns.currentStreakWeeks`. |
 | `nextRun` | `VeyvoTraining.nextRunAfterRun(latestRun, profile.days, today, baselineRun)`, or `null` when there are no runs. `kind: 'rest'` has `date: null`. The engine always plans from tomorrow on, so **today stays in play** until a run is logged today: when the same call evaluated as of yesterday lands on today, that is the next run (home, plan and the nav badge all say "Dnes"). |
 | `nextWorkout` | The planned library session for `nextRun.date` if one is scheduled, else `VeyvoWorkouts.fromNextRun(nextRun, profile, { locale })`, else `null`. |
-| `nextSession` | What comes first: `{ source: 'planned' \| 'engine', date, templateId, planned, workout }`. A library session booked from today on (on a day without a logged run) wins when it is on or before the engine's date; otherwise the engine's run. `null` when there is neither. The nav badge, home, the plan's "Další trénink" panel, the run result ("Další běh", "Do hodinek") and Před během ("Podle dalšího běhu") follow it, so a session booked for Saturday before the engine's Sunday run is shown everywhere. |
+| `nextSession` | What comes first: `{ source: 'planned' \| 'plan' \| 'engine', date, templateId, planned, workout }` (`'plan'` also carries `session`, the planner `Session`; with an active plan it comes before the engine, and a booked library session wins only when it is on or before the plan's date). A library session booked from today on (on a day without a logged run) wins when it is on or before the engine's date; otherwise the engine's run. `null` when there is neither. The nav badge, home, the plan's "Další trénink" panel, the run result ("Další běh", "Do hodinek") and Před během ("Podle dalšího běhu") follow it, so a session booked for Saturday before the engine's Sunday run is shown everywhere. |
 | `planned` | `plannedWorkouts` joined with the library: `[{ date, templateId, template, workout }]`. `workout` is dated, with id `lib-<id>-<date>`. |
-| `weekStrip` | `VeyvoRuns.weekStrip(...)` for this week, plus `plannedWorkout` on days with a scheduled session. |
+| `weekStrip` | `VeyvoRuns.weekStrip(...)` for this week, plus `plannedWorkout` on days with a scheduled session and `planSession` (the plan's `Session` on that day, else `null`; 0.6). |
 | `recoveryToday` | Today's log or `null`. |
 | `recoveryAdvice` | `{ code: 'rest', fatigue, soreness }` when fatigue ≥ 8 or soreness ≥ 7 (the 0.3 rule), else `null`. Home and plan **must** show it on the next-run card, so the check-in and the card never contradict each other (confirmed 0.3 bug). |
-| `paces` | `VeyvoWorkouts.derivePaces({ best5kSeconds: records.fastest5k, targetSeconds })`, or `null`. |
+| `paces` | Once a fitness score is accepted: `VeyvoFitness.legacyPaces(fitness.zones, { targetSeconds })` (current performance, `basis.source: 'fitness'`, `basis.score`). Otherwise `null`: the library and every session run by feel, also for a 0.5 profile with a goal time. |
+| `estimatePaces` | Without `paces`: `VeyvoWorkouts.derivePaces` from the best 5 km only, for duration estimates; never shown as a target. |
 | `library` | `VeyvoWorkouts.library(paces, { locale })`. |
+| `training` (0.6) | `state.training` normalized (`VeyvoStore.normalizeTraining`), else the default subtree. |
+| `fitness`, `fitnessError` | `VeyvoFitness.assess(...)` (an `Assessment`), or `null` with `'fitness-failed'`. |
+| `plan`, `planError`, `planCheck` | The active plan materialized (`VeyvoPlanner.materialize`), or `null`. `planError`: `'planner-missing'`, `'planner-failed'`, `'proposals-failed'` or `null`. `planCheck`: `VeyvoPlanner.validatePlan` (the plan still shows with violations). |
+| `proposals` | Pending pace and plan proposals; declined keys never come back. |
+| `readinessToday` | `{ level: 'green' \| 'yellow' \| 'red', reasons }` from `VeyvoPlanner.readiness` when there is a plan session or a recovery log today, else `null`. |
+| `safety`, `testAdvice` | The health answers as of today (`doctor`: show the persistent note; `intensity`) and `VeyvoPlanner.testAdvice` (whether an all-out 5 km may be offered). |
+| `prediction`, `accuracy` | The goal prediction (`fitness.goal`, with `projection` when a plan exists) and the accuracy of the frozen predictions (`{ n, mape, medianBias, coverage50, coverage80, shadow, entries }`). |
+
+The 0.6 fields are specified in [plan-engine.md §7.4](plan-engine.md#74-runtime-derived-fields-wp-c). A throw in `VeyvoFitness` or `VeyvoPlanner` never bricks the app: the field is `null` and the error code says why.
 
 ---
 
@@ -261,7 +277,8 @@ Registered names and the params their callers use. Keep them stable; the shell a
 | `runLog`, `runDetail` | Aliases registered by `run-dialog.js`: `runLog { date?, type?, distanceKm?, prefill? }` or `{ runId }`, `runDetail { runId }`. |
 | `recovery` | `{ date? }` |
 | `workout` (alias `workoutExport`) | `{ workout?, date?, templateId? }`; none of them: `derived.nextWorkout`. |
-| `settings` | `{ section?: 'profile' \| 'appearance' \| 'connections' \| 'data' \| 'updates' \| 'about', connect?: true (opens the Strava connect form), backupText?, backupName? (import preview, used by onboarding) }`. A store build has no `updates` section (it opens `about`) and no Strava group. |
+| `settings` | `{ section?: 'profile' \| 'training' \| 'appearance' \| 'connections' \| 'data' \| 'updates' \| 'about', connect?: true (opens the Strava connect form), backupText?, backupName? (import preview, used by onboarding) }`. A store build has no `updates` section (it opens `about`) and no Strava group. `training` (0.6, "Plán a zdraví"): plan status, "Vytvořit nový plán", "Ukončit plán", time for running and the singles switch, the health screening with "Projít zdravotní otázky znovu", the HRmax / LTHR sources; the aliases `plan`, `screening`, `heartRate` and `hours` open it. |
+| `planSetup` (0.6) | `{ reason?: 'onboarding' \| 'settings' \| 'regenerate' \| 'beginnerSwitch' \| 'screening' }` (default `settings`). The steps "Cíl", "Běhání", "Závod", "Zdraví", "Start", "Shrnutí", each only when it applies; `screening` asks only the health questions and saves them without regenerating. Reasons, steps and helpers: [plan-engine.md §7.6](plan-engine.md#76-plan-setup-dialog-plansetup). |
 | `onboarding` | `{}` |
 | `more` | Shell, phone "Více" sheet. |
 
@@ -291,6 +308,8 @@ Built-ins all return DOM elements:
 | `placeholder` | — | Used by the stubs. |
 
 Pages may register their own components, e.g. `recoveryCheckin` (owned by `recovery.js` and used by home). Name them in camelCase. A factory gets `(props, app)` and returns an element.
+
+`recoveryCheckin` props: `{ date = today, variant: 'inline' | 'dialog' | 'readiness', key, headingLevel = 2 }`. The 0.6 variant `readiness` is the readiness check for a **key-session day**: ill / pain (Ano | Ne), subjective recovery 1–5 and an optional morning heart rate, autosaved into the same `recoveryLogs` entry. It owns the verdict (`VeyvoPlanner.readiness`, else `VeyvoUI.recovery.readinessLevel`) and its choice buttons: green "Trénuj podle plánu", yellow "Zkrátit" (default) / "Přesunout o den", red "Lehký běh" / "Volno", stored as `training.overrides`. Home puts it on the next-session card when today's plan session is a key session (or was softened), and the plan page on its next-session card (a key session today that is not a test). The plan page shows its own verdict and buttons only as a fallback when the component is not registered, so the card never offers two sets of buttons for the same decision.
 
 ---
 
@@ -327,6 +346,10 @@ Pages may register their own components, e.g. `recoveryCheckin` (owned by `recov
   | `toggle-theme` | Switches the theme. |
   | `more` | Opens the phone "Více" sheet. |
   | `navigate` (`data-page`) | Navigates to the page. |
+  | `plan-setup` (`data-reason`) | Opens `planSetup` (default reason `settings`). 0.6 |
+  | `proposal-accept`, `proposal-decline` (`data-proposal`) | `app.plan.acceptProposal` / `declineProposal` with the proposal key. 0.6 |
+  | `paces-revert` | `app.plan.revertPaces()`. 0.6 |
+  | `plan-override` (`data-date`, `data-kind`, `data-to`, `data-reason`), `plan-override-remove` (`data-date`, `data-kind`) | `app.plan.addOverride` / `removeOverride`. 0.6 |
 - **Navigation from anywhere:** `<a href="#plan" data-nav="plan">`.
 
 ---
@@ -391,6 +414,7 @@ Pages may register their own components, e.g. `recoveryCheckin` (owned by `recov
   `VeyvoI18n.audit('home')` must come back empty. Copy the check in `tests/ui-foundation.test.js` for your namespace.
 - **Every visible string goes through `app.t` / `ctx.t`.** That includes `aria-label`, `title`, placeholders, tooltips and chart text. No Czech literals in code.
 - Plurals use objects: Czech needs `one / few / many / other`, English `one / other`, e.g. `{ one: '{n} běh', few: '{n} běhy', many: '{n} běhu', other: '{n} běhů' }`. Call `t(key, { n })`. Reuse `common.count.*`: runs, workouts, days, weeks, km, hours, minutes, seconds.
+  `VeyvoI18n.pluralKeys(namespace?)` returns the sorted keys whose entry is a plural object in any locale. `plural-keys.txt` (repo root) lists every plural entry of the app as `key :: text for n = 1 / text for n = 5` in Czech; `tests/i18n.test.js` fails when it differs from the registered entries, so add each new plural there.
 - Shared words live in `common.*`:
   - `runType.<code>` and `runTypeShort`
   - `weekdayShort`, `weekdayMin`, `weekdayLong`, `onWeekday` (index 0 = Monday)
@@ -452,7 +476,7 @@ Pages may register their own components, e.g. `recoveryCheckin` (owned by `recov
   | Lists and notices | `.list`, `.list-row`, `.callout`, `.empty`, `.skel` |
   | Charts and legend | `.legend`, `.vchart` |
   | Text helpers | `.eyebrow`, `.num`, `.unit`, `.muted`, `.faint`, `.accent-text`, `.truncate`, `.nowrap`, `.sr-only` |
-- **Page classes** start with the page prefix (`home-`, `plan-`, `prog-`, `nut-`, `rd-`, `rec-`, `ws-`, `set-`, `onb-`) and live in your `styles/pages/*.css`. Don't restyle shared classes globally. Compose them, or scope overrides under your prefix.
+- **Page classes** start with the page prefix (`home-`, `plan-`, `prog-`, `nut-`, `rd-`, `rec-`, `ws-`, `set-`, `ps-`, `onb-`) and live in your `styles/pages/*.css`. Don't restyle shared classes globally. Compose them, or scope overrides under your prefix.
 - **Owner rules:**
   - Border radius ≤ 10 px everywhere (no pills), no purple, no emoji or unicode glyph icons, no marketing filler, no cursor effects, no invented metrics.
   - Light and dark must both work. Put `color-scheme` on the theme roots, not on components.
@@ -580,8 +604,9 @@ Add a similar audit for your namespace.
 
 | File | Covers |
 |---|---|
-| `tests/ui-harness.cjs` | Shared harness: real `src/index.html` + the real sandboxed `electron/preload.js`; every IPC channel answered by a recording stub (`t.ipc.calls`, `t.ipc.set`); in-memory partition; `?today=2026-11-27` pinned; page helpers `window.T`; real keyboard/mouse input (`t.key`, `t.clickOn`); console errors fail the run. |
+| `tests/ui-harness.cjs` | Shared harness: real `src/index.html` + the real sandboxed `electron/preload.js`; every IPC channel answered by a recording stub (`t.ipc.calls`, `t.ipc.set`); in-memory partition; `?today=2026-11-27` pinned; page helpers `window.T`; real keyboard/mouse input (`t.key`, `t.clickOn`); console errors fail the run. Every deadline is multiplied by `VEYVO_UI_SLOW` (default 5), which costs a passing test nothing. |
 | `tests/ui-app.cjs` | First-launch onboarding → profile saved and persisted; legacy 0.3 storage → v2 with correct totals; drag strip (draggable, no-drag controls, clear of the caption buttons, content below it); cs → en on every page and dialog, live and after a restart, and back; theme + title bar colour persisted; Settings days → plan week + nav badge; updater card (manual check sends `{ manual: true }`, one toast per ready version, the auto switch, a `not_published` error text, portable mode with Otevřít vydání, the "Aktualizováno" toast after a version change, English without Czech); 1120 × 720 and phone layouts (no sideways scroll, 44 px targets, tab bar); 360 px controls ≥ 44 × 44 px; safe-area insets at 915 × 412; a failed backup on the upgrade launch stays visible; onboarding refuses an oversized backup. |
+| `tests/ui-plan.cjs`, `tests/ui-plan-review.cjs` | The plan generator: the happy path (onboarding → setup → test → paces → watch → readiness → goal change, English, layouts) and the review scenarios (beginner, refusals, health answers, unlinked test, moves, re-test, race day, finished plan, wipe, old declared values, a run logged twice, health states, "Byl to ten test?", after a race, the locked library test). Two suites so each finishes on a slow runner. |
 | `tests/ui-flows.cjs` | Inline check-in autosave keeps focus and drives the rest advice; log a run (`12,4`, `69:40`) → result view → Přehled, Výkonnost, Můj plán; edit and delete with Undo; Esc and the discard question; Strava import through `app.strava.sync` (twin merge, re-sync, deleted run ignored, 401 → "Vyžaduje nové přihlášení"); booking a library session (next session, badge, × + Undo); FIT bytes + `saveFile`, Apple `.workout` bytes, copy as text; check-in saved on `pagehide`; plan day menu without the Popover API; a crafted backup (`toString` ids) cannot brick the app; storage full never claims "saved". |
 | `tests/ui-nutrition.cjs` | Před během saves under `veyvo-pre-run-v1` (0.3 format, unknown keys kept) and restores after a restart; calculator, midnight timeline, checklist reset + Undo, "Podle dalšího běhu"; Settings replace / Undo / wipe while the page is open (safety copies, failed safety copy asks); English; layouts. |
 | `tests/ui-ios.cjs` | The App Store copy (`sync-web.mjs --channel appstore`) on the fake iOS shell with recording `VeyvoWorkoutKit` and `VeyvoHealth`: Apple Health import rules, Apple Watch scheduling, no text naming other platforms. |

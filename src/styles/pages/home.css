@@ -357,3 +357,34 @@ button.home-day-in:focus-visible { outline-offset: -2px; z-index: 1; }
   .home-setup-title { font-size: 22px; }
   .home-setup-main .btn-row, .home-setup-main .btn { width: 100%; }
 }
+
+/* ---------------------------------------------------------------- 0.6 plan: proposals, countdown, prediction band, plan sessions */
+.home-prop {
+  display: flex; align-items: center; gap: 14px;
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.home-prop-ic {
+  flex: none; display: grid; place-items: center;
+  width: 36px; height: 36px; border-radius: var(--r-md);
+  background: var(--accent-soft); color: var(--accent-text);
+}
+.home-prop-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1; }
+.home-prop-title { font-size: 15px; font-weight: 600; line-height: 1.3; margin: 0; }
+.home-prop-text { margin: 0; font-size: 13px; line-height: 1.45; color: var(--text-muted); }
+.home-prop-open { flex: none; }
+.home-goal-chip { white-space: nowrap; }
+.home-band { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
+.home-band-hint { margin: 0; font-size: 12.5px; line-height: 1.45; color: var(--text-faint); max-width: 62ch; }
+.home-band-chart { min-height: 96px; }
+.home-next-phase { margin-top: 2px; font-size: 12.5px; color: var(--text-faint); }
+.home-next-key { color: var(--accent-text); }
+.home-next-softened { display: flex; align-items: center; gap: 6px; margin-top: 8px; font-size: 12.5px; color: var(--text-muted); }
+.home-next-softened .ic { color: var(--cool-text); flex: none; }
+.home-next-ready { margin-top: 14px; }
+.home-next-ready .rec.is-open:not(.rec-in-dialog) { padding: 12px 14px 14px; background: var(--surface-1); }
+.home-day.is-key .home-day-badge { font-weight: 700; }
+@media (max-width: 760px) {
+  .home-prop { flex-wrap: wrap; }
+  .home-prop-open { width: 100%; justify-content: center; }
+  .home-goal-top { flex-wrap: wrap; }
+}

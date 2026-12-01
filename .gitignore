@@ -17,3 +17,7 @@ mobile/android/app/src/main/assets/public/
 *.ipa
 *.xcarchive
 mobile/android/app/release/
+
+# Local research material and generated reports (docs refer to them; they are not published)
+research_notes/
+reports/

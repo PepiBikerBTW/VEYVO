@@ -541,3 +541,141 @@ test('nextRunAfterRun treats the test5k code like the legacy "Test 5 km" label',
   assert.equal(nextRunAfterRun({ ...base, type: 'test5k', date: '2026-11-24', movingSeconds: 1262, effort: 9 }, [1, 6], TODAY).date, '2026-12-01');
   assert.equal(nextRunAfterRun({ ...base, type: 'run', date: '2026-11-24', movingSeconds: 1262, effort: 9 }, [1, 6], TODAY).date, '2026-11-29');
 });
+
+// ---------------------------------------------------------------- pain (0.6: VeyvoRuns.painOf, docs/plan-engine.md §7.4)
+
+test('parsePainLine: the 0.5 note line splits off in Czech and English, the rest of the note stays', () => {
+  assert.deepEqual(R.PAIN_AREAS, ['knee', 'groin', 'calf', 'foot', 'other']);
+  assert.deepEqual(R.parsePainLine('Kopce\nBolest: koleno 4/10'), { note: 'Kopce', pain: { area: 'knee', level: 4 } });
+  assert.deepEqual(R.parsePainLine('Bolest: lýtko / achilovka'), { note: '', pain: { area: 'calf', level: null } });
+  assert.deepEqual(R.parsePainLine('Hills\r\nPain: calf / achilles 12/10\n\n'), { note: 'Hills', pain: { area: 'calf', level: 10 } });
+  assert.deepEqual(R.parsePainLine('pain: Other area 3 / 10'), { note: '', pain: { area: 'other', level: 3 } }, 'case-insensitive');
+  assert.deepEqual(R.parsePainLine('Bolest: koleno 4/10\nPak už dobré'), { note: 'Bolest: koleno 4/10\nPak už dobré', pain: null }, 'only the last line counts');
+  assert.deepEqual(R.parsePainLine('Bolest: záda 4/10'), { note: 'Bolest: záda 4/10', pain: null }, 'unknown words are not pain');
+  assert.deepEqual(R.parsePainLine(null), { note: '', pain: null });
+  for (const loc of ['cs', 'en']) {
+    for (const area of R.PAIN_AREAS) {
+      for (const level of [null, 0, 7]) {
+        const line = R.painLine({ area, level }, loc);
+        assert.deepEqual(R.parsePainLine('Poznámka\n' + line).pain, { area, level }, line);
+      }
+    }
+  }
+  assert.equal(R.painLine({ area: 'knee', level: 4 }, 'cs'), 'Bolest: koleno 4/10');
+  assert.equal(R.painLine({ area: 'foot', level: null }, 'en'), 'Pain: foot');
+  assert.equal(R.painLine(null, 'cs'), '');
+});
+
+test('painOf: the structured run.pain wins, else the trailing note line of a 0.5 run', () => {
+  assert.deepEqual(R.painOf(run('a', '2026-11-01', 'easy', 5, 1800, 4, { pain: { area: 'groin', level: 2 }, note: 'Bolest: koleno 4/10' })), { area: 'groin', level: 2 });
+  assert.deepEqual(R.painOf(run('b', '2026-11-01', 'easy', 5, 1800, 4, { note: 'Bolest: koleno 4/10' })), { area: 'knee', level: 4 });
+  assert.deepEqual(R.painOf(run('c', '2026-11-01', 'easy', 5, 1800, 4, { pain: null, note: 'Pain: foot' })), { area: 'foot', level: null });
+  assert.equal(R.painOf(run('d', '2026-11-01', 'easy', 5, 1800, 4, { pain: null })), null);
+  assert.deepEqual(R.painOf({ pain: { area: 'calf', level: 'x' } }), { area: 'calf', level: null });
+  assert.equal(R.painOf(null), null);
+});
+
+test('heartRateSource / heartRateLimitsFrom: Apple Health and unknown anchors are not shareable', () => {
+  const R = require('../src/core/runs-model.js');
+  const runs = [
+    { id: 'strava-1', source: 'strava', averageHeartrate: 170, maxHeartrate: 188 },
+    { id: 'health-A', source: 'health', healthId: 'A', averageHeartrate: 168, maxHeartrate: 190, hrOwn: ['maxHeartrate'] },
+    { id: 'm-1', source: 'manual', averageHeartrate: 165, maxHeartrate: 185 },
+    { id: 'm-2', source: 'manual', healthId: 'B', averageHeartrate: 165, maxHeartrate: 185, hrOwn: ['averageHeartrate'] }
+  ];
+  const s = (id, f) => R.heartRateSource(runs.find(r => r.id === id), f);
+  assert.deepEqual([s('strava-1', 'maxHeartrate'), s('health-A', 'maxHeartrate'), s('m-1', 'maxHeartrate'), s('m-2', 'maxHeartrate'), s('m-2', 'averageHeartrate')],
+    ['strava', 'health', 'manual', 'health', 'manual']);
+  for (const none of [null, undefined, 'x', {}, { maxHeartrate: 0 }, { maxHeartrate: 'x' }]) assert.equal(R.heartRateSource(none, 'maxHeartrate'), null);
+  const max = runId => ({ bpm: 188, source: 'observed', runId }), lt = source => ({ bpm: 170, source }), age = { bpm: 184, source: 'tanaka', plusMinus: 11 };
+  const of = (m, l) => R.heartRateLimitsFrom({ max: m, lthr: l }, runs);
+  assert.deepEqual(of(max('strava-1'), lt('m-1')), { max: 'strava', lthr: 'manual', shareable: true });
+  assert.deepEqual(of(age, null), { max: 'age', lthr: null, shareable: true });
+  assert.deepEqual(of(max('health-A'), null), { max: 'health', lthr: null, shareable: false });
+  assert.deepEqual(of(max('strava-1'), lt('health-A')), { max: 'strava', lthr: 'health', shareable: false }, 'one Health anchor is enough');
+  assert.deepEqual(of(max('m-2'), lt('m-2')), { max: 'health', lthr: 'manual', shareable: false });
+  assert.equal(of(max('deleted'), null).shareable, false, 'an anchor that cannot be found');
+  assert.equal(of({ bpm: 188 }, null).shareable, false);
+  assert.equal(of({ bpm: 188, source: 'newSource' }, null).shareable, false);
+});
+
+test('isDateKey: the memo gives the same answers, also for repeats and odd values', () => {
+  const R = require('../src/core/runs-model.js');
+  for (let i = 0; i < 2; i++) {
+    for (const ok of ['2026-11-30', '2028-02-29', '0000-01-01']) if (ok !== '0000-01-01') assert.equal(R.isDateKey(ok), true, ok);
+    for (const bad of ['2026-02-29', '2026-13-01', '2026-1-1', '2026-11-30 ', '2026-11-3x', '', null, undefined, 20261130, {}, '__proto__', 'constructor']) assert.equal(R.isDateKey(bad), false, String(bad));
+  }
+});
+
+test('worldRecordSeconds: a goal time below it is a typo, whatever the distance', () => {
+  assert.equal(R.worldRecordSeconds(5), 755);
+  assert.equal(R.worldRecordSeconds(42.195), 7235);
+  assert.ok(R.worldRecordSeconds(21.1) > 3395 && R.worldRecordSeconds(21.1) < 3410);
+  assert.ok(R.worldRecordSeconds(15) > 1571 && R.worldRecordSeconds(15) < 3402);
+  assert.equal(R.worldRecordSeconds(0), null);
+  assert.ok(R.worldRecordSeconds(10) > 1200, '10 km in 20:00 is faster than the world record');
+});
+
+// ---------------------------------------------------------------- M4: one run logged twice counts once
+const dupOf = runs => Object.fromEntries(R.duplicateRuns(runs));
+const rec = (id, km, seconds, extra) => Object.assign({ id, source: /^strava/.test(id) ? 'strava' : /^health/.test(id) ? 'health' : 'manual', date: '2026-11-24', startTime: null, type: 'run', distance: km, movingSeconds: seconds, effort: null, note: '' }, /^strava/.test(id) ? { stravaActivityId: id.slice(7) } : null, extra);
+
+test('duplicateRuns: overlapping recordings are one run across Strava ids, whatever their distance', () => {
+  const watch = rec('strava-1', 10.2, 3600, { startTime: '17:00' }), phone = rec('strava-2', 9.4, 3500, { startTime: '17:04' });
+  assert.deepEqual(dupOf([watch, phone]), { 'strava-2': 'strava-1' }, 'the longer one counts');
+  assert.deepEqual(dupOf([watch, rec('strava-3', 10.2, 3600, { startTime: '18:30' })]), {}, 'a second run the same evening');
+  assert.deepEqual(dupOf([rec('strava-4', 2, 600, { startTime: '17:00' }), rec('strava-5', 5, 1400, { startTime: '17:11' })]), {}, 'warm-up and race');
+  assert.deepEqual(dupOf([rec('strava-6', 2, 660, { startTime: '17:00' }), rec('strava-7', 5, 1400, { startTime: '17:10' })]), {}, 'one shared minute is rounding');
+  assert.deepEqual(dupOf([watch, rec('health-A', 10.1, 3590, { startTime: '17:01' }), phone]), { 'health-A': 'strava-1', 'strava-2': 'strava-1' }, 'three recordings');
+  assert.deepEqual(dupOf([rec('strava-8', 10, 3600, { startTime: '23:50' }), rec('strava-9', 10.1, 3600, { date: '2026-11-25', startTime: '00:05' })]), { 'strava-8': 'strava-9' }, 'over midnight');
+  // a recording with an impossible pace never wins
+  assert.deepEqual(dupOf([rec('strava-10', 50, 3600, { startTime: '17:00' }), watch]), { 'strava-10': 'strava-1' });
+  // without a start time two imports are never called one run
+  assert.deepEqual(dupOf([rec('strava-11', 10, 3600), rec('strava-12', 10, 3600)]), {});
+});
+
+test('duplicateRuns: a typed run and one import of the day within 3 %, never two typed runs', () => {
+  const typed = rec('m-1', 18, 6000);
+  assert.deepEqual(dupOf([typed, rec('strava-1', 17.5, 6080, { startTime: '08:00' })]), { 'strava-1': 'm-1' }, '0.5 km is under 3 % of 18 km');
+  assert.deepEqual(dupOf([typed, rec('strava-1', 17.4, 6080)]), {}, 'over 3 %');
+  assert.deepEqual(dupOf([typed, rec('strava-1', 17.8, 6190)]), {}, 'the time differs by over 3 %');
+  assert.deepEqual(dupOf([rec('m-2', 5, 1500), rec('health-A', 5.14, 1580)]), { 'health-A': 'm-2' }, 'short runs: 0.15 km and 90 s');
+  assert.deepEqual(dupOf([rec('m-2', 5, 1500), rec('health-A', 5.16, 1500)]), {});
+  assert.deepEqual(dupOf([rec('m-2', 5, 1500), rec('m-3', 5, 1500)]), {}, 'typed twice: the runner was warned and meant it');
+  assert.deepEqual(dupOf([rec('m-2', 5, 1500), rec('strava-1', 5, 1500, { date: '2026-11-25' })]), {}, 'another day');
+  // a double day: the typed run stands for the closer import only, its second recording goes with it
+  const am = rec('strava-1', 5.02, 1505, { startTime: '07:00' }), pm = rec('strava-2', 5.08, 1540, { startTime: '18:00' }), am2 = rec('strava-3', 5.3, 1510, { startTime: '07:01' });
+  assert.deepEqual(dupOf([rec('m-2', 5, 1500), am, pm]), { 'strava-1': 'm-2' });
+  assert.equal(R.countedRuns([rec('m-2', 5, 1500), am, pm, am2]).length, 2, 'two real runs');
+  // the runner said it is another run
+  assert.deepEqual(dupOf([typed, rec('strava-1', 17.9, 6000, { separate: true })]), {});
+  assert.deepEqual(dupOf([Object.assign({}, typed, { separate: true }), rec('strava-1', 17.9, 6000)]), {});
+});
+
+test('countedRuns: totals count a run once and keep feedback logged on either record', () => {
+  const typed = rec('m-1', 10, 3600, { date: '2026-11-24' });
+  const imported = rec('strava-1', 10.2, 3610, { startTime: '07:00', effort: 9, pain: { area: 'knee', level: 5 }, planSessionId: undefined, averageHeartrate: 150 });
+  const runs = [typed, imported, rec('m-9', 4, 1500, { date: '2026-11-20' })];
+  const frozen = JSON.stringify(runs);
+  const counted = R.countedRuns(runs);
+  assert.deepEqual(counted.map(r => [r.id, r.distance, r.effort]), [['m-9', 4, null], ['m-1', 10, 9]]);
+  assert.deepEqual(counted[1].pain, { area: 'knee', level: 5 }, 'a pain on the dropped record is not lost');
+  assert.equal(counted[1].averageHeartrate, undefined, 'a heart rate is never moved between records');
+  assert.equal(JSON.stringify(runs), frozen, 'nothing is changed or deleted');
+  assert.equal(R.totals(counted).distanceKm, 14);
+  assert.equal(R.countedRuns([typed])[0], typed, 'the same object when nothing is double');
+  assert.deepEqual(R.countedRuns(null), []);
+  // the record linked to the plan is the one that counts
+  assert.deepEqual(dupOf([typed, Object.assign({}, imported, { planSessionId: 'plan-2026-11-24' })]), { 'm-1': 'strava-1' });
+});
+
+test('duplicateRuns: a year of double uploads stays fast and halves the volume', () => {
+  const runs = [];
+  for (let i = 0; i < 1500; i++) {
+    const date = R.addDays('2022-01-01', i);
+    runs.push(rec('strava-' + i, 8, 2700, { date, startTime: '07:00' }), rec('strava-' + (10000 + i), 8.07, 2705, { date, startTime: '07:01' }));
+  }
+  const at = Date.now();
+  assert.equal(R.countedRuns(runs).length, 1500);
+  assert.ok(Date.now() - at < 5000, 'took ' + (Date.now() - at) + ' ms');
+});

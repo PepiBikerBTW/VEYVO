@@ -1,4 +1,4 @@
-// Shared harness for the Electron UI tests (tests/ui-app.cjs, ui-flows.cjs, ui-nutrition.cjs, ui-ios.cjs, ui-android.cjs).
+// Shared harness for the Electron UI tests (tests/ui-app.cjs, ui-plan.cjs, ui-flows.cjs, ui-nutrition.cjs, ui-ios.cjs, ui-android.cjs).
 // Not a node --test file: each UI test is an Electron main script, run by `npm run test:ui`
 // (Windows CI, the repo's Electron) or by hand with any Electron >= 38:
 //
@@ -22,55 +22,18 @@ const TODAY = '2026-11-27'; // Friday; every test pins the app's date with ?toda
 app.commandLine.appendSwitch('disable-gpu');
 app.commandLine.appendSwitch('force-device-scale-factor', '1');
 
+// Every deadline is this much longer than on a quiet machine: CI runs on slow Windows runners. A test that
+// passes is not slower for it, the waits end as soon as their condition holds.
+const SLOW = Math.max(1, Number(process.env.VEYVO_UI_SLOW) || 5);
+
 const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
 
-// ---------------------------------------------------------------- seed data (the owner's 9 runs)
-const OWNER_RUNS = [
-  ['2026-10-27', 'easy', 5.2, 1830, 4, ''],
-  ['2026-10-31', 'intervals', 6.0, 1890, 8, '6× 400 m'],
-  ['2026-11-03', 'long', 10.4, 3650, 6, ''],
-  ['2026-11-07', 'tempo', 7.0, 2180, 7, ''],
-  ['2026-11-10', 'run', 5.0, 1290, 9, ''],
-  ['2026-11-14', 'easy', 6.1, 2140, 4, ''],
-  ['2026-11-17', 'intervals', 6.5, 2010, 8, ''],
-  ['2026-11-21', 'long', 12.0, 4180, 6, 'Kopce v druhé půlce'],
-  ['2026-11-24', 'run', 5.0, 1262, 9, '']
-];
-const CZ_TYPES = { run: 'Běh', easy: 'Lehký běh', long: 'Dlouhý běh', tempo: 'Tempo', intervals: 'Intervaly', test5k: 'Test 5 km', race: 'Závod' };
-
-function ownerState(overrides) {
-  return Object.assign({
-    schemaVersion: 2,
-    profile: { name: 'Pepa', goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6], onboarded: true },
-    runHistory: OWNER_RUNS.map(([date, type, distance, movingSeconds, effort, note], i) => ({
-      id: 'm-seed-' + (i + 1), source: 'manual', date, startTime: '18:10', type, distance, movingSeconds, effort, note
-    })),
-    recoveryLogs: [],
-    legacyMilestones: [],
-    ignoredStravaIds: [], plannedWorkouts: [], exportLog: [],
-    theme: 'dark', language: 'cs',
-    strava: { connected: false, lastSync: null, lastError: null },
-    intervals: { enabled: false, lastPush: null, lastError: null },
-    ui: { lastSeenVersion: null }
-  }, overrides || {});
-}
-/** The same runs as 0.3 stored them: Czech type labels, ISO date-times, 'mm:ss' strings, no schemaVersion. */
-function legacyState() {
-  return {
-    profile: { goalDistanceKm: 5, targetSeconds: 1200, days: [1, 6] },
-    runHistory: OWNER_RUNS.map(([date, type, distance, movingSeconds, effort, note], i) => ({
-      id: 1761580800000 + i, source: 'manual', date: date + 'T00:00:00', type: CZ_TYPES[type], distance,
-      time: Math.floor(movingSeconds / 60) + ':' + String(movingSeconds % 60).padStart(2, '0'), movingSeconds, effort, effortRecorded: true, note
-    })).concat([{
-      // a Strava import from 0.3: fake-Z local time, no effort
-      id: 'strava-9001', source: 'strava', stravaActivityId: '9001', date: '2026-11-25T19:30:00Z', type: 'Běh',
-      distance: 3.2, movingSeconds: 1150, time: '19:10', name: 'Večerní běh', effort: null
-    }]),
-    milestones: [{ date: '2026-11-10', label: '5 km pod 21:30' }],
-    recoveryLogs: [{ date: '2026-11-26', sleepHours: 7, fatigue: 5, soreness: 3 }],
-    stravaActivityIds: ['9001'], theme: 'light', language: 'cs'
-  };
-}
+// ---------------------------------------------------------------- seed data
+// The owner's 0.5 (schema v2) seed and its 0.3 form live in tests/fixtures/owner-seed.cjs, so the
+// Node tests (tests/store-v3.test.js) migrate exactly what the UI tests seed. The 0.6 plan states
+// (schema v3) are tests/fixtures/plan-states.js: t.plans.halfRunner etc. (a fresh copy per access).
+const { OWNER_RUNS, ownerState, legacyState } = require('./fixtures/owner-seed.cjs');
+const plans = require('./fixtures/plan-states.js');
 
 // ---------------------------------------------------------------- IPC stubs (the channels of electron/preload.js)
 const calls = {};
@@ -123,8 +86,14 @@ const PAGE_HELPERS = `(() => {
   window.T = {
     $, $$, need, visible,
     sleep: ms => new Promise(r => setTimeout(r, ms)),
+    /** Waits until the running (finite) animations are over: positions measured earlier are wrong on a slow machine. */
+    async settled() {
+      await T.sleep(120);
+      await T.wait(() => document.getAnimations().every(a => a.playState !== 'running' || !a.effect || a.effect.getComputedTiming().iterations === Infinity), 3000, 'animations to end').catch(() => 0);
+      await T.sleep(60);
+    },
     async wait(fn, ms, label) {
-      const end = Date.now() + (ms || 4000);
+      const end = Date.now() + (ms || 4000) * ${SLOW};
       let last;
       for (;;) {
         try { last = fn(); if (last) return last; } catch (e) { last = e; }
@@ -167,6 +136,7 @@ const PAGE_HELPERS = `(() => {
  * test body, prints a summary and exits (0 = all checks passed). t:
  *   t.js(expr), t.exec(body)   await a page expression / run an async function body in the page
  *   t.seed(storage)            replace localStorage ({ key: value | object }) and reload
+ *   t.dayTo(day, hash)         restart on another pinned day, same storage
  *   t.reload(), t.setSize(w,h), t.key(code, mods?), t.type(text), t.clickAt(x, y), t.clickOn(selector)
  *   t.ok(cond, label), t.equal(a, b, label), t.match(str, re, label)
  *   t.ipc                      recorded calls + overrides (see above)
@@ -181,7 +151,7 @@ function run(name, body, options) {
   const errors = [];
   let checks = 0;
   const t = {
-    TODAY, ipc, errors, ownerState, legacyState, OWNER_RUNS, clipboard,
+    TODAY, ipc, errors, ownerState, legacyState, OWNER_RUNS, plans, clipboard,
     win: null,
     ok(cond, label) { checks++; if (!cond) throw new Error('FAILED: ' + label); console.log('  ok  ' + label); },
     equal(actual, expected, label) {
@@ -199,7 +169,8 @@ function run(name, body, options) {
       catch (error) { throw new Error('page error: ' + (error && error.message || error) + '\n      in: ' + code.slice(0, 300)); }
     },
     async ready() {
-      for (let i = 0; i < 200; i++) {
+      const end = Date.now() + 5000 * SLOW;
+      while (Date.now() < end) {
         const ok = await t.win.webContents.executeJavaScript('!!(window.VeyvoUI && VeyvoUI.app && VeyvoUI.app.isReady && VeyvoUI.app.isReady())').catch(() => false);
         if (ok) break;
         await wait(25);
@@ -214,6 +185,8 @@ function run(name, body, options) {
       await t.win.loadFile(o.index || INDEX, { hash: hash || 'home', query: { today: o.today } }).catch(() => { /* the app rewrites the hash while booting */ });
       await t.ready();
     },
+    /** dayTo('2026-12-01', hash): restarts the app on another day with the same storage (the page's ?today=). */
+    async dayTo(today, hash) { o.today = today; await t.load(hash); },
     async reload() {
       await new Promise(resolve => { t.win.webContents.once('did-finish-load', resolve); t.win.webContents.reload(); });
       await t.ready();
@@ -297,7 +270,7 @@ function run(name, body, options) {
       app.exit(1);
     }
   });
-  setTimeout(() => { console.error(name + ': timeout'); app.exit(1); }, o.timeout || 120000);
+  setTimeout(() => { console.error(name + ': timeout'); app.exit(1); }, (o.timeout || 120000) * SLOW);
 }
 
-module.exports = { run, TODAY, ownerState, legacyState, OWNER_RUNS, wait };
+module.exports = { run, TODAY, ownerState, legacyState, OWNER_RUNS, plans, wait };

@@ -3,16 +3,22 @@
  *
  * VeyvoUI.app opens it on start when profile.onboarded is false and there are no runs; Settings ›
  * Data opens it again after "Smazat všechna data". Three short steps with a lane-style progress bar:
- *   1. Jak ti říkat + cíl   name (<= 40), goal distance, target time (prefilled 5 km / 20:00 from the
- *                           default profile) with a live goal-pace tile; at the bottom the health notice
- *                           ("not a medical device", required by both app stores) and the privacy policy
- *                           link (VeyvoUI.settings.PRIVACY_URL via VeyvoPlatform.openExternal)
+ *   1. Jak ti říkat + cíl   name (<= 40), goal 5 km / 10 km / 21,1 km / 42,2 km / Kondice / Vlastní, the
+ *                           race date for race goals (optional, from tomorrow on) and the target time
+ *                           (empty at first and after a distance change, none for Kondice) with a live
+ *                           goal-pace tile; at the bottom the health notice ("not a medical device",
+ *                           required by both app stores) and the privacy policy link
+ *                           (VeyvoUI.settings.PRIVACY_URL via VeyvoPlatform.openExternal)
  *   2. Kdy můžeš běhat      square day toggles Po–Ne (profile.days, 0 = Monday)
  *   3. Čím začneš           Zapiš poslední běh (dialog runLog) / Připojit Stravu (desktop: Settings ›
  *                           Propojení with the connect form open) / Obnovit ze zálohy (file picker ->
  *                           VeyvoStore.parseBackup -> Settings › Data import preview)
  * Every "Další" saves its step with VeyvoStore.setProfile; closing the guide in any way sets
  * profile.onboarded = true (and keeps a valid name/goal typed on the current step), so it never nags.
+ * The plan questions (level, weekly km, recent race, health) live in the planSetup dialog
+ * (ui/plan-setup.js, docs/plan-engine.md): when the guide was finished ("Hotovo" or a start option)
+ * and there is no plan yet, planSetup { reason: 'onboarding' } opens PLAN_DELAY ms after the last
+ * dialog closed (the guide itself, or the run log / Settings the chosen start opened).
  *
  * Texts: i18n namespace 'onboarding' (cs + en). CSS: styles/pages/onboarding.css (prefix onb-).
  * Parsing helpers come from VeyvoUI.settings (ui/settings.js loads first).
@@ -35,15 +41,21 @@
       steps: { goal: 'Cíl', days: 'Dny', start: 'Začátek' },
       goal: {
         title: 'Jak ti říkat a kam míříš',
-        lead: 'Podle cíle VEYVO ukazuje, kolik ti do něj chybí. Změníš ho kdykoli v Nastavení.'
+        lead: 'Podle cíle VEYVO sestaví plán a ukazuje, kolik ti do cíle chybí. Změníš ho kdykoli v Nastavení.',
+        fitness: 'Kondice',
+        fitnessHint: 'Kondice: plán bez závodu, tempa z tvé aktuální výkonnosti.',
+        raceDate: 'Datum závodu',
+        raceDateHint: 'Plán se podle něj rozvrhne do týdnů.',
+        optional: 'nepovinné'
       },
       days: {
         title: 'Kdy můžeš běhat',
-        lead: 'Další běh VEYVO naplánuje jen na vybrané dny. I ty změníš v Nastavení.'
+        lead: 'Tréninky VEYVO naplánuje jen na vybrané dny. I ty změníš v Nastavení.'
       },
       start: {
         title: 'Čím začneš',
-        lead: 'VEYVO počítá všechno z tvých běhů. Vyber, odkud je vezme.'
+        lead: 'VEYVO počítá všechno z tvých běhů. Vyber, odkud je vezme.',
+        planNote: 'Potom se tě VEYVO zeptá na pár věcí o tvém běhání a sestaví z toho plán.'
       },
       option: {
         log: 'Zapiš poslední běh',
@@ -67,15 +79,21 @@
       steps: { goal: 'Goal', days: 'Days', start: 'Start' },
       goal: {
         title: 'What to call you and where you are heading',
-        lead: 'VEYVO uses your goal to show how far you are from it. You can change it any time in Settings.'
+        lead: 'VEYVO builds your plan from your goal and shows how far you are from it. You can change it any time in Settings.',
+        fitness: 'Get fitter',
+        fitnessHint: 'Get fitter: a plan without a race, with paces from your current fitness.',
+        raceDate: 'Race date',
+        raceDateHint: 'The plan is laid out in weeks up to it.',
+        optional: 'optional'
       },
       days: {
         title: 'When you can run',
-        lead: 'VEYVO plans your next run on the chosen days only. You can change them in Settings too.'
+        lead: 'VEYVO plans your sessions on the chosen days only. You can change them in Settings too.'
       },
       start: {
         title: 'How you start',
-        lead: 'VEYVO works everything out from your runs. Choose where it gets them from.'
+        lead: 'VEYVO works everything out from your runs. Choose where it gets them from.',
+        planNote: 'Next, VEYVO asks a few things about your running and builds your plan from them.'
       },
       option: {
         log: 'Log your last run',
@@ -97,6 +115,12 @@
   const t = (key, params) => app.t('onboarding.' + key, params);
 
   const STEPS = ['goal', 'days', 'start'];
+  const PLAN_DIALOG = 'planSetup';
+  const PLAN_DELAY = 350;          // ms after the previous dialog closed (the start delay in app.js)
+  const FIELD_OF = Object.freeze({
+    'name-too-long': 'name', 'name-invalid': 'name', 'goal-distance-invalid': 'distance', 'goal-type-invalid': 'distance',
+    'target-invalid': 'target', 'days-invalid': 'days', 'race-date-invalid': 'raceDate', 'race-date-past': 'raceDate'
+  });
   const icon = (name, size) => icons.get(name, size ? { size } : undefined);
 
   let current = null;   // the open guide: { handle, step, dir, draft, errors, ... }
@@ -108,7 +132,16 @@
     if (el && typeof el.focus === 'function') el.focus({ preventScroll: true });
   }
 
+  /** Race dates a plan can be made for (plan setup owns the rule), so the guide never hands over a dead end. */
+  function raceRange() { return UI.planSetup ? UI.planSetup.raceDateRange(app.today()) : { min: Format.addDays(app.today(), 1), max: null }; }
+  function raceDateError(draft) {
+    if (!UI.planSetup || draft.preset === 'fitness') return null;
+    const bad = UI.planSetup.raceDateError(String(draft.raceDate || '').trim(), app.today());
+    return bad === 'raceDateSoon' || bad === 'raceDateFar' ? bad : null;
+  }
+
   function errorText(code) {
+    if (I18n.has('planSetup.error.' + code)) return app.t('planSetup.error.' + code);
     if (I18n.has('settings.profile.error.' + code)) return app.t('settings.profile.error.' + code);
     return app.t('store.error.' + code);
   }
@@ -124,6 +157,7 @@
 
   function goalStep(st) {
     const d = st.draft, e = st.errors;
+    const fitness = d.preset === 'fitness';
     const name = h('input.input.onb-name', {
       type: 'text', value: d.name, maxlength: 40, autocomplete: 'nickname', spellcheck: 'false',
       placeholder: app.t('settings.profile.namePlaceholder'), dataset: { key: 'onb-name' },
@@ -131,8 +165,15 @@
     });
     const dist = app.components.create('segmented', {
       label: app.t('settings.profile.distance'), key: 'onb-dist', value: d.preset,
-      options: S().GOAL_PRESETS.map(km => ({ value: String(km), label: fmt.kmUnit(km, { trim: true }) })).concat([{ value: 'custom', label: app.t('settings.profile.custom') }]),
-      onChange: v => { d.preset = v; delete e.distance; render(); if (v === 'custom') focusKey('onb-km'); else live(); }
+      options: S().GOAL_PRESETS.map(km => ({ value: String(km), label: fmt.kmUnit(km, { trim: true }) }))
+        .concat([{ value: 'fitness', label: t('goal.fitness') }, { value: 'custom', label: app.t('settings.profile.custom') }]),
+      onChange: v => {
+        if (v !== d.preset) d.target = ''; // a goal time belongs to its distance
+        if (v === 'fitness' && d.preset !== 'fitness') { const n = S().draftKm(d); if (n >= 1 && n <= 100) d.baseKm = n; }
+        d.preset = v; delete e.distance; delete e.target; delete e.raceDate;
+        render();
+        if (v === 'custom') focusKey('onb-km'); else live();
+      }
     });
     const km = d.preset === 'custom' ? h('div.affix.onb-km',
       h('input.input.input-num', {
@@ -145,18 +186,27 @@
       placeholder: app.t('settings.profile.targetPlaceholder'), dataset: { key: 'onb-target' },
       onInput: ev => { d.target = ev.target.value; if (e.target) { delete e.target; render(); } else live(); }
     });
+    const raceDate = h('input.input.onb-race-date', {
+      type: 'date', value: d.raceDate || '', min: raceRange().min, max: raceRange().max, dataset: { key: 'onb-race-date' },
+      onInput: ev => { d.raceDate = ev.target.value; if (e.raceDate) { delete e.raceDate; render(); } }
+    });
     const paceValue = h('span.onb-pace-v.num');
     const paceSub = h('span.onb-pace-s');
-    st.pace = { value: paceValue, sub: paceSub };
+    st.pace = fitness ? null : { value: paceValue, sub: paceSub };
     return [
       app.components.create('field', { label: app.t('settings.profile.name'), control: name, error: e.name ? errorText(e.name) : null }),
       h('div.field',
         h('span.field-label', app.t('settings.profile.distance')),
         h('div.onb-dist-row', dist, km),
         e.distance ? h('p.field-error', { role: 'alert' }, icon('warning'), h('span', errorText(e.distance))) : null),
-      h('div.onb-goal-row',
-        app.components.create('field', { label: app.t('settings.profile.target'), control: target, hint: app.t('settings.profile.targetHint'), error: e.target ? errorText(e.target) : null }),
-        h('div.onb-pace', { 'aria-live': 'polite' }, h('span.onb-pace-l', t('pace')), paceValue, paceSub)),
+      fitness
+        ? h('p.onb-fitness', icon('info', 14), h('span', t('goal.fitnessHint')))
+        : [
+            h('div.onb-race', app.components.create('field', { label: t('goal.raceDate'), optional: t('goal.optional'), control: raceDate, hint: t('goal.raceDateHint'), error: e.raceDate ? errorText(e.raceDate) : null })),
+            h('div.onb-goal-row',
+              app.components.create('field', { label: app.t('settings.profile.target'), control: target, hint: app.t('settings.profile.targetHint'), error: e.target ? errorText(e.target) : null }),
+              h('div.onb-pace', { 'aria-live': 'polite' }, h('span.onb-pace-l', t('pace')), paceValue, paceSub))
+          ],
       healthNote()
     ];
   }
@@ -200,6 +250,7 @@
         app.strava.supported ? option('strava', 'link', t('option.strava'), t('option.stravaText')) : null,
         option('restore', 'upload', t('option.restore'), t('option.restoreText'))),
       st.error ? h('div.callout.callout-danger.onb-error', { role: 'alert' }, icon('warning'), h('div', st.error)) : null,
+      planWanted() ? h('p.onb-plan-note', icon('plan', 14), h('span', t('start.planNote'))) : null,
       input
     ];
   }
@@ -274,13 +325,16 @@
   // ================================================================ flow
   /** Saves the fields of the current step (and the earlier ones) through VeyvoStore.setProfile. */
   function commit(st, extra) {
-    const built = S().profilePatch(st.draft);
+    const today = app.today();
+    const built = S().profilePatch(st.draft, { today });
+    const badDate = raceDateError(st.draft);
+    if (badDate) return { ok: false, errors: Object.assign({}, built.ok ? {} : built.errors, { raceDate: badDate }) };
     if (!built.ok) return built;
     const patch = Object.assign({}, built.patch, extra || {});
-    const r = app.update(s => Store.setProfile(s, patch), { reason: 'onboarding' });
+    const r = app.update(s => Store.setProfile(s, patch, { today }), { reason: 'onboarding' });
     if (!r.ok) {
       const errors = {};
-      (r.errors || []).forEach(code => { errors[{ 'name-too-long': 'name', 'name-invalid': 'name', 'goal-distance-invalid': 'distance', 'target-invalid': 'target', 'days-invalid': 'days' }[code] || 'name'] = code; });
+      (r.errors || []).forEach(code => { errors[FIELD_OF[code] || 'name'] = code; });
       return { ok: false, errors };
     }
     return { ok: true };
@@ -302,14 +356,14 @@
   function next() {
     const st = current;
     if (!st) return;
-    if (st.step === STEPS.length - 1) { st.handle.close(); return; }
+    if (st.step === STEPS.length - 1) { st.completed = true; st.handle.close(); return; }
     const r = commit(st);
     if (!r.ok) {
       st.errors = r.errors;
-      const first = ['name', 'distance', 'target'].find(f => st.errors[f]);
+      const first = ['name', 'distance', 'raceDate', 'target'].find(f => st.errors[f]);
       if (st.step !== 0 && first) { go(0); st.errors = r.errors; render(); }
       else render();
-      focusKey({ name: 'onb-name', distance: st.draft.preset === 'custom' ? 'onb-km' : 'onb-dist:' + st.draft.preset, target: 'onb-target' }[first] || 'onb-next');
+      focusKey({ name: 'onb-name', distance: st.draft.preset === 'custom' ? 'onb-km' : 'onb-dist:' + st.draft.preset, raceDate: 'onb-race-date', target: 'onb-target' }[first] || 'onb-next');
       return;
     }
     st.errors = {};
@@ -327,6 +381,7 @@
     if (!st) return;
     if (kind === 'restore') { st.fileInput.click(); return; }
     st.after = { kind };
+    st.completed = true;
     st.handle.close();
   }
 
@@ -340,15 +395,47 @@
     const parsed = Store.parseBackup(text);
     if (!parsed.ok) { st.error = t('restoreFailed', { message: app.t('store.error.' + parsed.error) }); render(); focusKey('onb-opt-restore'); return; }
     st.after = { kind: 'restore', text, name: file.name };
+    st.completed = true;
     st.handle.close();
+  }
+
+  /** No plan yet and the planSetup dialog (ui/plan-setup.js) is there: the guide hands over to it. */
+  function planWanted() {
+    const s = app.state();
+    return app.dialogs.has(PLAN_DIALOG) && !(s.training && s.training.plan && s.training.plan.status !== 'archived');
+  }
+
+  /**
+   * Opens planSetup { reason: 'onboarding' } PLAN_DELAY ms after the last dialog closed: right after
+   * the guide, or after the run log / Settings that the chosen start opened (a restored backup may
+   * already hold a plan; then nothing opens). Listens to the runtime's 'dialog' events.
+   */
+  function planSetupWhenFree() {
+    let timer = 0;
+    let off = null;
+    const stop = () => { clearTimeout(timer); timer = 0; if (off) { off(); off = null; } };
+    const tryOpen = () => {
+      timer = 0;
+      if (app.dialogs.isOpen()) return;
+      stop();
+      if (planWanted()) app.dialogs.open(PLAN_DIALOG, { reason: 'onboarding' });
+    };
+    off = app.on('dialog', ev => {
+      clearTimeout(timer);
+      timer = ev && ev.count === 0 ? setTimeout(tryOpen, PLAN_DELAY) : 0;
+    });
+    // the guide's own close event follows onClose; this is the fallback when no event comes
+    timer = setTimeout(tryOpen, PLAN_DELAY + 250);
   }
 
   /** Closing in any way: keep a valid draft, mark the guide as done, then run the chosen start. */
   function finish(st) {
     const s = app.state();
-    const built = S().profilePatch(st.draft);
+    const today = app.today();
+    const built = S().profilePatch(Object.assign({}, st.draft, raceDateError(st.draft) ? { raceDate: '' } : null), { today });
     const patch = built.ok ? Object.assign({}, built.patch, { onboarded: true }) : { onboarded: true };
-    if (!s.profile.onboarded || built.ok) app.update(x => Store.setProfile(x, patch), { reason: 'onboarding' });
+    if (!s.profile.onboarded || built.ok) app.update(x => Store.setProfile(x, patch, { today }), { reason: 'onboarding' });
+    if (st.completed && planWanted()) planSetupWhenFree();
     const after = st.after;
     if (!after) return;
     setTimeout(() => {
@@ -362,9 +449,9 @@
     if (current && current.handle && current.handle.isOpen()) return current.handle;
     const profile = app.state().profile;
     const draft = S().draftFromProfile(profile);
-    if (!draft.target && profile.goalDistanceKm === 5 && !profile.onboarded) draft.target = Format.duration(1200);
+    if (!profile.onboarded) draft.target = ''; // the default profile's 20:00 is nobody's goal: the runner types one, or none
     const st = current = {
-      handle: null, step: 0, prevStep: 0, dir: 1, draft, errors: {}, error: null, after: null,
+      handle: null, step: 0, prevStep: 0, dir: 1, draft, errors: {}, error: null, after: null, completed: false,
       animate: false, first: true, lastPace: null, pace: null, daysSum: null, fileInput: null
     };
     st.root = h('div.onb');
@@ -392,5 +479,5 @@
 
   app.dialogs.register('onboarding', { open });
 
-  UI.onboarding = { STEPS, MESSAGES, readBackup };
+  UI.onboarding = { STEPS, MESSAGES, PLAN_DIALOG, PLAN_DELAY, readBackup, planWanted };
 })(globalThis);

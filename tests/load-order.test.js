@@ -17,6 +17,8 @@ const ORDER = [
   ['src/core/runs-model.js', 'VeyvoRuns'],
   ['src/core/store.js', 'VeyvoStore'],
   ['src/core/workouts.js', 'VeyvoWorkouts'],
+  ['src/core/fitness.js', 'VeyvoFitness'],
+  ['src/core/planner.js', 'VeyvoPlanner'],
   ['src/core/export/fit.js', 'VeyvoFit'],
   ['src/core/export/apple.js', 'VeyvoApple'],
   ['src/core/export/zwo.js', 'VeyvoZwo'],
@@ -79,6 +81,7 @@ test('the loaded page can use every module together (cs + en, data, exports, pla
     ],
     stravaActivityIds: ['16030002']
   };
+  const half = require('./fixtures/plan-states.js').halfRunner; // a v3 state with an active plan (docs/plan-engine.md §10)
   const result = JSON.parse(vm.runInContext(`(function () {
     const out = {};
     VeyvoPlatform.registerMessages(VeyvoI18n);
@@ -109,6 +112,12 @@ test('the loaded page can use every module together (cs + en, data, exports, pla
     VeyvoI18n.setLocale('en');
     out.en = [VeyvoFormat.date('2026-11-24'), VeyvoI18n.t('common.count.runs', { n: 2 }), VeyvoWorkouts.toText(plan, 'en')];
     out.platform = [VeyvoPlatform.kind, VeyvoPlatform.supports.http, typeof VeyvoPlatform.saveFile];
+    // 0.6 plan engine: the v3 store, VeyvoFitness and VeyvoPlanner on one state
+    const half = VeyvoStore.migrate(${JSON.stringify(half)});
+    const assessment = VeyvoFitness.assess({ runs: half.runHistory, profile: half.profile, training: half.training, today: '2026-12-01' });
+    const week = VeyvoPlanner.materialize({ plan: half.training.plan, assessment, runs: half.runHistory, training: half.training, profile: half.profile,
+      recoveryLogs: half.recoveryLogs, plannedWorkouts: half.plannedWorkouts, today: '2026-12-01', locale: 'cs' });
+    out.engine = [half.schemaVersion, VeyvoFitness.MODEL_VERSION, assessment.status, assessment.accepted.score, VeyvoPlanner.RULES_VERSION, week.weeks.length];
     out.audit = VeyvoI18n.audit();
     out.namespaces = Array.from(new Set(VeyvoI18n.keys().map(k => k.split('.')[0]))).sort();
     return JSON.stringify(out);
@@ -130,7 +139,8 @@ test('the loaded page can use every module together (cs + en, data, exports, pla
   assert.deepEqual(result.en, ['Tue 24 Nov', '2 runs', 'Run 3 km at 5:05–6:05 /km']);
   assert.deepEqual(result.platform, ['web', false, 'function']);
   // Every text registered by any module exists in both languages with the same placeholders.
-  assert.deepEqual(result.namespaces, ['common', 'intervals', 'platform', 'store', 'workouts']);
+  assert.deepEqual(result.engine, [3, 'universal-2026-11-29', 'anchored', 38.31, 1, 19]);
+  assert.deepEqual(result.namespaces, ['common', 'intervals', 'planner', 'platform', 'store', 'workouts']);
   assert.deepEqual(result.audit, { missing: { cs: [], en: [] }, incompletePlurals: [], placeholderMismatch: [] });
 });
 
@@ -151,7 +161,9 @@ test('a wrong order fails loudly with a clear message, never with a ReferenceErr
     ['src/core/i18n.js', [], /VeyvoFormat/],
     ['src/core/export/apple.js', ['src/core/format.js'], /VeyvoWorkouts/],
     ['src/core/export/zwo.js', [], /VeyvoWorkouts/],
-    ['src/core/export/intervals.js', [], /VeyvoWorkouts/]
+    ['src/core/export/intervals.js', [], /VeyvoWorkouts/],
+    ['src/core/fitness.js', [], /VeyvoFitness needs VeyvoRuns/],
+    ['src/core/planner.js', ['src/core/runs-model.js'], /VeyvoPlanner needs VeyvoRuns and VeyvoWorkouts/]
   ];
   for (const [file, before, message] of needs) {
     const context = browserContext();

@@ -93,6 +93,31 @@
     return line;
   }
 
+  // Heart-rate words (cs + en): 'tep', 'tepu', 'tepová', 'TF', 'bpm', 'HR', 'heart rate', 'LTHR' ... but not
+  // 'teplo'. A sentence with one of them and a number states a heart rate.
+  const HR_WORD = /(^|[^\p{L}])(tep(?!l)\p{L}*|puls\p{L}*|srde[čc]n\p{L}*|tf|sf|bpm|hr|hrmax|maxhr|lthr|heart[\s\u00a0-]*rates?|heartbeats?|beats)(?=$|[^\p{L}])/iu;
+  /**
+   * stripHeartRateText(text, bpms?) -> the text without the sentences that state a heart rate: a
+   * heart-rate word and a number, or one of the given bpm values.
+   */
+  function stripHeartRateText(text, bpms) {
+    const values = new Set((bpms || []).map(String));
+    const states = function (sentence) {
+      const numbers = sentence.match(/\d+/g) || [];
+      return numbers.length > 0 && (HR_WORD.test(sentence) || numbers.some(function (n) { return values.has(n); }));
+    };
+    return String(text).split(/\r?\n/).map(function (line) {
+      return line.replace(/([.!?;])\s+/g, '$1\n').split('\n').filter(function (sentence) { return !states(sentence); }).join(' ').trim();
+    }).filter(Boolean).join('\n');
+  }
+  /** The upper bounds of the bpm targets of a workout. */
+  function bpmLimits(workout) {
+    const out = [];
+    const take = function (s) { if (s.target && s.target.type === 'hr' && isNum(s.target.highBpm)) out.push(Math.round(s.target.highBpm)); };
+    workout.steps.forEach(function (item) { if (item.kind === 'repeat') item.steps.forEach(take); else take(item); });
+    return out;
+  }
+
   // ---------------------------------------------------------------- workout text
 
   /**
@@ -101,10 +126,14 @@
    *   locale ('cs')               default cue words ('Rozklus', 'Úsek' …) and repeat header
    *   includeDescription (true)   workout.description as note lines above the steps
    *   lthrBpm / maxHrBpm          convert bpm targets to '% LTHR' (preferred) or '% HR'
+   *   stripHeartRate (false)      the heart-rate limits rest on Apple Health data, which is never sent to a
+   *                               third party: every bpm target, every '%' target and every sentence of the
+   *                               description that states a heart rate is left out
    *   openStepSeconds (300)       nominal duration written for lap-button steps
    * Warning codes (each reported once, path = first occurrence):
    *   pace_needs_threshold    the workout has pace targets: set a Run threshold pace in intervals.icu
    *   hr_absolute_unsupported bpm targets were dropped (no lthrBpm/maxHrBpm)
+   *   hr_private              heart-rate targets or text were left out (stripHeartRate)
    *   mixed_targets           pace and HR targets in one workout
    *   open_step_nominal       a lap-button step was written with { seconds } nominal length
    */
@@ -115,7 +144,8 @@
       throw codedError('workout_invalid', 'Invalid workout: ' + check.errors.map(function (e) { return e.code + (e.path ? ' @ ' + e.path : ''); }).join(', '), { errors: check.errors });
     }
     const locale = Workouts.normalizeLocale(opts.locale);
-    const lthr = plausibleHr(opts.lthrBpm), maxHr = plausibleHr(opts.maxHrBpm);
+    const strip = opts.stripHeartRate === true;
+    const lthr = strip ? null : plausibleHr(opts.lthrBpm), maxHr = strip ? null : plausibleHr(opts.maxHrBpm);
     const openSeconds = isNum(opts.openStepSeconds) && opts.openStepSeconds >= 10 && opts.openStepSeconds <= 6 * 3600
       ? opts.openStepSeconds : DEFAULT_OPEN_STEP_SECONDS;
     const warnings = [];
@@ -145,7 +175,8 @@
         used.pace = true;
         warn('pace_needs_threshold', path + '.target');
       } else if (s.target.type === 'hr') {
-        if (lthr) { parts.push(percentRange(s.target.lowBpm, s.target.highBpm, lthr, 'LTHR')); used.hr = true; }
+        if (strip) warn('hr_private', path + '.target');
+        else if (lthr) { parts.push(percentRange(s.target.lowBpm, s.target.highBpm, lthr, 'LTHR')); used.hr = true; }
         else if (maxHr) { parts.push(percentRange(s.target.lowBpm, s.target.highBpm, maxHr, 'HR')); used.hr = true; }
         else warn('hr_absolute_unsupported', path + '.target');
       }
@@ -156,7 +187,9 @@
     const lines = [];
     const blank = function () { if (lines.length && lines[lines.length - 1] !== '') lines.push(''); };
     if (opts.includeDescription !== false && typeof workout.description === 'string' && workout.description.trim()) {
-      workout.description.split(/\r?\n/).map(noteLine).filter(Boolean).forEach(function (line) { lines.push(line); });
+      const description = strip ? stripHeartRateText(workout.description, bpmLimits(workout)) : workout.description;
+      if (strip && description.replace(/\s+/g, ' ') !== workout.description.trim().replace(/\s+/g, ' ')) warn('hr_private', 'description');
+      description.split(/\r?\n/).map(noteLine).filter(Boolean).forEach(function (line) { lines.push(line); });
       blank();
     }
     workout.steps.forEach(function (item, i) {
@@ -214,7 +247,7 @@
         category: 'WORKOUT',
         start_date_local: workout.date + 'T00:00:00',
         type: 'Run',
-        name: workout.name.trim(),
+        name: opts.stripHeartRate === true && HR_WORD.test(workout.name) && /\d/.test(workout.name) ? 'VEYVO' : workout.name.trim(),
         description: text,
         external_id: externalId
       };
@@ -414,6 +447,7 @@
       warning: {
         pace_needs_threshold: 'Aby se cílové tempo dostalo do hodinek, nastav v intervals.icu prahové tempo pro běh.',
         hr_absolute_unsupported: 'Cíle tepu se neodeslaly: intervals.icu je přijímá jen v procentech prahového nebo maximálního tepu.',
+        hr_private: 'Hodnoty tepu se neodeslaly: vycházejí z dat Apple Zdraví a ta VEYVO nikomu neposílá.',
         mixed_targets: 'Trénink kombinuje tempo a tep. Některé hodinky pak ukážou jen jeden typ cíle.',
         open_step_nominal: 'Krok bez pevné délky ukončíš tlačítkem Lap. V intervals.icu má orientačně {minutes} min.'
       }
@@ -435,6 +469,7 @@
       warning: {
         pace_needs_threshold: 'To get pace targets onto your watch, set a run threshold pace in intervals.icu.',
         hr_absolute_unsupported: 'Heart-rate targets were left out: intervals.icu only accepts them as a percentage of threshold or max heart rate.',
+        hr_private: 'Heart-rate values were left out: they come from Apple Health data, which VEYVO sends to no one.',
         mixed_targets: 'This workout mixes pace and heart-rate targets. Some watches then show only one target type.',
         open_step_nominal: 'A step without a set length ends when you press Lap. intervals.icu shows it as about {minutes} min.'
       }
@@ -454,6 +489,7 @@
     MESSAGES: MESSAGES,
     convert: convert,
     toWorkoutText: toWorkoutText,
+    stripHeartRateText: stripHeartRateText,
     toEventsPayload: toEventsPayload,
     buildRequest: buildRequest,
     buildDeleteRequest: buildDeleteRequest,

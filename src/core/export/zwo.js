@@ -302,7 +302,7 @@
     else if (d.type === 'distance') parts[0] += ' ' + Workouts.format.distance(d.meters, opts.locale);
     const t = s.target;
     if (t.type === 'pace') parts.push(fill(words.pace, { range: Workouts.format.pace(t.fastSecPerKm) + EN_DASH + Workouts.format.pace(t.slowSecPerKm) }));
-    else if (t.type === 'hr') parts.push(fill(words.hr, { range: Math.round(t.lowBpm) + EN_DASH + Math.round(t.highBpm) }));
+    else if (t.type === 'hr') parts.push(fill(words.hr, { range: Workouts.format.hrRange(t, opts.locale) }));
     else parts.push(words.byFeel);
     if (d.type === 'open') parts.push(fill(words.open, { amount: amountText(s, durationType, opts) }));
     return parts.join(DOT);

@@ -1,7 +1,7 @@
 /*
  * ui/recovery.js - the inline 3-tap recovery check-in (concept D graft on concept A "Track").
  *
- *   component 'recoveryCheckin'  props { date = today, variant: 'inline' | 'dialog', key, headingLevel = 2 }
+ *   component 'recoveryCheckin'  props { date = today, variant: 'inline' | 'dialog' | 'readiness', key, headingLevel = 2 }
  *   dialog    'recovery'         params { date? }   the same check-in in a small modal / bottom sheet
  *
  * Sleep stepper (-/+ 0,5 h, tap to type), fatigue 1-10 and muscle soreness 0-10 as square tap rows
@@ -13,8 +13,14 @@
  * the next-run card never contradicts it. There is no required field and no form submission, so
  * the dialog's close button always closes (the 0.3 "x does not close" bug cannot return).
  *
+ * 0.6 variant 'readiness' (key-session days, home next card and the plan's next card): ill / pain
+ * (Ano | Ne), subjective recovery 1-5 and an optional morning heart rate, stored in the same
+ * recoveryLogs entry with the same autosave. The verdict comes from VeyvoPlanner.readiness (falls
+ * back to readinessLevel when the planner is not loaded): green "Trénuj podle plánu", yellow
+ * "Zkrátit" (default) / "Přesunout o den", red "Lehký běh" / "Volno" (training.overrides).
+ *
  * Texts: i18n namespace 'recovery' (cs + en). CSS: styles/pages/recovery.css (prefix rec-).
- * Pure helpers for tests: VeyvoUI.recovery.{ verdict, merge }.
+ * Pure helpers for tests: VeyvoUI.recovery.{ verdict, merge, readinessLevel, readinessChoice, CHOICES }.
  */
 (function (root) {
   'use strict';
@@ -31,6 +37,11 @@
   const SAVE_DELAY = 550;     // ms after the last tap
   const SAVED_SHOW = 2600;    // how long the "Uloženo" tick stays
   const FIELDS = ['sleepHours', 'fatigue', 'soreness'];
+  const READY_FIELDS = ['readiness', 'ill', 'pain', 'restingHr'];
+  const ALL_FIELDS = FIELDS.concat(READY_FIELDS);
+  /** Override kinds the readiness verdict offers, by level (yellow: the first is the derived default). */
+  const CHOICES = Object.freeze({ yellow: Object.freeze(['shorten', 'move']), red: Object.freeze(['easy', 'rest']) });
+  const CHOICE_KINDS = Object.freeze(['shorten', 'move', 'easy', 'rest']);
 
   // ================================================================ texts (namespace 'recovery')
   const MESSAGES = {
@@ -61,7 +72,51 @@
       reasonSorenessFirst: 'Bolest svalů {n}/10',
       sleepAria: 'Spánek v hodinách',
       sliderHint: 'Ťukni nebo táhni',
-      error: 'Regeneraci se nepodařilo uložit: {message}'
+      error: 'Regeneraci se nepodařilo uložit: {message}',
+      ready: {
+        title: 'Připravenost na dnešek',
+        ask: 'Cítíš se nemocně nebo tě něco bolí?',
+        ill: 'Nemoc',
+        pain: 'Bolest',
+        illAria: 'Cítíš se nemocně?',
+        painAria: 'Bolí tě něco?',
+        recovery: 'Jak jsi na tom se zotavením?',
+        recoveryLow: '1 vůbec',
+        recoveryHigh: '5 výborně',
+        hr: 'Ranní tep',
+        hrAria: 'Ranní tep v tepech za minutu',
+        optional: 'nepovinné',
+        empty: 'Odpověz na otázky a uvidíš, jak dnes trénovat.',
+        verdict: {
+          green: 'Trénuj podle plánu.',
+          yellow: 'Zkrať hlavní část asi o třetinu.',
+          yellowTest: 'Test dnes zaběhni, jen když se po rozklusu cítíš dobře. Jinak ho odlož.',
+          yellowMove: 'Zkrať hlavní část asi o třetinu, nebo ji přesuň o den.',
+          red: 'Dnes jen lehký běh nebo volno.'
+        },
+        choice: { shorten: 'Zkrátit', move: 'Přesunout o den', easy: 'Lehký běh', rest: 'Volno' },
+        choiceLabel: 'Jak dnes trénovat',
+        saved: {
+          shorten: 'Hlavní část je zkrácená.',
+          move: 'Trénink je přesunutý na zítřek.',
+          easy: 'Dnes poběžíš jen lehce.',
+          rest: 'Dnes máš volno.'
+        },
+        why: 'Proč: {list}.',
+        reason: {
+          ill: 'cítíš se nemocně',
+          pain: 'něco tě bolí',
+          readiness: 'slabé zotavení {n}/5',
+          fatigue: 'únava {n}/10',
+          soreness: 'bolest svalů {n}/10',
+          restingHr: 'ranní tep je nad tvým průměrem',
+          efficiency: 'lehké běhy tě stojí víc tepu než obvykle',
+          runPain: 'při běhu v posledních dnech se ozvala bolest',
+          runPainMild: 'při běhu v posledních dnech se ozvala mírná bolest',
+          recentIll: 'v posledních dnech tu byla nemoc',
+          recentPain: 'v posledních dnech tě něco bolelo'
+        }
+      }
     },
     en: {
       title: 'Recovery today',
@@ -90,7 +145,51 @@
       reasonSorenessFirst: 'Muscle soreness {n}/10',
       sleepAria: 'Sleep in hours',
       sliderHint: 'Tap or drag',
-      error: 'Recovery could not be saved: {message}'
+      error: 'Recovery could not be saved: {message}',
+      ready: {
+        title: 'Readiness for today',
+        ask: 'Do you feel ill or does anything hurt?',
+        ill: 'Illness',
+        pain: 'Pain',
+        illAria: 'Do you feel ill?',
+        painAria: 'Does anything hurt?',
+        recovery: 'How recovered do you feel?',
+        recoveryLow: '1 not at all',
+        recoveryHigh: '5 fully',
+        hr: 'Morning heart rate',
+        hrAria: 'Morning heart rate in beats per minute',
+        optional: 'optional',
+        empty: 'Answer the questions to see how to train today.',
+        verdict: {
+          green: 'Train as planned.',
+          yellow: 'Shorten the main set by about a third.',
+          yellowTest: 'Run the test today only if you feel good after the warm-up. Otherwise postpone it.',
+          yellowMove: 'Shorten the main set by about a third, or move it by a day.',
+          red: 'Only an easy run or rest today.'
+        },
+        choice: { shorten: 'Shorten', move: 'Move by a day', easy: 'Easy run', rest: 'Rest' },
+        choiceLabel: 'How to train today',
+        saved: {
+          shorten: 'The main set is shortened.',
+          move: 'The session is moved to tomorrow.',
+          easy: 'Only an easy run today.',
+          rest: 'Rest day today.'
+        },
+        why: 'Why: {list}.',
+        reason: {
+          ill: 'you feel ill',
+          pain: 'something hurts',
+          readiness: 'low recovery {n}/5',
+          fatigue: 'fatigue {n}/10',
+          soreness: 'muscle soreness {n}/10',
+          restingHr: 'your morning heart rate is above your average',
+          efficiency: 'easy runs cost more heart rate than usual',
+          runPain: 'you had pain on a run in the last few days',
+          runPainMild: 'you had mild pain on a run in the last few days',
+          recentIll: 'you were ill in the last few days',
+          recentPain: 'something hurt in the last few days'
+        }
+      }
     }
   };
   I18n.register('recovery', MESSAGES);
@@ -106,15 +205,47 @@
     const soreness = isNum(v.soreness) && v.soreness >= 7 ? v.soreness : null;
     return fatigue !== null || soreness !== null ? { code: 'rest', fatigue, soreness } : null;
   }
-  /** Logged values overlaid with not-yet-saved taps (a field set to null in `pending` is cleared). */
-  function merge(log, pendingFields) {
+  /**
+   * Logged values overlaid with not-yet-saved taps (a field set to null in `pending` is cleared).
+   * fields: the 3-tap fields by default, ALL_FIELDS with the 0.6 readiness answers.
+   */
+  function merge(log, pendingFields, fields) {
     const out = {};
     const p = pendingFields || {};
-    FIELDS.forEach(f => {
+    (fields || FIELDS).forEach(f => {
       if (Object.prototype.hasOwnProperty.call(p, f)) out[f] = p[f];
+      else if (f === 'ill' || f === 'pain') out[f] = log && typeof log[f] === 'boolean' ? log[f] : null;
       else out[f] = log && isNum(log[f]) ? log[f] : null;
     });
     return out;
+  }
+  /**
+   * readinessLevel(values) -> { level: 'green'|'yellow'|'red', reasons: [{ code, n? }] } | null.
+   * The rules of VeyvoPlanner.PARAMS.readiness that need only today's answers (used when the planner
+   * is not loaded): ill or pain -> red; fatigue >= 8 or soreness >= 7 -> red; recovery <= 2 -> yellow.
+   * null while nothing is answered. The resting-HR and efficiency signals need history (planner only).
+   */
+  function readinessLevel(values) {
+    const v = values || {};
+    const answered = typeof v.ill === 'boolean' || typeof v.pain === 'boolean' || isNum(v.readiness) || isNum(v.restingHr) ||
+      isNum(v.fatigue) || isNum(v.soreness);
+    if (!answered) return null;
+    const red = [], yellow = [];
+    if (v.ill === true) red.push({ code: 'ill' });
+    if (v.pain === true) red.push({ code: 'pain' });
+    if (isNum(v.fatigue) && v.fatigue >= 8) red.push({ code: 'fatigue', n: v.fatigue });
+    if (isNum(v.soreness) && v.soreness >= 7) red.push({ code: 'soreness', n: v.soreness });
+    if (isNum(v.readiness) && v.readiness <= 2) yellow.push({ code: 'readiness', n: v.readiness });
+    if (red.length) return { level: 'red', reasons: red };
+    if (yellow.length) return { level: 'yellow', reasons: yellow };
+    return { level: 'green', reasons: [] };
+  }
+  /** The runner's choice for a date from training.overrides (latest wins), else the level's default. */
+  function readinessChoice(overrides, date, level) {
+    const own = (overrides || []).filter(o => o && o.date === date && CHOICE_KINDS.indexOf(o.kind) >= 0);
+    const options = CHOICES[level] || [];
+    for (let i = own.length - 1; i >= 0; i--) if (options.indexOf(own[i].kind) >= 0) return { kind: own[i].kind, explicit: true };
+    return level === 'yellow' ? { kind: 'shorten', explicit: false } : { kind: null, explicit: false };
   }
 
   // ================================================================ session state (per app run)
@@ -131,6 +262,7 @@
     return (s && s.recoveryLogs || []).find(l => l.date === date) || null;
   }
   function valuesFor(date) { return merge(logFor(date), pending.get(date)); }
+  function allValuesFor(date) { return merge(logFor(date), pending.get(date), ALL_FIELDS); }
   /** Last logged sleep before this date: the stepper starts from it (real data), else 7,5 h. */
   function sleepStart(date) {
     const logs = (app.state().recoveryLogs || []).filter(l => l.date < date && isNum(l.sleepHours));
@@ -141,9 +273,10 @@
     const p = Object.assign({}, pending.get(date) || {});
     p[field] = value;
     pending.set(date, p);
-    editing.add(date);
+    if (FIELDS.indexOf(field) >= 0) editing.add(date);   // a readiness answer does not reopen the 3-tap strip
     lastError = null;
     if (rootEl) paintLive(rootEl);
+    doc.querySelectorAll('[data-rec-root]').forEach(el => { if (el !== rootEl && el._recProps && el._recProps.date === date) paintLive(el); });
     clearTimeout(saveTimer);
     saveTimer = setTimeout(flush, SAVE_DELAY);
   }
@@ -157,8 +290,8 @@
     const today = app.today();
     for (const [date, fields] of Array.from(pending.entries())) {
       pending.delete(date);
-      const next = merge(logFor(date), fields);
-      const empty = FIELDS.every(f => next[f] === null);
+      const next = merge(logFor(date), fields, ALL_FIELDS);
+      const empty = ALL_FIELDS.every(f => next[f] === null);
       const before = { at: savedAt, date: savedDate };
       savedAt = Date.now();
       savedDate = date;
@@ -319,6 +452,7 @@
 
   // ================================================================ the check-in
   function build(props) {
+    if (props && props.variant === 'readiness') return buildReadiness(props);
     const p = Object.assign({ variant: 'inline', key: 'rec', headingLevel: 2 }, props || {});
     const today = app.today();
     const date = Runs.isDateKey(p.date) && p.date <= today ? p.date : today;
@@ -438,10 +572,195 @@
     return h('div.rec-grid', sleep, fatigue, soreness);
   }
 
+  // ================================================================ 0.6 readiness check (key-session days)
+  /** The plan session on a date (derived.plan / weekStrip), or null. */
+  function planSessionFor(d, date) {
+    const strip = (d.weekStrip || []).find(x => x.date === date && x.planSession);
+    if (strip) return strip.planSession;
+    const p = d.plan;
+    if (!p) return null;
+    if (p.today && p.today.date === date) return p.today;
+    for (const w of p.weeks || []) for (const day of w.days || []) if (day.date === date && day.session) return day.session;
+    return null;
+  }
+  /** Verdict for a date with the not-yet-saved answers: VeyvoPlanner.readiness when loaded, else readinessLevel. */
+  function liveReadiness(date) {
+    const values = allValuesFor(date);
+    const Planner = root.VeyvoPlanner;
+    let d = null;
+    try { d = app.derived(); } catch (err) { d = null; }
+    const session = d ? planSessionFor(d, date) : null;
+    if (Planner && typeof Planner.readiness === 'function' && session && d) {
+      try {
+        const st = app.state();
+        const own = Object.assign({}, logFor(date) || { date, sleepHours: null, fatigue: null, soreness: null, note: '' }, values, { date });
+        const logs = (st.recoveryLogs || []).filter(l => l.date !== date).concat([own]).sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+        const r = Planner.readiness({ recoveryLogs: logs, runs: d.runs || st.runHistory || [], today: date, session, assessment: d.fitness || null, safety: (st.training || {}).safety || null });
+        if (r && r.level) {
+          const answered = READY_FIELDS.some(f => values[f] !== null) || values.fatigue !== null || values.soreness !== null;
+          return answered || r.level !== 'green' ? { level: r.level, reasons: (r.reasons || []).map(c => (typeof c === 'string' ? { code: c } : c)), session, choices: choicesOf(session, r, d) } : null;
+        }
+      } catch (err) { console.error('readiness', err); }
+    }
+    const local = readinessLevel(values);
+    return local ? Object.assign(local, { session, choices: choicesOf(session, local, d) }) : null;
+  }
+  /** What the runner may choose today (VeyvoPlanner.readinessChoices); "move" only when tomorrow really takes it. */
+  function choicesOf(session, verdictNow, d) {
+    const Planner = root.VeyvoPlanner;
+    if (!session && d && d.plan) return []; // the plan has nothing today (an ill day): nothing to shorten or swap
+    if (!session || !Planner || typeof Planner.readinessChoices !== 'function') return (CHOICES[verdictNow.level] || []).slice();
+    const list = Planner.readinessChoices(session, verdictNow);
+    if (list.indexOf('move') < 0 || typeof Planner.moveTargets !== 'function') return list;
+    const targets = Planner.moveTargets({ materialized: d.plan, date: session.date });
+    const tomorrow = Runs.addDays(session.date, 1);
+    return targets.allowed.some(x => x.date === tomorrow) ? list : list.filter(x => x !== 'move');
+  }
+  /** The headline: a race and a test have their own (they are never shortened or moved by a tired day). */
+  function verdictText(v) {
+    const type = v.session ? (v.session.softened && v.session.softened.from) || v.session.type : null;
+    const key = (type === 'race' || type === 'tuneUp') && v.level !== 'green' ? (v.level === 'red' ? 'redRace' : 'yellowRace')
+      : (type === 'timeTrial' || type === 'talkTest') && v.level === 'red' ? 'redTest' : null;
+    if (key && I18n.has('planner.readiness.' + key)) return app.t('planner.readiness.' + key) + '.';
+    if ((type === 'timeTrial' || type === 'talkTest') && v.level === 'yellow') return t('ready.verdict.yellowTest');
+    return t('ready.verdict.' + (v.level === 'yellow' && v.choices.indexOf('move') >= 0 ? 'yellowMove' : v.level));
+  }
+  function reasonText(r, values) {
+    const code = r && r.code;
+    if (!code) return '';
+    const n = isNum(r.n) ? r.n : code === 'readiness' ? values.readiness : code === 'fatigue' ? values.fatigue : code === 'soreness' ? values.soreness : null;
+    if (I18n.has('recovery.ready.reason.' + code)) return t('ready.reason.' + code, { n: n === null || n === undefined ? '' : n });
+    if (code === 'lowReadiness') return t('ready.reason.readiness', { n: values.readiness });
+    if (I18n.has('planner.readiness.reason.' + code)) return app.t('planner.readiness.reason.' + code, r.params || {});
+    return '';
+  }
+
+  function chooseReadiness(date, kind) {
+    const today = app.today();
+    const r = app.update(s => {
+      let st = s;
+      // one readiness choice per date: drop the other ones first
+      CHOICE_KINDS.forEach(k => {
+        if (k === kind) return;
+        const res = Store.removeOverride ? Store.removeOverride(st, date, k) : null;
+        if (res && res.ok) st = res.state;
+      });
+      const input = { date, kind, reason: 'readiness' };
+      if (kind === 'move') input.to = Runs.addDays(date, 1);
+      const res = Store.addOverride ? Store.addOverride(st, input, { today }) : { ok: false, errors: ['override-invalid'] };
+      return res.ok ? res.state : res;
+    }, { reason: 'readiness-choice', toast: t('ready.saved.' + kind), undo: true });
+    if (!r.ok) app.toast(t('error', { message: (r.errors || []).map(c => (I18n.has('store.error.' + c) ? app.t('store.error.' + c) : c)).join(' ') }), { kind: 'error' });
+  }
+
+  function fillReady(el, date, key) {
+    const v = liveReadiness(date);
+    const values = allValuesFor(date);
+    const sig = v ? v.level + '|' + v.reasons.map(r => r.code).join(',') + '|' + v.choices.join(',') + '|' + (v.session ? v.session.type : '') : '';
+    if (el._sig === sig && el._sigOverrides === overridesSig(date)) return;
+    el._sig = sig;
+    el._sigOverrides = overridesSig(date);
+    el.className = 'rec-ready-verdict' + (v ? ' is-' + v.level : ' is-empty');
+    if (!v) { dom.mount(el, h('p.rec-ready-empty', t('ready.empty'))); return; }
+    const reasons = v.reasons.map(r => reasonText(r, values)).filter(Boolean);
+    const parts = [
+      h('p.rec-ready-line', h('span.rec-ready-dot', { 'aria-hidden': 'true' }), h('b', verdictText(v))),
+      reasons.length ? h('p.rec-ready-why', fmt.typo(t('ready.why', { list: reasons.join(', ') }))) : null
+    ];
+    const options = v.choices;
+    if (options.length && v.session) {
+      const st = app.state();
+      const own = readinessChoice(st.training && st.training.overrides, date, v.level);
+      // a shortened main set is what the plan does by itself on a yellow day; nothing else is chosen for the runner
+      const current = options.indexOf(own.kind) >= 0 ? own : { kind: null, explicit: false };
+      const buttons = options.map(kind => h('button', {
+        type: 'button', class: ['btn', 'btn-sm', current.kind === kind ? 'btn-secondary' : 'btn-ghost', 'rec-ready-choice'],
+        'aria-pressed': current.kind === kind ? 'true' : 'false', 'data-key': key + '-choice:' + kind,
+        onClick: () => { if (!(current.kind === kind && current.explicit)) { flush(); chooseReadiness(date, kind); } }
+      }, current.kind === kind ? icons.get('check', { size: 14 }) : null, t('ready.choice.' + kind)));
+      parts.push(h('div.rec-ready-choices', { role: 'group', 'aria-label': t('ready.choiceLabel') }, buttons));
+    }
+    dom.mount(el, parts);
+    if (el.isConnected && !motion.prefersReduced() && typeof el.animate === 'function' && el._painted) {
+      el.animate([{ opacity: 0.4 }, { opacity: 1 }], { duration: 220, easing: 'cubic-bezier(.2, .8, .2, 1)' });
+    }
+    el._painted = true;
+  }
+  function overridesSig(date) {
+    const st = app.state();
+    return JSON.stringify(((st && st.training && st.training.overrides) || []).filter(o => o.date === date));
+  }
+
+  function yesNo(date, field, label, aria, key, value, rootEl) {
+    const id = dom.uid('rec-yn');
+    const seg = app.components.create('segmented', {
+      options: [{ value: 'yes', label: tc('button.yes') }, { value: 'no', label: tc('button.no') }],
+      value: value === true ? 'yes' : value === false ? 'no' : null,
+      label: aria, key: key,
+      onChange: v => setValue(date, field, v === 'yes', rootEl)
+    });
+    seg.classList.add('rec-yn');
+    return h('div.rec-ready-yn', h('span.rec-l', { id }, label), seg);
+  }
+
+  function buildReadiness(props) {
+    const p = Object.assign({ key: 'rec-ready', headingLevel: 3 }, props || {});
+    const today = app.today();
+    const date = Runs.isDateKey(p.date) && p.date <= today ? p.date : today;
+    const key = p.key;
+    const v = allValuesFor(date);
+    const titleId = dom.uid('rec-t');
+    const rootEl = h('section', { class: ['rec', 'rec-ready', 'is-open', app.isPhone() ? 'is-phone' : null], 'data-rec-root': '', 'aria-labelledby': titleId });
+    rootEl._recProps = Object.assign({}, p, { date, variant: 'readiness' });
+    rootEl._recBuiltAt = Date.now();
+
+    const status = statusNode(date, !!logFor(date) && READY_FIELDS.some(f => logFor(date)[f] !== null && logFor(date)[f] !== undefined));
+    rootEl.append(h('div.rec-head', heading(p.headingLevel, { class: 'eyebrow rec-title', id: titleId }, t('ready.title')), h('div.rec-end', status)));
+
+    const ask = h('div.rec-item.rec-ready-ask',
+      h('span.rec-l', t('ready.ask')),
+      h('div.rec-ready-yns',
+        yesNo(date, 'ill', t('ready.ill'), t('ready.illAria'), key + '-ill', v.ill, rootEl),
+        yesNo(date, 'pain', t('ready.pain'), t('ready.painAria'), key + '-pain', v.pain, rootEl)));
+    const recLabel = dom.uid('rec-r');
+    const scale = app.components.create('scale', {
+      min: 1, max: 5, value: v.readiness, fill: true, key: key + '-readiness', label: t('ready.recovery'),
+      lowLabel: t('ready.recoveryLow'), highLabel: t('ready.recoveryHigh'),
+      onChange: val => setValue(date, 'readiness', val, rootEl)
+    });
+    scale.classList.add('rec-ready-scale');
+    const recovery = h('div.rec-item.rec-ready-rec', h('span.rec-l', { id: recLabel }, t('ready.recovery')), scale);
+    const hrId = dom.uid('rec-hr');
+    const lastHr = (app.state().recoveryLogs || []).filter(l => l.date < date && isNum(l.restingHr));
+    const stepper = app.components.create('stepper', {
+      value: v.restingHr, min: 30, max: 120, step: 1, decimals: 0, unit: I18n.t('common.unit.bpm'),
+      start: lastHr.length ? lastHr[lastHr.length - 1].restingHr : 60,
+      label: t('ready.hrAria'), id: hrId, key: key + '-hr',
+      onChange: val => setValue(date, 'restingHr', val, rootEl)
+    });
+    stepper.classList.add('rec-stepper');
+    const hr = h('div.rec-item.rec-ready-hr', h('label.rec-l', { for: hrId }, t('ready.hr'), h('span.rec-opt', ' · ' + t('ready.optional'))), stepper);
+    rootEl.append(h('div.rec-ready-grid', ask, recovery, hr));
+
+    const verdictEl = h('div.rec-ready-verdict', { 'aria-live': 'polite' });
+    fillReady(verdictEl, date, key);
+    rootEl.append(verdictEl);
+    const err = h('p.rec-error', { role: 'alert', hidden: !lastError }, lastError ? [icons.get('warning', { size: 15 }), h('span', lastError)] : null);
+    rootEl.append(err);
+    return rootEl;
+  }
+
   /** Live repaint between saves: only the verdict line (the controls paint themselves). */
   function paintLive(rootEl) {
     if (!rootEl || !rootEl.isConnected) return;
     const date = rootEl._recProps && rootEl._recProps.date;
+    if (rootEl._recProps && rootEl._recProps.variant === 'readiness') {
+      const ready = rootEl.querySelector('.rec-ready-verdict');
+      if (ready) fillReady(ready, date, rootEl._recProps.key);
+      const e = rootEl.querySelector('.rec-error');
+      if (e && !lastError) { e.hidden = true; e.replaceChildren(); }
+      return;
+    }
     const el = rootEl.querySelector('.rec-verdict');
     if (el) fillVerdict(el, verdict(valuesFor(date)));
     const err = rootEl.querySelector('.rec-error');
@@ -488,5 +807,5 @@
     }
   });
 
-  UI.recovery = { verdict, merge, flush };
+  UI.recovery = { verdict, merge, flush, readinessLevel, readinessChoice, CHOICES, FIELDS, READY_FIELDS, ALL_FIELDS };
 })(globalThis);
