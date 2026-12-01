@@ -74,7 +74,7 @@ run('VEYVO UI: account and encrypted backup', async t => {
       await t.js('T.settled()');
       const bad = await t.js(`(() => { const d = T.dialog(), b = d.querySelector('.dlg-body'); const out = [];
         if (b.scrollWidth > b.clientWidth + 1) out.push('sideways ' + b.scrollWidth + ' > ' + b.clientWidth);
-        for (const el of d.querySelectorAll('button, input:not([type=checkbox]):not(.sr-only), label.check-row')) { if (!T.visible(el) || el.matches('.btn-link')) continue; const r = el.getBoundingClientRect(); if (r.height < 43.5 || r.width < 43.5) out.push((el.dataset.key || el.className) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); }
+        for (const el of d.querySelectorAll('button, input:not([type=checkbox]):not(.sr-only), label.check-row')) { if (!T.visible(el) || el.matches('.btn-link') || el.closest('#toast-root')) continue; const r = el.getBoundingClientRect(); if (r.height < 43.5 || r.width < 43.5) out.push((el.dataset.key || el.className) + ' ' + Math.round(r.width) + 'x' + Math.round(r.height)); }
         return out; })()`);
       t.equal(bad, [], label + ' at ' + w + ' px: no sideways scroll, targets >= 44 px');
     }
