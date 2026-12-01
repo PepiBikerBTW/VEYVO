@@ -28,8 +28,10 @@ run('VEYVO UI: plan generator end to end (onboarding, plan setup, test, paces, r
   const czechIn = text => { const s = strip(text); const hit = s.match(CZECH); return hit ? s.slice(Math.max(0, hit.index - 40), hit.index + 40).replace(/\s+/g, ' ') : null; };
 
   // ------------------------------------------------------------ 1. onboarding -> plan setup -> plan
-  await t.js("T.wait(() => document.querySelector('dialog[open] [data-key=\"onb-name\"]'), 3000, 'onboarding opens on first launch')");
+  await t.js("T.wait(() => document.querySelector('dialog[open] [data-key=\"onb-acc-create\"]'), 3000, 'onboarding opens on first launch')");
   await t.exec(`
+    T.click('dialog[open] [data-key="onb-next"]');
+    await T.wait(() => document.querySelector('dialog[open] [data-key="onb-name"]'), 3000, 'goal step');
     T.input('dialog[open] [data-key="onb-name"]', 'Jana');
     T.click('dialog[open] [data-key="onb-dist:21.1"]');
     await T.wait(() => document.querySelector('dialog[open] [data-key="onb-race-date"]'), 3000, 'race date field');

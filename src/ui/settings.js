@@ -82,7 +82,7 @@
         connections: 'Obě služby jsou volitelné. Bez nich VEYVO funguje celé offline.',
         connectionsStore: 'Propojení s intervals.icu je volitelné. Bez něj VEYVO funguje celé offline.',
         connectionsIos: 'Apple Zdraví i intervals.icu jsou volitelné. Bez nich VEYVO funguje celé offline.',
-        data: 'Všechno je uložené v tomto zařízení. Zálohu si stáhneš do souboru, nebo si s účtem zapneš zašifrovanou zálohu v cloudu.',
+        data: 'Všechno je uložené v tomto zařízení. Zálohu si stáhneš do souboru, nebo si s účtem zapneš zašifrovanou synchronizaci mezi zařízeními.',
         updates: 'Nové verze VEYVO a jejich instalace.',
         about: 'Verze, soukromí, zdravotní upozornění a licence.'
       },
@@ -337,8 +337,8 @@
       data: {
         account: {
           title: 'Účet a záloha v cloudu',
-          sub: 'Nepovinné. Pro případ, že aplikaci smažeš nebo změníš telefon.',
-          text: 'Data zůstávají v tomto zařízení. S účtem se navíc sama zálohují na server VEYVO. Záloha se zašifruje už tady a server ji neumí přečíst.'
+          sub: 'Stejná data v telefonu i v počítači, a když aplikaci smažeš, máš je zpátky.',
+          text: 'Data zůstávají v tomto zařízení. S účtem se navíc sama ukládají na server VEYVO a srovnávají s tvými dalšími zařízeními. Zašifrují se už tady a server je neumí přečíst. Účet je nepovinný.'
         },
         deviceTitle: 'V tomto zařízení',
         deviceSub: 'Běhy, regenerace, tréninkový plán, profil i nastavení stránky Před během.',
@@ -524,7 +524,7 @@
         connections: 'Both services are optional. Without them VEYVO works fully offline.',
         connectionsStore: 'The intervals.icu link is optional. Without it VEYVO works fully offline.',
         connectionsIos: 'Apple Health and intervals.icu are both optional. Without them VEYVO works fully offline.',
-        data: 'Everything is stored on this device. Download a backup to a file, or turn on an encrypted cloud backup with an account.',
+        data: 'Everything is stored on this device. Download a backup to a file, or turn on encrypted sync between your devices with an account.',
         updates: 'New VEYVO versions and how to install them.',
         about: 'Version, privacy, health notice and licences.'
       },
@@ -779,8 +779,8 @@
       data: {
         account: {
           title: 'Account and cloud backup',
-          sub: 'Optional. For when you delete the app or change your phone.',
-          text: 'Your data stays on this device. With an account it is also backed up to the VEYVO server on its own. The backup is encrypted here first and the server cannot read it.'
+          sub: 'The same data on phone and computer, and it is back when you delete the app.',
+          text: 'Your data stays on this device. With an account it is also stored on the VEYVO server on its own and kept the same on your other devices. It is encrypted here first and the server cannot read it. The account is optional.'
         },
         deviceTitle: 'On this device',
         deviceSub: 'Runs, recovery, training plan, profile and your Before the run settings.',

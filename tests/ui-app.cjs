@@ -18,8 +18,10 @@ const USER_TEXT = ['Kopce v druhé půlce', 'Pepa', 'Jana', 'Čeština'];
 run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', async t => {
   // ------------------------------------------------------------ 1. first launch: onboarding
   // The harness starts every test on a fresh, empty profile (no storage at all).
-  await t.js("T.wait(() => document.querySelector('dialog[open] [data-key=\"onb-name\"]'), 3000, 'onboarding opens on first launch')");
+  await t.js("T.wait(() => document.querySelector('dialog[open] [data-key=\"onb-acc-create\"]'), 3000, 'onboarding opens on first launch')");
   t.ok(true, 'onboarding opens by itself on a fresh install');
+  t.equal(await t.exec("return [T.text('dialog[open] .dlg-title'), T.text('[data-key=\"onb-next\"]'), T.$$('.onb-seg').length];"), ['Začni účtem', 'Pokračovat bez účtu', 4], 'the account is the first step and can be skipped');
+  await t.exec(`T.click('dialog[open] [data-key="onb-next"]'); await T.wait(() => document.querySelector('dialog[open] [data-key="onb-name"]'), 3000, 'goal step');`);
   t.equal(await t.js("T.text('dialog[open] .dlg-title')"), 'Jak ti říkat a kam míříš', 'step 1 title in Czech');
   await t.exec(`
     T.input('dialog[open] [data-key="onb-name"]', 'Jana');
@@ -29,6 +31,7 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
     T.click('dialog[open] [data-key="onb-days:2"]');
     T.click('dialog[open] [data-key="onb-next"]');
     await T.wait(() => document.querySelector('dialog[open] [data-key="onb-opt-log"]'), 3000, 'step 3');
+    if (T.text('[data-key="onb-next"]') !== 'Nastavit plán') throw new Error('the last step leads to the plan: ' + T.text('[data-key="onb-next"]'));
     T.click('dialog[open] [data-key="onb-next"]');
     await T.wait(() => T.dialogs() === 0, 3000, 'onboarding closes');`);
   const profile = await t.js('T.state().profile');

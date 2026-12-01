@@ -16,6 +16,8 @@
  *   - it never uploads while `hold` is set: 'new' (a backup is on the server and the runner has not decided about it on
  *     this device) or 'empty' (this device lost its data, e.g. "Smazat všechna data", and the server still has a backup);
  *   - an empty state never becomes a backup;
+ *   - it looks for changes of the other devices after a start, on return to the app and every lookMs while it is open
+ *     (mayLook: visible, online, no dialog over the page), and takes them over without a word when there is nothing new;
  *   - when another device wrote in between, its backup is merged here first (three-way when this device's known content is
  *     an ancestor of it, safety copy, Undo), then uploaded; an unreadable or newer backup stops it: nothing on the server
  *     is overwritten;
@@ -37,17 +39,16 @@
   const MESSAGES = {
     cs: {
       title: 'Účet a záloha',
-      eyebrow: 'Nepovinné',
       more: 'Účet a záloha',
-      moreOff: 'Záloha pro nový telefon',
+      moreOff: 'Stejná data v telefonu i v počítači',
       unsupported: 'Tahle verze VEYVO neumí zálohu zašifrovat, takže účet tu nejde použít. Zálohu si můžeš uložit do souboru.',
       intro: {
-        title: 'Záloha v cloudu',
-        lead: 'Když aplikaci smažeš nebo změníš telefon, přihlásíš se a data máš zpátky.',
-        local: 'Data zůstávají v tomto zařízení a VEYVO funguje dál i bez účtu.',
+        title: 'Účet VEYVO',
+        lead: 'Stejná data v telefonu i v počítači. A když aplikaci smažeš nebo změníš telefon, přihlásíš se a máš je zpátky.',
+        local: 'Data jsou dál v tomto zařízení. VEYVO funguje i bez internetu a bez účtu.',
         encrypted: 'Zálohu zašifruje už tvoje zařízení. Server ji uloží, ale přečíst ji neumí nikdo kromě tebe.',
-        night: 'Server běží u autora doma a v noci (zhruba 22:30 až 6:20) většinou spí. Záloha pak počká a odešle se sama.',
-        notSync: 'Je to záloha, ne živá synchronizace mezi zařízeními.'
+        night: 'Server běží u autora doma a v noci (zhruba 22:30 až 6:20) většinou spí. Změny pak počkají a odešlou se samy.',
+        sync: 'Na telefonu i v počítači se přihlásíš stejně a VEYVO mezi nimi data srovnává samo, většinou do minuty.'
       },
       create: {
         open: 'Vytvořit účet',
@@ -96,7 +97,7 @@
       consent: {
         adult: 'Je mi aspoň 18 let a znám zásady ochrany osobních údajů.',
         policy: 'Otevřít zásady ochrany osobních údajů',
-        health: 'Souhlasím, aby VEYVO na svém serveru ukládalo zašifrovanou zálohu mých dat včetně údajů o zdraví (tep, regenerace, bolest, nemoc, zdravotní odpovědi). Souhlas odvolám smazáním účtu.',
+        health: 'Souhlasím, aby VEYVO na svém serveru ukládalo moje zašifrovaná data včetně údajů o zdraví (tep, regenerace, bolest, nemoc, zdravotní odpovědi) a přenášelo je do mých přihlášených zařízení. Souhlas odvolám smazáním účtu.',
         missing: 'Bez obou souhlasů účet vytvořit nejde.'
       },
       code: {
@@ -145,8 +146,8 @@
       main: {
         title: 'Účet a záloha',
         open: 'Spravovat účet',
-        now: 'Zálohovat teď',
-        last: 'Poslední záloha {when}',
+        now: 'Synchronizovat teď',
+        last: 'Naposledy synchronizováno {when}',
         none: 'Zatím tu není žádná záloha.',
         decide: 'Rozhodnout, co se zálohou',
         overwrite: 'Zálohovat odsud jako novou verzi',
@@ -195,29 +196,30 @@
       },
       back: 'Zpět',
       state: {
-        off: 'Bez účtu', saved: 'Zálohováno', waiting: 'Čeká na odeslání', saving: 'Zálohuji', offline: 'Server spí', error: 'Vyžaduje pozornost',
+        off: 'Bez účtu', saved: 'Synchronizováno', waiting: 'Čeká na odeslání', saving: 'Synchronizuji', offline: 'Server spí', error: 'Vyžaduje pozornost',
         hold: 'Čeká na tebe', empty: 'Není co zálohovat', signedOut: 'Odhlášeno'
       },
       text: {
-        off: 'Záloha v cloudu je vypnutá.',
-        saved: 'Poslední záloha {when}.',
-        savedNoTime: 'Všechno je zálohované.',
+        off: 'Účet není přihlášený, data jsou jen v tomto zařízení.',
+        saved: 'Data jsou uložená na serveru, naposledy {when}.',
+        savedNoTime: 'Všechno je uložené na serveru.',
         waiting: 'Změny se odešlou za chvíli.',
-        saving: 'Zálohuji teď.',
+        saving: 'Synchronizuji teď.',
         offline: 'Server záloh teď spí nebo není dostupný. Tvoje data jsou v bezpečí v tomto zařízení a odešlou se později sama.',
         hold: 'Na serveru je tvoje záloha. Rozhodni, jestli ji sem obnovit. Do té doby se nic nezálohuje a nic nepřepíše.',
         empty: 'Až tu bude první běh, regenerace nebo plán, zazálohují se samy.',
         signedOut: 'Přihlas se znovu, ať se může dál zálohovat. Data v zařízení zůstala.'
       },
       toast: {
-        merged: 'Sloučeno se zálohou z jiného zařízení. {detail}',
+        merged: 'Převzaty změny z tvého jiného zařízení. {detail}',
         runsRemoved: { one: 'Odebrán {n} běh, který je jinde smazaný.', few: 'Odebrány {n} běhy, které jsou jinde smazané.', many: 'Odebráno {n} běhu, který je jinde smazaný.', other: 'Odebráno {n} běhů, které jsou jinde smazané.' },
         notRemoved: 'Odhlášeno, ale přihlášení se z úložiště zařízení nepodařilo smazat. VEYVO ho nepoužije a při dalším spuštění ho zkusí smazat znovu.',
         otherAccount: 'Tahle záloha patří k jinému přihlášení, proto se nic neobnovilo.',
-        saved: 'Zálohováno.',
-        unchanged: 'Všechno už je zálohované.',
+        saved: 'Synchronizováno.',
+        unchanged: 'Všechno už je synchronizované.',
         signedOut: 'Z účtu tě server odhlásil. Přihlas se znovu, ať se může dál zálohovat.',
         hold: 'Záloha čeká na tvoje rozhodnutí.',
+        later: 'Účet se minule nepodařilo vytvořit, server spal. Zkusíš to teď?',
         open: 'Otevřít'
       },
       error: {
@@ -237,6 +239,7 @@
         registration_closed: 'Nové účty teď nejde vytvářet. Zkus to později.',
         server_full: 'Na serveru teď není místo. Data jsou v bezpečí v tomto zařízení.',
         conflict: 'Zálohuje víc zařízení najednou. Zkusí se to znovu.',
+        later: 'Změny z jiného zařízení se převezmou, až zavřeš, co máš otevřené.',
         busy: 'Server záloh má teď napilno. Zkusí se to za chvíli znovu.',
         no_backup: 'Tahle verze zálohy už na serveru není.',
         backup_missing: 'Soubor téhle zálohy server ztratil. Data v tomto zařízení jsou v pořádku. Zkus starší verzi, nebo odsud ulož novou.',
@@ -252,17 +255,16 @@
     },
     en: {
       title: 'Account and backup',
-      eyebrow: 'Optional',
       more: 'Account and backup',
-      moreOff: 'A backup for your next phone',
+      moreOff: 'The same data on phone and computer',
       unsupported: 'This version of VEYVO cannot encrypt a backup, so the account is not available here. You can save a backup to a file.',
       intro: {
-        title: 'Cloud backup',
-        lead: 'If you delete the app or change your phone, you sign in and your data is back.',
-        local: 'Your data stays on this device, and VEYVO keeps working without an account.',
+        title: 'VEYVO account',
+        lead: 'The same data on your phone and computer. And if you delete the app or change your phone, you sign in and it is back.',
+        local: 'Your data is still on this device. VEYVO works offline and without an account too.',
         encrypted: 'Your device encrypts the backup first. The server stores it, but nobody except you can read it.',
-        night: 'The server runs at the author’s home and usually sleeps at night (about 22:30 to 6:20, Prague time). The backup then waits and is sent on its own.',
-        notSync: 'It is a backup, not a live sync between devices.'
+        night: 'The server runs at the author’s home and usually sleeps at night (about 22:30 to 6:20, Prague time). Changes then wait and are sent on their own.',
+        sync: 'Sign in the same way on your phone and computer, and VEYVO keeps the data on both the same, usually within a minute.'
       },
       create: {
         open: 'Create account',
@@ -311,7 +313,7 @@
       consent: {
         adult: 'I am at least 18 and I know the privacy policy.',
         policy: 'Open the privacy policy',
-        health: 'I agree that VEYVO stores an encrypted backup of my data on its server, including health data (heart rate, recovery, pain, illness, health answers). I withdraw this by deleting the account.',
+        health: 'I agree that VEYVO stores my encrypted data on its server, including health data (heart rate, recovery, pain, illness, health answers), and passes it to my signed-in devices. I withdraw this by deleting the account.',
         missing: 'The account needs both of your consents.'
       },
       code: {
@@ -360,8 +362,8 @@
       main: {
         title: 'Account and backup',
         open: 'Manage account',
-        now: 'Back up now',
-        last: 'Last backup {when}',
+        now: 'Sync now',
+        last: 'Last synced {when}',
         none: 'There is no backup yet.',
         decide: 'Decide about the backup',
         overwrite: 'Back up from here as a new version',
@@ -410,29 +412,30 @@
       },
       back: 'Back',
       state: {
-        off: 'No account', saved: 'Backed up', waiting: 'Waiting to be sent', saving: 'Backing up', offline: 'Server asleep', error: 'Needs attention',
+        off: 'No account', saved: 'Synced', waiting: 'Waiting to be sent', saving: 'Syncing', offline: 'Server asleep', error: 'Needs attention',
         hold: 'Waiting for you', empty: 'Nothing to back up', signedOut: 'Signed out'
       },
       text: {
-        off: 'The cloud backup is off.',
-        saved: 'Last backup {when}.',
-        savedNoTime: 'Everything is backed up.',
+        off: 'No account is signed in; your data is only on this device.',
+        saved: 'Your data is stored on the server, last {when}.',
+        savedNoTime: 'Everything is stored on the server.',
         waiting: 'Your changes will be sent in a moment.',
-        saving: 'Backing up now.',
+        saving: 'Syncing now.',
         offline: 'The backup server is asleep or unreachable. Your data is safe on this device and will be sent later on its own.',
         hold: 'Your backup is on the server. Decide whether to restore it here. Until then nothing is backed up and nothing is overwritten.',
         empty: 'Your first run, recovery entry or plan will be backed up on its own.',
         signedOut: 'Sign in again so that backups can go on. The data on this device stayed.'
       },
       toast: {
-        merged: 'Merged with the backup of another device. {detail}',
+        merged: 'Changes from your other device are here. {detail}',
         runsRemoved: { one: '{n} run removed that was deleted elsewhere.', other: '{n} runs removed that were deleted elsewhere.' },
         notRemoved: 'Signed out, but the sign-in could not be deleted from the device storage. VEYVO will not use it and tries to delete it again at the next start.',
         otherAccount: 'This backup belongs to another sign-in, so nothing was restored.',
-        saved: 'Backed up.',
-        unchanged: 'Everything is already backed up.',
+        saved: 'Synced.',
+        unchanged: 'Everything is already synced.',
         signedOut: 'The server signed you out. Sign in again so that backups can go on.',
         hold: 'The backup is waiting for your decision.',
+        later: 'The account could not be created last time, the server was asleep. Try now?',
         open: 'Open'
       },
       error: {
@@ -452,6 +455,7 @@
         registration_closed: 'New accounts cannot be created now. Try again later.',
         server_full: 'There is no room on the server now. Your data is safe on this device.',
         conflict: 'Several devices are backing up at once. It will be tried again.',
+        later: 'Changes from your other device come in once you close what is open.',
         busy: 'The backup server is busy now. It will be tried again in a while.',
         no_backup: 'This version of the backup is no longer on the server.',
         backup_missing: 'The server lost the file of this backup. The data on this device is fine. Try an older version, or save a new one from here.',
@@ -473,11 +477,12 @@
   const SECRET = 'veyvo-account';
   const META_KEY = 'veyvo-account-meta';
   const BASE_KEY = 'veyvo-account-base';
-  const TIMING = Object.freeze({ debounceMs: 60e3, maxWaitMs: 5 * 60e3, startMs: 3000, retryMs: 60e3, retryMaxMs: 30 * 60e3, resumeGapMs: 15e3 });
-  const MERGES = 3;
+  const LATER_KEY = 'veyvo-account-later';      // the guide could not reach the server: the next start reminds once
+  const TIMING = Object.freeze({ debounceMs: 10e3, maxWaitMs: 60e3, lookMs: 60e3, lookMaxMs: 10 * 60e3, startMs: 3000, retryMs: 60e3, retryMaxMs: 30 * 60e3, resumeGapMs: 15e3 });
+  const MERGES = 3, ECHOES = 3;
   const CHAIN = 2000, BEFORE = 8, PENDING = 3;
   // tried again on its own; every other code waits for the runner or a change
-  const TRANSIENT = Object.freeze(['offline', 'busy', 'server', 'too_many', 'server_full', 'conflict', 'safety_failed']);
+  const TRANSIENT = Object.freeze(['offline', 'busy', 'server', 'too_many', 'server_full', 'conflict', 'safety_failed', 'later']);
   // the server holds something this app must not overwrite: only the runner or a new app version goes on
   const BLOCKED = Object.freeze(['newer', 'damaged', 'rolled_back', 'backup_missing']);
 
@@ -526,13 +531,19 @@
     return JSON.stringify(doc);
   }
 
+  /** Two digests of the same content, whatever the order of their entries. */
+  function sameDigest(a, b) {
+    const sorted = x => (x && typeof x === 'object' && !Array.isArray(x) ? Object.keys(x).sort().reduce((o, k) => { o[k] = sorted(x[k]); return o; }, {}) : x);
+    return !!a && !!b && JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
+  }
+
   const coded = (code, extra) => Object.assign(new Error(code), { code }, extra);
 
   /**
    * createEngine(deps): client (VeyvoAccount.create), secrets { get, set, remove }, storage { get, set }, state(),
    * exportText(version) -> backup text, deletedPain(base, digest, gone), version(), parse(text), merge(parsed, base) -> Promise<{ ok, changed?, error? }> (base: a
    * VeyvoStore.mergeDigest or null), mergeDigest(text), digest(text) -> hex, newId() -> hex, now(), later(fn, ms),
-   * cancel(id), random(), event(type) for 'change' | 'signed_out' | 'hold' | 'not_removed'. merge may answer 'ask': the
+   * cancel(id), random(), mayLook() (optional: may it look for other devices' changes now), event(type) for 'change' | 'signed_out' | 'hold' | 'not_removed'. merge may answer 'ask': the
    * runner decides (hold 'new').
    *
    * Every backup carries a random id and the ids of the backups it was made from, inside the encrypted content. They
@@ -542,8 +553,8 @@
   function createEngine(d) {
     let session = null, ready = false, stored = true, generation = 0, epoch = 0;
     let meta = freshMeta();
-    let running = null, again = false, changed = false;
-    let timer = null, timerAt = 0, firstChange = 0, failures = 0, lastTry = 0;
+    let running = null, looking = false, quiet = false, again = false, changed = false;      // looking: the running one only looks; quiet: and nobody waits for it
+    let timer = null, timerAt = 0, firstChange = 0, failures = 0, lastTry = 0, lookFails = 0, lastLook = 0, echoes = 0;      // echoes: uploads after a look although nothing was changed here
     let held = new Set(), noting = Promise.resolve();      // fingerprints of the data while a decision is open
 
     const supported = !!(d.client && d.client.supported);
@@ -592,8 +603,8 @@
       const st = { supported, ready, signedIn: !!session, email: session ? session.email : null, stored, hold: meta.hold, error: meta.error, at: meta.at, revision: meta.revision, dirty: meta.dirty, nextTry: timerAt || null };
       st.state = !session ? (meta.error === 'signed_out' ? 'signedOut' : 'off')
         : meta.hold ? 'hold'
-        : running ? 'saving'
-        : meta.error ? (meta.error === 'offline' ? 'offline' : meta.error === 'busy' ? 'waiting' : 'error')
+        : running && !quiet ? 'saving'
+        : meta.error ? (meta.error === 'offline' ? 'offline' : meta.error === 'busy' || meta.error === 'later' ? 'waiting' : 'error')
         : meta.dirty ? 'waiting'
         : meta.revision === 0 ? (isEmptyState(d.state()) ? 'empty' : 'waiting') : 'saved';
       return st;
@@ -712,8 +723,20 @@
       } catch (e) { /* the next start or return to the app asks again */ }
     }
 
+    const mayLook = () => !!d.mayLook && !!d.mayLook();
+    /** Looks for changes of the other devices again and again; less often while the server sleeps. */
+    function watch() {
+      d.later(() => {
+        // two devices that answer each other again and again (another version) must not do it every minute
+        const gap = Math.min(TIMING.lookMaxMs, TIMING.lookMs * Math.pow(2, echoes > ECHOES ? 10 : lookFails)), since = d.now() - lastLook;
+        if ((since < 0 || since >= gap) && session && !meta.hold && !running && timer === null && !failures && BLOCKED.indexOf(meta.error) < 0 && mayLook()) sync({ reason: 'look', look: true });
+        watch();
+      }, TIMING.lookMs);
+    }
+
     async function start() {
       if (!supported) { ready = true; emit(); return; }
+      if (d.mayLook) watch();
       const saved = readMeta(d.storage.get(META_KEY));
       let text = null;
       try { text = await d.secrets.get(SECRET); } catch (e) { text = null; }
@@ -751,6 +774,7 @@
         return;
       }
       if (!session) return;
+      if (reason !== 'account-merge') echoes = 0;
       if (meta.before.length && reason === 'undo') patch({ undone: true });
       changed = true;
       if (!meta.dirty) patch({ dirty: true });
@@ -760,35 +784,49 @@
       schedule(Math.max(0, Math.min(TIMING.debounceMs, firstChange + TIMING.maxWaitMs - now)), 'change');
     }
     /** The app goes to the background or closes. */
-    function hide() { if (session && !meta.hold && !failures && BLOCKED.indexOf(meta.error) < 0 && !running) sync({ reason: 'hide' }); }
+    function hide() { if (session && !meta.hold && !failures && BLOCKED.indexOf(meta.error) < 0 && (!running || looking)) sync({ reason: 'hide' }); }
     /** The app is back, or the phone is online again. */
     function resume() {
       if (!session) return;
       if (meta.hold === 'new') { checkNewHold(); return; }
-      if (meta.hold || running || !(meta.dirty || meta.error) || (meta.error && TRANSIENT.indexOf(meta.error) < 0)) return;
+      if (meta.hold || running || !(meta.dirty || meta.error || mayLook()) || (meta.error && TRANSIENT.indexOf(meta.error) < 0)) return;
       if ((meta.error === 'too_many' || meta.error === 'busy') && timer !== null) return;
       // a clock that went back does not count as "just tried"
       const since = d.now() - lastTry;
       if (since >= 0 && since < TIMING.resumeGapMs) return;
       if (failures || meta.error) sync({ reason: 'resume' });
+      else if (!meta.dirty) sync({ reason: 'resume', look: true });
       else if (timer === null) schedule(TIMING.startMs, 'resume');
     }
 
     /** sync({ reason, manual }) -> Promise<{ ok, code?, unchanged? }>: one at a time, never rejects. */
     function sync(options) {
-      const o = options || {};
+      const o = Object.assign({}, options);
       if (!session) return Promise.resolve({ ok: false, code: 'signed_out' });
       if (meta.hold) return Promise.resolve({ ok: false, code: 'undecided' });
-      if (running) { again = true; return running; }
+      // a look in between is waited for: the answer to "sync now" or to a change is not "nothing new elsewhere"
+      if (running) {
+        if (looking && !o.look) { if (quiet) { quiet = false; emit(); } return running.then(() => sync(o)); }
+        again = true;
+        return running;
+      }
       stopTimer();
       firstChange = 0;
       const gen = generation;
+      if (o.reason === 'start' && mayLook()) o.look = true;
+      looking = !!o.look;
+      if (looking) lastLook = d.now();
+      quiet = looking && !meta.dirty && !meta.error;
       running = attempt(o, gen).catch(e => ({ ok: false, code: (e && e.code) || 'server' })).then(r => {
         running = null;
+        looking = false;
+        quiet = false;
+        if (r.ok) lookFails = 0; else if (o.look && r.code !== 'later') lookFails += 1;
         const more = again || changed;
         again = false;
         if (gen === generation && session && !meta.hold) {
           if (r.ok && more) schedule(TIMING.debounceMs, 'change');
+          else if (!r.ok && r.quiet) { if (changed) schedule(TIMING.debounceMs, 'change'); }
           else if (!r.ok && TRANSIENT.indexOf(r.code) >= 0) {
             failures += 1;
             const wait = Math.min(TIMING.retryMaxMs, TIMING.retryMs * Math.pow(2, failures - 1)) * (0.8 + 0.2 * d.random());
@@ -806,17 +844,32 @@
     async function attempt(o, gen) {
       const s = session, era = epoch, stale = () => gen !== generation || era !== epoch;
       const stop = { ok: false, code: 'stale' };
+      let nothing = false;            // nothing of this device is waiting to be sent
       lastTry = d.now();
       try {
-        if (isEmptyState(d.state())) { if (!holdIfEmpty()) patch({ dirty: false, error: null }); failures = 0; return { ok: true, empty: true }; }
         changed = false;
+        if (isEmptyState(d.state())) {
+          if (!holdIfEmpty()) {
+            nothing = true;
+            // the first data of a new account came from another device: the runner is asked, as after a sign-in
+            if (o.look) {
+              const first = await d.client.account(s);
+              if (stale()) return stop;
+              if (first.revision > 0) { see(first.revision); holdAgain(); return { ok: false, code: 'undecided' }; }
+            }
+            patch({ dirty: changed, error: null });
+          }
+          failures = 0;
+          return { ok: true, empty: true };
+        }
         const version = await d.version();
         let text = d.exportText(version), hash = await d.digest(fingerprint(text));
         if (stale()) return stop;
         if (meta.undone) patch({ undone: false });
         const done = more => { failures = 0; patch({ dirty: changed, error: null }); return Object.assign({ ok: true }, more); };
         // the content of the last backup; while an upload has no answer, nobody knows what the server holds
-        if (hash === meta.hash && !meta.pending.length && !o.manual) return done({ unchanged: true });
+        nothing = hash === meta.hash && !meta.pending.length;
+        if (nothing && !o.manual && !o.look) return done({ unchanged: true });
 
         const server = await d.client.account(s);
         if (stale()) return stop;
@@ -832,7 +885,7 @@
         for (let merges = 0; ;) {
           if (merge) {
             if (++merges > MERGES) throw coded('conflict');
-            await takeOver(s, stale);
+            await takeOver(s, stale, o);
             if (stale()) return stop;
             if (holdIfEmpty()) return { ok: true, empty: true };
             changed = false;
@@ -840,8 +893,15 @@
             hash = await d.digest(fingerprint(text));
             if (stale()) return stop;
             // nothing of this device is missing on the server
-            if (hash === meta.hash) { patch({ at: new Date(d.now()).toISOString() }); return done({ merged: true }); }
+            if (hash === meta.hash) {
+              const row = rowOf(server, meta.revision);
+              patch(Object.assign({ at: new Date(d.now()).toISOString() }, row && Number.isFinite(row.createdAt) ? { mark: { at: row.createdAt, bytes: row.bytes } } : null));
+              return done({ merged: true });
+            }
             merge = false;
+            // the same content written differently (order, old extras) is no answer to the other device
+            if (nothing && sameDigest(d.mergeDigest(text), readBase().digest)) { patch({ hash }); return done({ merged: true }); }
+            if (o.look && nothing) echoes += 1;
           }
           const base = readBase(), id = d.newId(), digest = d.mergeDigest(text);
           const chain = chainOf([meta.id].concat(base.chain)), gone = d.deletedPain(base.id === meta.id ? base.digest : null, digest, base.gone);
@@ -866,7 +926,9 @@
         if (stale()) return stop;
         if (code === 'signed_out') { await lostSession(); return { ok: false, code }; }
         if (code === 'undecided') return { ok: false, code };
-        patch({ dirty: true, error: I18n.has('account.error.' + code) ? code : 'server' });
+        // a look that got no answer: nothing of this device waits, the next look asks again
+        if (o.look && nothing && TRANSIENT.indexOf(code) >= 0) { if (meta.dirty && !changed) patch({ dirty: false }); return { ok: false, code, quiet: true }; }
+        patch({ dirty: code !== 'later' || !nothing || changed, error: I18n.has('account.error.' + code) ? code : 'server' });
         return { ok: false, code: I18n.has('account.error.' + code) ? code : 'server', retryAfter: e && e.retryAfter };
       }
     }
@@ -896,7 +958,7 @@
     /** Two histories that are one from now on: the ids of both. */
     function both(parents) { return chainOf(parents.slice(0, CHAIN * 3 / 4).concat([meta.id], readBase().chain)); }
     /** Somebody else wrote: the newest backup is merged into this device, and is what both know from now on. */
-    async function takeOver(s, stale) {
+    async function takeOver(s, stale, o) {
       const fail = code => { throw coded(code); };
       let b;
       try { b = await d.client.download(s, undefined, { minRevision: meta.seen }); } catch (e) { throw e && e.code === 'no_backup' ? coded('backup_missing') : e; }
@@ -935,9 +997,10 @@
       }
       const before = await contentNow();
       if (stale()) fail('stale');
-      const m = await d.merge(parsed, digest, theirs.gone);
+      const m = await d.merge(parsed, digest, theirs.gone, { stale, look: !!o.look, manual: !!o.manual });
+      if (stale()) fail('stale');
       if (!m.ok && m.error === 'ask') ask();
-      if (!m.ok) fail(m.error === 'safety_failed' ? 'safety_failed' : m.error === 'conflict' ? 'conflict' : 'merge_failed');
+      if (!m.ok) fail(['safety_failed', 'conflict', 'later'].indexOf(m.error) >= 0 ? m.error : 'merge_failed');
       if (stale()) fail('stale');
       // an Undo of this merge asks again; the Undo of an earlier one is not offered any more
       know(theirs, m.changed ? { before: [before] } : {});
@@ -1055,7 +1118,10 @@
     } catch (err) { return false; }
   }
   /** Another device's backup into this one: nothing new changes nothing, else a safety copy first and one Undo. */
-  async function mergeRemote(parsed, base, gone) {
+  async function mergeRemote(parsed, base, gone, options) {
+    const o = options || {}, stale = o.stale || (() => false);
+    // what the runner is typing must not be based on data that changed under it
+    const occupied = () => (o.manual ? app.dialogs.isBusy() : app.dialogs.isOpen());
     const nutritionRaw = () => app.storage.get(Store.NUTRITION_KEY);
     const merge = () => safeMerge({ state: app.state(), nutrition: nutritionRaw() }, parsed, base, { today: app.today(), valid: validState, gone });
     const keepsNutrition = r => JSON.stringify(r.nutrition) === JSON.stringify(Store.parseNutrition(nutritionRaw()));
@@ -1065,9 +1131,12 @@
     if (same(r)) return { ok: true };
     if (looksLikeLoss(r.stats, app.state().runHistory.length, app.state().recoveryLogs.length)) return { ok: false, error: 'ask' };
     // an Undo that is still offered must not take the merge back with it, nor be replaced by its toast
-    if (!(await app.undoIdle(20000))) return { ok: false, error: 'conflict' };
+    if (!(await app.undoIdle(o.look ? 0 : 20000)) || occupied()) return { ok: false, error: 'later' };
+    if (stale()) return { ok: false, error: 'stale' };
     const copy = await S().safetySnapshot(app.state(), nutritionRaw(), 'merge');
     if (copy.supported && !copy.ok) return { ok: false, error: 'safety_failed' };
+    if (stale()) return { ok: false, error: 'stale' };
+    if (occupied()) return { ok: false, error: 'later' };
     r = merge();
     if (!r.ok) return { ok: false, error: 'merge_failed' };
     if (same(r)) return { ok: true };
@@ -1099,21 +1168,35 @@
       parse: text => Store.parseBackup(text), merge: mergeRemote, mergeDigest: text => { const x = Store.parseBackup(text); return x.ok ? Store.mergeDigest(x.state, x.nutrition) : null; },
       deletedPain: Store.deletedPain, isDigest: Store.isMergeDigest,
       newId: () => Array.from(root.crypto.getRandomValues(new Uint8Array(8)), b => b.toString(16).padStart(2, '0')).join(''), digest, now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: id => clearTimeout(id),
-      random: Math.random, event: onEvent
+      random: Math.random, mayLook: () => !root.document.hidden && root.navigator.onLine !== false && !app.dialogs.isOpen(), event: onEvent
     });
   }
   const engine = makeEngine();
 
   app.on('ready', () => {
-    engine.start();
+    engine.start().then(remindLater);
     if (!engine.supported) return;
     const doc = root.document;
+    // the last dialog closed: what waited for it comes in now
+    app.on('dialog', ev => {
+      if (!ev || ev.count !== 0) return;
+      if (engine.status().error === 'later') engine.sync({ reason: 'resume', look: true }); else engine.resume();
+    });
     app.on('state', ev => engine.touch((ev && ev.reason) || 'change'));
     doc.addEventListener('visibilitychange', () => { if (doc.hidden) engine.hide(); else engine.resume(); });
     root.addEventListener('pagehide', () => engine.hide());
     root.addEventListener('focus', () => engine.resume());
     root.addEventListener('online', () => engine.resume());
   });
+
+  function remindLater() {
+    if (app.storage.get(LATER_KEY) !== '1') return;
+    if (engine.status().signedIn || !engine.supported) { app.storage.set(LATER_KEY, ''); return; }
+    // the guide comes first; it offers the account itself
+    if (!app.state().profile.onboarded) return;
+    app.storage.set(LATER_KEY, '');
+    app.toast(t('toast.later'), { kind: 'info', duration: 10000, action: { label: t('create.open'), run: () => app.dialogs.open('account', { mode: 'create' }) } });
+  }
 
   async function backupNow() {
     const r = await engine.sync({ manual: true, reason: 'manual' });
@@ -1194,7 +1277,7 @@
     v.handle.setTitle(t(v.mode + '.title'));
     const eyebrow = v.handle.head.querySelector('.eyebrow');
     if (eyebrow) {
-      eyebrow.textContent = v.mode === 'code' ? t('code.eyebrow') : v.mode === 'intro' || v.mode === 'create' ? t('eyebrow') : t('title');
+      eyebrow.textContent = v.mode === 'code' ? t('code.eyebrow') : t('title');
       eyebrow.hidden = v.mode === 'main';
     }
     dom.mount(v.root, h('div', { class: ['acc-page', 'acc-p-' + v.mode] }, page()));
@@ -1265,6 +1348,7 @@
       if (view !== v) return;
       v.busy = false;
       if (err && err.code === 'signed_out' && !engine.status().signedIn && ['password', 'newCode', 'remove', 'main'].indexOf(v.mode) >= 0) { show('signIn'); view.error = errorText(err); render(); return; }
+      if (err && err.code === 'offline' && v.from === 'onboarding' && v.mode === 'create') app.storage.set(LATER_KEY, '1');
       v.error = errorText(err);
       const f = FIELD_OF[err && err.code];
       v.field = f && v.root.querySelector('[data-key="acc-' + f + '"]') ? f : null;
@@ -1282,7 +1366,7 @@
     if (!engine.supported) return [h('p.acc-lead', t('unsupported'))];
     return [
       h('p.acc-lead', t('intro.lead')),
-      h('div.acc-points', note('check', t('intro.local')), note('lock', t('intro.encrypted')), note('moon', t('intro.night')), note('info', t('intro.notSync'))),
+      h('div.acc-points', note('check', t('intro.local')), note('lock', t('intro.encrypted')), note('refresh', t('intro.sync')), note('moon', t('intro.night'))),
       h('div.acc-actions',
         button('btn-primary', t('create.open'), { key: 'acc-to-create', onClick: () => show('create') }),
         button('btn-secondary', t('signIn.open'), { key: 'acc-to-signin', onClick: () => show('signIn') }))
@@ -1325,7 +1409,9 @@
       h('div.acc-links', link(t('signIn.forgot'), 'acc-to-recover', () => show('recover')), link(t('signIn.toCreate'), 'acc-to-create', () => show('create')))
     ]);
   }
-  function afterSignIn() { show(engine.status().hold ? 'restore' : 'main'); }
+  /** The end of a sign-in: the account page, or back to the guide that opened this dialog. */
+  function done() { if (view.from === 'onboarding') view.handle.close(); else show('main'); }
+  function afterSignIn() { if (engine.status().hold) show('restore'); else done(); }
 
   function recover() {
     const d = view.draft;
@@ -1373,7 +1459,10 @@
   const lastFour = text => String(text || '').toUpperCase().replace(/[\s-]/g, '').replace(/O/g, '0').replace(/[IL]/g, '1');
   function confirmCode() {
     if (lastFour(view.draft.word) !== String(view.code).slice(-4)) return fail('word', t('code.wrong'));
-    show(view.codeNext || 'main');
+    const next = view.codeNext;
+    view.leaving = true;
+    if (next === 'restore') show('restore'); else done();
+    if (view) view.leaving = false;
   }
   async function copyCode() {
     try { await root.navigator.clipboard.writeText(view.code); app.toast(t('code.copied'), { kind: 'success' }); } catch (e) { app.toast(t('code.copyFailed'), { kind: 'error' }); }
@@ -1468,7 +1557,7 @@
     if (view !== v) return;
     v.busy = false;
     if (!r.ok) { render(); return; }
-    if (v.from === 'onboarding') v.handle.close(); else show('main');
+    done();
   }
   /** The import preview of Settings (merge / replace); its choice is the decision about the backup. */
   function openPreview(b, o) {
@@ -1488,7 +1577,7 @@
       try { revision = (await engine.account()).revision; } catch (err) { v.error = errorText(err); if (view === v) { v.backupError = err; render(); } return; }
     }
     await engine.decide('keep', revision, undefined, { backup: v.backup || undefined, reset: !!(v.backupError && v.backupError.code === 'rolled_back') });
-    if (view === v) show('main');
+    if (view === v) done();
   }
 
   // ---------------------------------------------------------------- signed in
@@ -1645,7 +1734,7 @@
     if (view && view.handle && view.handle.isOpen()) { if (view.mode !== 'code' && !view.busy) show(firstMode(p.mode)); return view.handle; }
     const v = view = { handle: null, root: h('div.acc'), mode: 'intro', from: p.from || null, draft: {}, error: null, field: null, busy: false, reveal: {}, code: null, codeNext: null, account: null, accountError: null, backup: null, backupError: null, after: null, leaving: false, asking: false };
     v.handle = app.dialogs.create({
-      title: t('title'), eyebrow: t('eyebrow'), kind: 'modal', size: 'md', className: 'acc-dlg dlg-full', body: v.root, initialFocus: '.dlg-panel', isBusy: busyInput,
+      title: t('title'), eyebrow: t('title'), kind: 'modal', size: 'md', className: 'acc-dlg dlg-full', body: v.root, initialFocus: '.dlg-panel', isBusy: busyInput,
       beforeClose() {
         if (v.mode !== 'code' || v.leaving) return true;
         // the code is shown once: closing needs a clear yes

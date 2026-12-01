@@ -208,12 +208,12 @@ Apple requires this status for new apps in Health & Fitness distributed in the E
 
 <!-- field: app-review-notes | max: 4000 | unit: bytes -->
 ```text
-VEYVO is a local-first running journal and training planner. No sign-in is needed: every feature works offline and data is stored on the device. An optional account only adds an encrypted backup (7). There are no ads, no in-app purchases, no analytics and no tracking.
+VEYVO is a local-first running journal and training planner. No sign-in is needed: every feature works offline and data is stored on the device. An optional account only adds an encrypted backup and sync (7). There are no ads, no in-app purchases, no analytics and no tracking.
 
 Language: the app starts in Czech. To review in English, tap "Více" (More, bottom right), then "Jazyk" (Language) and choose English.
 
 How to try it (about 3 minutes):
-1. On first launch, the welcome guide asks for an optional name, a goal (for example 5 km), an optional race date and the days you can run. It also shows the health notice: VEYVO is not a medical device.
+1. On first launch, tap "Continue without an account". The guide asks for an optional name, a goal (for example 5 km), an optional race date and the days you can run, and shows the health notice.
    Plan setup follows (or open Plan > Create a plan): a few questions about current running, and, before any all-out session, seven yes/no health questions (such as heart condition or chest pain). Any "yes" means the plan has no all-out test and the app suggests talking to a doctor. This is general pre-exercise screening for a fitness plan, not a diagnosis. The answers are stored on the device and leave it only inside the encrypted backup of the optional account. The plan is calculated on the device; time estimates are shown as ranges.
 2. To skip setup, close it. Tap "+ Log" (tab bar) and log a run, for example 5 km in 25:00 with effort 6. The result view shows the pace, any personal best and the next suggested run.
 3. Overview, Plan and Progress now show the next run, the week, pace and volume charts and records, all computed on the device from the runs you log.

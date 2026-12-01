@@ -13,7 +13,7 @@ const A = require('../src/core/account.js');
 // node:sqlite needs Node 22.13+; CI and the server have it
 const { openStore, keepRevisions } = require('../server/store.js');
 const { copyStore, KEEP_DAYS } = require('../server/copy.js');
-const { createApp, normalizeEmail, network, LIMITS } = require('../server/app.js');
+const { createApp, normalizeEmail, network, LIMITS, RATES } = require('../server/app.js');
 
 const PASS = 'modrá tramvaj 42', EMAIL = 'runner@example.com';
 
@@ -256,10 +256,11 @@ test('account: limits: guessing is stopped, but nobody is locked out of their ow
   // invalid registrations use up nothing
   const send = body => x.http({ url: x.base + '/v1/register', method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   for (let i = 0; i < 250; i++) { x.ip.value = '198.18.' + (i >> 4) + '.1'; assert.equal((await send({ email: 'x' + i + '@example.com', adult: true, privacyVersion: A.PRIVACY_VERSION })).status, 400); }
-  for (let i = 0; i < 5; i++) { x.ip.value = '2001:db8:1:2::' + i; await reg(x, { email: 'm' + i + '@example.com' }); }
+  const regs = RATES.register[0];
+  for (let i = 0; i < regs; i++) { x.ip.value = '2001:db8:1:2::' + i; await reg(x, { email: 'm' + i + '@example.com' }); }
   x.ip.value = '2001:db8:1:2:aaaa::1';
-  await assert.rejects(reg(x, { email: 'm6@example.com' }), code('too_many'), 'one /64 is one household');
-  for (let i = 0; i < 15; i++) { x.ip.value = '2001:db8:1:' + (100 + i) + '::1'; await reg(x, { email: 'n' + i + '@example.com' }); }
+  await assert.rejects(reg(x, { email: 'mx@example.com' }), code('too_many'), 'one /64 is one household');
+  for (let i = 0; i < 3 * regs; i++) { x.ip.value = '2001:db8:1:' + (100 + i) + '::1'; await reg(x, { email: 'n' + i + '@example.com' }); }
   x.ip.value = '2001:db8:1:999::1';
   await assert.rejects(reg(x, { email: 'n99@example.com' }), code('too_many'), 'one /48 gets four times as much');
   assert.deepEqual([network('::ffff:1.2.3.4'), network('2001:DB8::1'), network('2001:db8:0:0:5::1'), network('1.2.3.4')], ['1.2.3.4', '2001:db8:0:0', '2001:db8:0:0', '1.2.3.4']);
@@ -330,7 +331,7 @@ test('account: transfers are few, slow bodies end, other runners are served', as
   assert.deepEqual(await x.c.upload(r.session, '"x"', { baseRevision: 0 }), { revision: 1 });
   for (const s of slow.concat([up])) s.destroy();
   // the download limit counts too
-  for (let i = 0; i < 58; i++) await x.c.download(r.session);
+  for (let i = 0; i < RATES.backup[0] - 2; i++) await x.c.download(r.session);
   await assert.rejects(x.c.download(r.session), code('too_many'));
 });
 

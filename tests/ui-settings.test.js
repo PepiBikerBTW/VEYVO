@@ -506,5 +506,5 @@ test('onboarding hands over to planSetup only when it exists and there is no pla
   assert.equal(typeof O.planWanted, 'function');
   // in Node the runtime state is the default (no plan): wanted exactly when the dialog is registered
   assert.equal(O.planWanted(), UI.app.dialogs.has('planSetup'));
-  assert.deepEqual(O.STEPS, ['goal', 'days', 'start'], 'the plan questions live in planSetup (spec §3.1)');
+  assert.deepEqual(O.STEPS, ['account', 'goal', 'days', 'start'], 'the plan questions live in planSetup (spec §3.1)');
 });

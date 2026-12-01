@@ -89,7 +89,8 @@ run('VEYVO UI: plan review scenarios (beginner, refusals, health, test, moves, r
   // ------------------------------------------------------------ 11. a race too soon or too far is no dead end
   await t.seed({}, 'home');
   await dayTo('2026-11-27', 'home');
-  await t.exec(`await T.wait(() => T.$('dialog[open] [data-key="onb-race-date"]'), 3000, 'onboarding');`);
+  await t.exec(`await T.wait(() => T.$('dialog[open] [data-key="onb-acc-create"]'), 3000, 'onboarding'); T.click('dialog[open] [data-key="onb-next"]');
+    await T.wait(() => T.$('dialog[open] [data-key="onb-race-date"]'), 3000, 'goal step');`);
   t.equal(await t.js("T.need('dialog[open] [data-key=\"onb-target\"]').value"), '', 'onboarding: no prefilled 20:00');
   await t.exec(`T.input('dialog[open] [data-key="onb-target"]', '24:00'); T.click('dialog[open] [data-key="onb-dist:10"]'); await T.sleep(60);`);
   t.equal(await t.js("T.need('dialog[open] [data-key=\"onb-target\"]').value"), '', 'a changed distance clears the target time');

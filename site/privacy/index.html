@@ -93,7 +93,7 @@
     <h2 id="cs-propojeni">3. Volitelná propojení</h2>
     <p>Všechna propojení jsou ve výchozím stavu vypnutá. Data posílají přímo z&nbsp;tvého zařízení do služby, kterou zvolíš, a&nbsp;to jen když propojení zapneš. Přes vývojáře jde jediné z&nbsp;nich: účet se zálohou v&nbsp;cloudu, a&nbsp;to zašifrovaně. Pro data v&nbsp;těchto službách platí jejich vlastní zásady ochrany osobních údajů.</p>
     <h3 id="cs-ucet">Účet a&nbsp;záloha v&nbsp;cloudu (nepovinné)</h3>
-    <p>Účet si můžeš založit, aby tvoje data přežila smazání aplikace nebo výměnu telefonu. Bez něj VEYVO funguje stejně. Účet je pro dospělé (18+). Jeho správcem je vývojář a&nbsp;server běží u&nbsp;něj doma v&nbsp;České republice; v&nbsp;noci bývá vypnutý.</p>
+    <p>Účet si můžeš založit, aby tvoje data přežila smazání aplikace nebo výměnu telefonu a&nbsp;aby je VEYVO samo srovnávalo mezi tvými přihlášenými zařízeními (třeba telefonem a&nbsp;počítačem). Bez něj VEYVO funguje také, jen v&nbsp;jednom zařízení. Účet je pro dospělé (18+). Jeho správcem je vývojář a&nbsp;server běží u&nbsp;něj doma v&nbsp;České republice; v&nbsp;noci bývá vypnutý.</p>
     <p><strong>Šifrování.</strong> Zálohu zašifruje tvoje zařízení dřív, než ji odešle (AES-256). Klíč k&nbsp;ní mají jen tvoje zařízení a&nbsp;otevře ho tvoje heslo nebo obnovovací kód; heslo ani kód se na server neposílají. Vývojář, server ani Cloudflare (viz níže) proto zálohu přečíst neumí. Když ztratíš heslo i&nbsp;kód, neumí ji nikdo obnovit. Záloha obsahuje totéž co záloha do souboru: běhy (i&nbsp;načtené ze Zdraví nebo ze Stravy), regeneraci, zdravotní odpovědi, plán, odhady, profil a&nbsp;nastavení Před během.</p>
     <p><strong>Co server ukládá:</strong></p>
     <ul>
@@ -218,7 +218,7 @@
     <h2 id="en-connections">3. Optional connections</h2>
     <p>Every connection is off by default. Data goes straight from your device to the service you choose, and only after you turn the connection on. One of them passes through the developer: the account with the cloud backup, and only encrypted. Data in those services is covered by their own privacy policies.</p>
     <h3 id="en-account">Account and cloud backup (optional)</h3>
-    <p>You can create an account so that your data survives deleting the app or changing your phone. VEYVO works the same without it. The account is for adults (18+). The developer is its controller, and the server runs at the developer's home in the Czech Republic; it is usually switched off at night.</p>
+    <p>You can create an account so that your data survives deleting the app or changing your phone, and so that VEYVO keeps it the same on your signed-in devices (such as your phone and computer). VEYVO works without it too, on one device only. The account is for adults (18+). The developer is its controller, and the server runs at the developer's home in the Czech Republic; it is usually switched off at night.</p>
     <p><strong>Encryption.</strong> Your device encrypts the backup before sending it (AES-256). Only your devices have its key, and your password or your recovery code opens it; neither the password nor the code is sent to the server. So the developer, the server and Cloudflare (see below) cannot read the backup. If you lose both the password and the code, nobody can restore it. The backup holds the same as a backup file: runs (also those imported from Apple Health or Strava), recovery, health answers, plan, estimates, profile and your Before the run settings.</p>
     <p><strong>What the server stores:</strong></p>
     <ul>

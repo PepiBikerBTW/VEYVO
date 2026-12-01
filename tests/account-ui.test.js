@@ -86,9 +86,10 @@ function phone(server, state) {
     },
     storage: { get: k => (p.storage.has(k) ? p.storage.get(k) : null), set: (k, v) => p.storage.set(k, v) },
     state: () => p.state, version: async () => '0.7.0',
-    exportText: v => Store.exportBackup(p.state, p.nutrition, { appVersion: v, exportedAt: new Date(p.time) }),
+    exportText: v => Store.exportBackup(p.state, p.nutrition, { appVersion: v, exportedAt: new Date(p.time), legacy: p.extra ? JSON.stringify({ chatHistory: [p.extra] }) : undefined }),
     parse: text => Store.parseBackup(text),
-    merge: async (parsed, base, gone) => {
+    merge: async (parsed, base, gone, o) => {
+      if (p.onMerge) { p.onMerge(o); if (o.stale()) return { ok: false, error: 'stale' }; }
       if (p.mergeError) return { ok: false, error: p.mergeError };
       p.bases.push(base);
       const r = U.safeMerge({ state: p.state, nutrition: p.nutrition }, parsed, base, { today: '2026-12-01', gone });
@@ -106,6 +107,7 @@ function phone(server, state) {
     cancel: x => { p.timers = p.timers.filter(y => y !== x); },
     event: type => p.events.push(type)
   };
+  if (state && state.look) { delete state.look; p.open = true; deps.mayLook = () => p.open; }
   p.boot = async () => { p.timers = []; p.engine = U.createEngine(deps); await p.engine.start(); await settle(); };
   p.change = fn => { p.state = fn(JSON.parse(JSON.stringify(p.state))); p.engine.touch('edit'); };
   /** The Undo of a restore or a merge, as the toast does it: the engine hears of it first. */
@@ -145,7 +147,7 @@ test('the account server has one address: VeyvoAccount.SERVER is the host of the
   assert.deepEqual(named, ['core/account.js', 'platform.js']);
 });
 
-test('a new account backs up at once, then one minute after the last change, and only when something changed', async () => {
+test('a new account backs up at once, then ten seconds after the last change, and only when something changed', async () => {
   const s = fakeServer(), p = phone(s, stateWith(run(1, '2026-11-24', 5)));
   await p.boot();
   assert.deepEqual([p.engine.status().state, p.engine.status().signedIn], ['off', false]);
@@ -155,7 +157,7 @@ test('a new account backs up at once, then one minute after the last change, and
   assert.deepEqual([s.revision, p.uploads(), p.engine.status().state, p.engine.status().email], [1, 1, 'saved', EMAIL]);
   p.add(run(2, '2026-11-26', 6));
   assert.equal(p.engine.status().state, 'waiting');
-  await p.pass(59e3);
+  await p.pass(9e3);
   assert.equal(p.uploads(), 1, 'not yet');
   await p.pass(2e3);
   assert.deepEqual([p.uploads(), s.revision, p.engine.status().state], [2, 2, 'saved']);
@@ -165,8 +167,8 @@ test('a new account backs up at once, then one minute after the last change, and
   await p.pass(10 * 60e3);
   assert.equal(p.uploads(), 2);
   assert.equal(p.engine.status().state, 'saved');
-  // many changes in a row: at most five minutes later
-  for (let i = 0; i < 8; i++) { p.add(run(10 + i, '2026-11-' + (10 + i), 3)); await p.pass(45e3); }
+  // many changes in a row: at most a minute later
+  for (let i = 0; i < 8; i++) { p.add(run(10 + i, '2026-11-' + (10 + i), 3)); await p.pass(8e3); }
   assert.equal(p.uploads(), 3);
   // leaving the app sends what is waiting; nutrition has no state event and is found here too
   p.nutrition = JSON.stringify({ note: 'banán' });
@@ -202,7 +204,7 @@ test('the server sleeps: the backup waits, is retried more and more rarely and o
   await register(p); await settle();
   s.fail = err('offline');
   p.add(run(2, '2026-11-25', 5));
-  await p.pass(60e3);
+  await p.pass(10e3);
   assert.deepEqual([p.engine.status().state, p.engine.status().error, p.engine.status().dirty], ['offline', 'offline', true]);
   const at = [];
   for (let i = 0; i < 8; i++) { const next = p.engine.status().nextTry; at.push((next - p.time) / 60e3); await p.pass(next - p.time); }
@@ -924,4 +926,164 @@ test('texts: complete, every error code of the client has one, the sleeping serv
   for (const ns of ['account', 'settings']) for (const k of I18n.keys(ns)) for (const l of ['cs', 'en']) assert.doesNotMatch(I18n.t(k, {}, l), /nemá (žádný )?cloud|has no (account|cloud)/, k);
   assert.ok(UI.app.dialogs.has('account'));
   assert.deepEqual(Object.keys(U.MESSAGES.cs).sort(), Object.keys(U.MESSAGES.en).sort());
+});
+
+// ---------------------------------------------------------------- sync between devices (0.8)
+const looking = (...runs) => Object.assign(stateWith(...runs), { look: true });
+
+test('sync: what one device changes is on the other within about a minute, without a change there', async () => {
+  const s = fakeServer(), a = phone(s, looking(run(1, '2026-11-24', 5)));
+  await a.boot(); await register(a); await settle();
+  const b = phone(s, looking(run(1, '2026-11-24', 5)));
+  await b.boot(); await b.engine.login({ email: EMAIL, password: 'x' }); await settle();
+  await b.engine.decide('restored', s.revision, undefined); await settle();
+  const uploads = () => s.calls.filter(c => c === 'upload').length, was = uploads();
+  a.add(run(2, '2026-11-25', 6));
+  await a.pass(11e3);
+  await b.pass(61e3);
+  assert.deepEqual([b.runs(), uploads() - was, b.engine.status().state], [['m-1', 'm-2'], 1, 'saved'], 'taken over, not sent back');
+  // a deletion and an edit travel too
+  b.change(x => { x.runHistory = x.runHistory.filter(r => r.id !== 'm-1'); x.runHistory[0].note = 'kopce'; return x; });
+  await b.pass(11e3);
+  await a.pass(61e3);
+  assert.deepEqual([a.runs(), a.state.runHistory[0].note], [['m-2'], 'kopce']);
+  // quiet: nothing new asks only for the account and never says "saving"
+  const calls = s.calls.length, up = uploads();
+  for (let i = 0; i < 10; i++) { await a.pass(60e3); await b.pass(60e3); }
+  assert.ok(s.calls.slice(calls).every(c => c === 'account') && s.calls.length - calls >= 18, s.calls.slice(calls).join());
+  assert.equal(uploads(), up);
+});
+
+test('sync: no look in the background, while a dialog is open, while a decision waits or signed out; on return at once', async () => {
+  const s = fakeServer(), a = phone(s, looking(run(1, '2026-11-24', 5)));
+  await a.boot(); await a.pass(5 * 60e3);
+  assert.equal(s.calls.length, 0, 'signed out: nothing is asked');
+  await register(a); await settle();
+  a.open = false;
+  const n = s.calls.length;
+  await a.pass(30 * 60e3);
+  assert.equal(s.calls.length, n);
+  a.open = true;
+  a.engine.resume(); await settle();
+  assert.deepEqual(s.calls.slice(n), ['account'], 'back in the app: it looks at once');
+  a.engine.resume(); await settle();
+  assert.equal(s.calls.length, n + 1, 'but not at every glance');
+  const b = phone(s, looking(run(9, '2026-11-20', 5)));
+  await b.boot(); await b.engine.login({ email: EMAIL, password: 'x' }); await settle();
+  const m = s.calls.length;
+  await b.pass(10 * 60e3);
+  assert.deepEqual([b.engine.status().hold, s.calls.length], ['new', m]);
+});
+
+test('sync: a sleeping server is asked less and less, nothing is marked as wrong or waiting; a change during a look goes out', async () => {
+  const s = fakeServer(), a = phone(s, looking(run(1, '2026-11-24', 5)));
+  await a.boot(); await register(a); await settle();
+  s.fail = err('offline');
+  const n = s.calls.length;
+  await a.pass(60 * 60e3);
+  assert.ok(s.calls.length - n <= 10 && s.calls.length - n >= 5, String(s.calls.length - n));
+  assert.deepEqual([a.engine.status().state, a.engine.status().dirty, a.engine.status().error], ['saved', false, null]);
+  s.fail = null;
+  // it reaches the server again by its own change: the looks are frequent again
+  a.add(run(7, '2026-11-26', 4)); await a.pass(11e3);
+  assert.equal(a.engine.status().state, 'saved');
+  const back = s.calls.length;
+  await a.pass(5 * 60e3);
+  assert.ok(s.calls.length - back >= 4, String(s.calls.length - back));
+  // a change while a look is on its way, and "sync now" during it
+  let open;
+  s.gate = new Promise(r => { open = r; });
+  await a.pass(60e3);
+  assert.equal(a.engine.status().state, 'saved', 'a look is not shown');
+  a.add(run(2, '2026-11-25', 5));
+  const now = a.engine.sync({ manual: true });
+  s.gate = null; open();
+  assert.equal((await now).ok, true);
+  await settle();
+  assert.deepEqual(runsOf(s.blobs.get(s.revision)).sort(), ['m-1', 'm-2', 'm-7']);
+});
+
+test('sync: two fresh devices of one account, two devices that write the same differently', async () => {
+  const s = fakeServer(), a = phone(s, looking()), b = phone(s, looking());
+  await a.boot(); await register(a); await settle();
+  await b.boot(); await b.engine.login({ email: EMAIL, password: 'x' }); await settle();
+  assert.deepEqual([b.engine.status().hold, b.engine.status().state], [null, 'empty']);
+  // a profile from the guide is nothing to send, and it must not stop the looking
+  b.change(x => { x.profile.name = 'B'; return x; });
+  const seen = b.events.length;
+  await b.pass(5 * 60e3);
+  assert.ok(b.events.length - seen < 40, 'events ' + (b.events.length - seen));
+  assert.equal(b.engine.status().nextTry, null, 'no loop');
+  a.add(run(1, '2026-11-24', 5)); await a.pass(11e3);
+  await b.pass(61e3);
+  assert.deepEqual([b.engine.status().hold, b.engine.status().revision], ['new', 1], 'the first data came from the other one: asked');
+  // the same content, another text (old extras): no endless answers
+  const t = fakeServer(), d = phone(t, looking(run(1, '2026-11-24', 5))), e = phone(t, looking(run(1, '2026-11-24', 5)));
+  await d.boot(); await register(d); await settle();
+  await e.boot(); await e.engine.login({ email: EMAIL, password: 'x' }); await settle();
+  await e.engine.decide('keep', t.revision); await settle();
+  for (const [p, mark] of [[d, 'x'], [e, 'y']]) p.extra = mark;
+  const up = () => t.calls.filter(x => x === 'upload').length;
+  const start = up();
+  for (let i = 0; i < 30; i++) { await d.pass(60e3); await e.pass(60e3); }
+  // one for each device's own change, no answers: the content is the same
+  const total = up() - start;
+  assert.ok(total <= 4, 'uploads ' + total);
+  for (let i = 0; i < 30; i++) { await d.pass(60e3); await e.pass(60e3); }
+  assert.equal(up() - start, total, 'then it is quiet');
+  // and a real change still travels
+  d.add(run(5, '2026-11-28', 5)); await d.pass(11e3); await e.pass(61e3);
+  assert.ok(e.runs().includes('m-5'));
+});
+
+test('sync: an answer that keeps a health "yes" is sent, however often the devices answered each other', async () => {
+  const s = fakeServer(), a = phone(s, looking(run(1, '2026-11-24', 5))), b = phone(s, looking(run(1, '2026-11-24', 5)));
+  await a.boot(); await register(a); await settle();
+  await b.boot(); await b.engine.login({ email: EMAIL, password: 'x' }); await settle();
+  await b.engine.decide('restored', s.revision, undefined); await settle();
+  a.extra = 'x'; b.extra = 'y';
+  for (let i = 0; i < 30; i++) { await a.pass(60e3); await b.pass(60e3); }
+  const yes = { version: 1, answers: [true, false, false, false, false, false, false], at: '2026-11-30' };
+  const no = { version: 1, answers: [false, false, false, false, false, false, false], at: '2026-11-29' };
+  // both answer before either hears of the other
+  a.open = b.open = false;
+  b.change(x => { x.training.safety.screening = JSON.parse(JSON.stringify(yes)); return x; });
+  const kept = JSON.stringify(Store.migrate(b.state).training.safety.screening);
+  a.change(x => { x.training.safety.screening = JSON.parse(JSON.stringify(no)); return x; });
+  await a.pass(11e3);
+  await b.pass(11e3);
+  a.open = b.open = true;
+  for (let i = 0; i < 30; i++) { await a.pass(60e3); await b.pass(60e3); }
+  const of = p => JSON.stringify(Store.migrate(p.state).training.safety.screening);
+  assert.ok(kept !== 'null' && kept !== undefined, kept);
+  assert.equal(of(b), of(a), 'the same answers on both');
+  assert.ok(of(a).includes('true') && of(a).includes('2026-11-30'), of(a));
+});
+
+test('sync: nothing is applied after an Undo or a sign-out that came while it was on its way; under an open dialog it waits', async () => {
+  const s = fakeServer(), a = phone(s, looking(run(1, '2026-11-24', 5)));
+  await a.boot(); await register(a); await settle();
+  let info = null;
+  a.mergeError = 'later';
+  const doc = JSON.parse(s.blobs.get(1));
+  doc.state.runHistory.push(run(2, '2026-11-25', 5));
+  const row = s.rows.get(1);
+  s.put(JSON.stringify(doc), { id: 'ab'.repeat(8), parents: [row.id].concat(row.parents) });
+  await a.pass(61e3);
+  assert.deepEqual([a.engine.status().error, a.engine.status().state, a.runs()], [null, 'saved', ['m-1']], 'a look ends quietly');
+  a.add(run(3, '2026-11-26', 5));
+  await a.pass(11e3);
+  assert.deepEqual([a.engine.status().error, a.engine.status().state], ['later', 'waiting'], 'an upload waits');
+  a.mergeError = null;
+  await a.pass(2 * 60e3);
+  assert.deepEqual([a.runs().sort(), a.engine.status().state], [['m-1', 'm-2', 'm-3'], 'saved']);
+  // the merge hears that it is too late
+  a.onMerge = o => { info = o; a.engine.signOut(); };
+  const d2 = JSON.parse(s.blobs.get(s.revision));
+  d2.state.runHistory.push(run(9, '2026-11-27', 5));
+  const r2 = s.rows.get(s.revision);
+  s.put(JSON.stringify(d2), { id: 'cd'.repeat(8), parents: [r2.id].concat(r2.parents) });
+  await a.pass(61e3);
+  assert.ok(info && info.look === true && info.stale() === true);
+  assert.equal(a.engine.status().signedIn, false);
 });

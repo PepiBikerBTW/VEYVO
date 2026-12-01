@@ -2,7 +2,10 @@
  * ui/onboarding.js - first-run guide (dialog 'onboarding'), concept A "Track".
  *
  * VeyvoUI.app opens it on start when profile.onboarded is false and there are no runs; Settings ›
- * Data opens it again after "Smazat všechna data". Three short steps with a lane-style progress bar:
+ * Data opens it again after "Smazat všechna data". Short steps with a lane-style progress bar:
+ *   0. Účet                 only on the first run, signed out, where accounts are supported: Vytvořit účet / Už účet mám
+ *                           (dialog account on top, from: 'onboarding'), or Pokračovat bez účtu. Signed in -> next step;
+ *                           a restored backup ends the guide (it brought the profile)
  *   1. Jak ti říkat + cíl   name (<= 40), goal 5 km / 10 km / 21,1 km / 42,2 km / Kondice / Vlastní, the
  *                           race date for race goals (optional, from tomorrow on) and the target time
  *                           (empty at first and after a distance change, none for Kondice) with a live
@@ -12,12 +15,11 @@
  *   2. Kdy můžeš běhat      square day toggles Po–Ne (profile.days, 0 = Monday)
  *   3. Čím začneš           Zapiš poslední běh (dialog runLog) / Připojit Stravu (desktop: Settings ›
  *                           Propojení with the connect form open) / Obnovit ze zálohy (file picker ->
- *                           VeyvoStore.parseBackup -> Settings › Data import preview) / Přihlásit se a obnovit
- *                           data (dialog account, from: 'onboarding')
+ *                           VeyvoStore.parseBackup -> Settings › Data import preview)
  * Every "Další" saves its step with VeyvoStore.setProfile; closing the guide in any way sets
  * profile.onboarded = true (and keeps a valid name/goal typed on the current step), so it never nags.
  * The plan questions (level, weekly km, recent race, health) live in the planSetup dialog
- * (ui/plan-setup.js, docs/plan-engine.md): when the guide was finished ("Hotovo" or a start option)
+ * (ui/plan-setup.js, docs/plan-engine.md): when the guide was finished (the last button or a start option)
  * and there is no plan yet, planSetup { reason: 'onboarding' } opens PLAN_DELAY ms after the last
  * dialog closed (the guide itself, or the run log / Settings the chosen start opened).
  *
@@ -39,7 +41,18 @@
       eyebrow: 'Vítej ve VEYVO',
       progress: 'Postup úvodního nastavení',
       stepOf: 'Krok {n} ze {total}',
-      steps: { goal: 'Cíl', days: 'Dny', start: 'Začátek' },
+      steps: { account: 'Účet', goal: 'Cíl', days: 'Dny', start: 'Začátek' },
+      account: {
+        title: 'Začni účtem',
+        lead: 'S účtem máš stejná data v telefonu i v počítači a nepřijdeš o ně, když aplikaci smažeš.',
+        sync: 'Data se mezi zařízeními srovnávají sama.',
+        safe: 'Nový telefon? Přihlásíš se a všechno je zpátky.',
+        lock: 'Data zašifruje už tvoje zařízení, server je přečíst neumí.',
+        create: 'Vytvořit účet',
+        signIn: 'Už účet mám',
+        skip: 'Pokračovat bez účtu',
+        skipNote: 'Účet můžeš vytvořit i později v Nastavení › Data a zálohy.'
+      },
       goal: {
         title: 'Jak ti říkat a kam míříš',
         lead: 'Podle cíle VEYVO sestaví plán a ukazuje, kolik ti do cíle chybí. Změníš ho kdykoli v Nastavení.',
@@ -64,22 +77,32 @@
         strava: 'Připojit Stravu',
         stravaText: 'Načte tvoje běhy za posledních 45 dní.',
         restore: 'Obnovit ze zálohy',
-        restoreText: 'Soubor zálohy VEYVO (.json), třeba z počítače.',
-        account: 'Přihlásit se a obnovit data',
-        accountText: 'Když už máš účet VEYVO se zálohou.'
+        restoreText: 'Soubor zálohy VEYVO (.json), třeba z počítače.'
       },
       pace: 'Cílové tempo',
       paceNone: 'bez cílového času',
       speed: '{speed} km/h',
       health: 'VEYVO není zdravotnický prostředek. Rady v aplikaci jsou obecné, při zdravotních potížích se poraď s lékařem.',
       restoreFailed: 'Zálohu se nepodařilo načíst: {message}',
-      done: 'Hotovo'
+      done: 'Hotovo',
+      toPlan: 'Nastavit plán'
     },
     en: {
       eyebrow: 'Welcome to VEYVO',
       progress: 'Setup progress',
       stepOf: 'Step {n} of {total}',
-      steps: { goal: 'Goal', days: 'Days', start: 'Start' },
+      steps: { account: 'Account', goal: 'Goal', days: 'Days', start: 'Start' },
+      account: {
+        title: 'Start with an account',
+        lead: 'With an account your phone and computer hold the same data, and you do not lose it when you delete the app.',
+        sync: 'Your devices keep the data the same on their own.',
+        safe: 'A new phone? Sign in and everything is back.',
+        lock: 'Your device encrypts the data first; the server cannot read it.',
+        create: 'Create account',
+        signIn: 'I already have an account',
+        skip: 'Continue without an account',
+        skipNote: 'You can create it later in Settings › Data and backups.'
+      },
       goal: {
         title: 'What to call you and where you are heading',
         lead: 'VEYVO builds your plan from your goal and shows how far you are from it. You can change it any time in Settings.',
@@ -104,22 +127,26 @@
         strava: 'Connect Strava',
         stravaText: 'Imports your runs from the last 45 days.',
         restore: 'Restore from a backup',
-        restoreText: 'A VEYVO backup file (.json), for example from your computer.',
-        account: 'Sign in and restore data',
-        accountText: 'If you already have a VEYVO account with a backup.'
+        restoreText: 'A VEYVO backup file (.json), for example from your computer.'
       },
       pace: 'Goal pace',
       paceNone: 'no target time',
       speed: '{speed} km/h',
       health: 'VEYVO is not a medical device. Its tips are general guidance; if you have health concerns, talk to a healthcare professional.',
       restoreFailed: 'The backup could not be loaded: {message}',
-      done: 'Done'
+      done: 'Done',
+      toPlan: 'Set up the plan'
     }
   };
   I18n.register('onboarding', MESSAGES);
   const t = (key, params) => app.t('onboarding.' + key, params);
 
-  const STEPS = ['goal', 'days', 'start'];
+  const STEPS = ['account', 'goal', 'days', 'start'];
+  /** The account is the first step of a first run, where this device can have one and nobody is signed in. */
+  function stepsFor() {
+    const a = UI.account, offer = a && a.supported && !app.state().profile.onboarded && !a.status().signedIn;
+    return offer ? STEPS.slice() : STEPS.slice(1);
+  }
   const PLAN_DIALOG = 'planSetup';
   const PLAN_DELAY = 350;          // ms after the previous dialog closed (the start delay in app.js)
   const FIELD_OF = Object.freeze({
@@ -152,12 +179,42 @@
   }
 
   function progress(st) {
-    return h('ol.onb-progress', { 'aria-label': t('progress') }, STEPS.map((k, i) => h('li', {
+    return h('ol.onb-progress', { 'aria-label': t('progress'), style: { '--n': st.steps.length } }, st.steps.map((k, i) => h('li', {
       class: ['onb-seg', i < st.step ? 'is-done' : null, i === st.step ? 'is-current' : null],
       'aria-current': i === st.step ? 'step' : null
     },
       h('span.onb-seg-bar', { 'aria-hidden': 'true' }, h('span.onb-seg-fill', { style: { '--f': i < st.step ? 1 : i === st.step ? (st.prevStep < st.step || st.first ? 0 : 1) : 0 } })),
       h('span.onb-seg-label', h('span.onb-seg-n.num', String(i + 1)), h('span', t('steps.' + k))))));
+  }
+
+  function accountStep() {
+    const point = (name, text) => h('li', icon(name, 18), h('span', text));
+    return [
+      h('ul.onb-points', point('refresh', t('account.sync')), point('check-circle', t('account.safe')), point('lock', t('account.lock'))),
+      h('div.onb-account-actions',
+        h('button.btn.btn-primary.btn-lg', { type: 'button', dataset: { key: 'onb-acc-create' }, onClick: () => openAccount('create') }, h('span', t('account.create'))),
+        h('button.btn.btn-secondary.btn-lg', { type: 'button', dataset: { key: 'onb-acc-signin' }, onClick: () => openAccount('signIn') }, h('span', t('account.signIn')))),
+      h('p.onb-plan-note', icon('info', 14), h('span', t('account.skipNote')))
+    ];
+  }
+  /** The account dialog on top of the guide. Signed in: the guide goes on, or ends when a backup was restored. */
+  function openAccount(mode) {
+    const st = current;
+    if (!st) return;
+    let off = null;
+    const opened = app.dialogs.open('account', { mode, from: 'onboarding' });
+    const closed = () => {
+      if (opened && opened.isOpen && opened.isOpen()) return;
+      off();
+      if (current !== st || !UI.account.status().signedIn || st.restored) return;
+      // signed in: the account step is done and does not come back
+      const at = st.steps[st.step];
+      st.steps = st.steps.filter(x => x !== 'account');
+      st.prevStep = -1;
+      st.step = at === 'account' ? 0 : st.steps.indexOf(at);
+      go(st.step);
+    };
+    off = app.on('dialog', closed);
   }
 
   function goalStep(st) {
@@ -253,8 +310,7 @@
       h('div.onb-options', { class: st.animate ? 'stagger' : null },
         option('log', 'plus', t('option.log'), t('option.logText')),
         app.strava.supported ? option('strava', 'link', t('option.strava'), t('option.stravaText')) : null,
-        option('restore', 'upload', t('option.restore'), t('option.restoreText')),
-        UI.account && UI.account.supported ? option('account', 'lock', t('option.account'), t('option.accountText')) : null),
+        option('restore', 'upload', t('option.restore'), t('option.restoreText'))),
       st.error ? h('div.callout.callout-danger.onb-error', { role: 'alert' }, icon('warning'), h('div', st.error)) : null,
       planWanted() ? h('p.onb-plan-note', icon('plan', 14), h('span', t('start.planNote'))) : null,
       input
@@ -264,8 +320,8 @@
   function render() {
     const st = current;
     if (!st) return;
-    const key = STEPS[st.step];
-    const body = key === 'goal' ? goalStep(st) : key === 'days' ? daysStep(st) : startStep(st);
+    const key = st.steps[st.step];
+    const body = key === 'account' ? accountStep() : key === 'goal' ? goalStep(st) : key === 'days' ? daysStep(st) : startStep(st);
     const stepEl = h('div', { class: ['onb-step', 'onb-step-' + key, st.animate ? (st.dir < 0 ? 'onb-in-back' : 'onb-in-next') : null], dataset: { step: key } },
       h('p.onb-lead', t(key + '.lead')),
       h('div.onb-fields', body));
@@ -297,10 +353,10 @@
     if (!st.back) return;
     st.back.classList.toggle('is-hidden', st.step === 0);
     st.back.disabled = st.step === 0;
-    st.stepText.textContent = t('stepOf', { n: st.step + 1, total: STEPS.length });
-    const last = st.step === STEPS.length - 1;
-    st.next.className = 'btn ' + (last ? 'btn-secondary' : 'btn-primary');
-    st.next.replaceChildren.apply(st.next, [h('span', last ? t('done') : app.t('common.button.next'))].concat(last ? [] : [icon('arrow-right')]));
+    st.stepText.textContent = t('stepOf', { n: st.step + 1, total: st.steps.length });
+    const last = st.step === st.steps.length - 1, account = st.steps[st.step] === 'account';
+    st.next.className = 'btn ' + (account ? 'btn-ghost' : last && !planWanted() ? 'btn-secondary' : 'btn-primary');
+    st.next.replaceChildren.apply(st.next, [h('span', account ? t('account.skip') : last ? t(planWanted() ? 'toPlan' : 'done') : app.t('common.button.next'))].concat(last ? [] : [icon('arrow-right')]));
   }
 
   /** Live bits: goal pace tile (step 1) and the days summary (step 2). */
@@ -308,7 +364,7 @@
     const st = current;
     if (!st) return;
     const d = st.draft;
-    if (st.step === 0 && st.pace) {
+    if (st.steps[st.step] === 'goal' && st.pace) {
       const g = S().goalPreview(d, []);
       if (g.pace) {
         const from = st.lastPace;
@@ -322,13 +378,36 @@
         st.lastPace = null;
       }
     }
-    if (st.step === 1 && st.daysSum) {
+    if (st.steps[st.step] === 'days' && st.daysSum) {
       const n = d.days.length;
       st.daysSum.replaceChildren.apply(st.daysSum, [h('b', app.t('settings.profile.daysCount', { n }))].concat(n ? [h('span', ' · ' + d.days.map(i => I18n.t('common.weekdayLong.' + i)).join(', '))] : []));
     }
   }
 
   // ================================================================ flow
+  function draftNow() {
+    const profile = app.state().profile, draft = S().draftFromProfile(profile);
+    if (!profile.onboarded) draft.target = ''; // the default profile's 20:00 is nobody's goal: the runner types one, or none
+    return draft;
+  }
+  const profileText = () => JSON.stringify(app.state().profile);
+  /** The profile changed outside the guide (a restored backup): the guide is over, or goes on from what is there now. */
+  function takeProfile(st) {
+    if (current !== st || profileText() === st.profile) return;
+    st.profile = profileText();
+    st.restored = app.state().profile.onboarded;
+    if (st.restored) return;
+    st.draft = draftNow();
+    st.errors = {};
+    render();
+  }
+  function endIfRestored(st) {
+    if (current !== st || !st.restored || app.dialogs.top() !== st.handle) return false;
+    st.completed = true;
+    st.handle.close();
+    return true;
+  }
+
   /** Saves the fields of the current step (and the earlier ones) through VeyvoStore.setProfile. */
   function commit(st, extra) {
     const today = app.today();
@@ -337,7 +416,8 @@
     if (badDate) return { ok: false, errors: Object.assign({}, built.ok ? {} : built.errors, { raceDate: badDate }) };
     if (!built.ok) return built;
     const patch = Object.assign({}, built.patch, extra || {});
-    const r = app.update(s => Store.setProfile(s, patch, { today }), { reason: 'onboarding' });
+    const r = app.update(s => Store.setProfile(s, patch, { today }), { reason: 'onboarding-step' });
+    if (r.ok) st.profile = profileText();
     if (!r.ok) {
       const errors = {};
       (r.errors || []).forEach(code => { errors[FIELD_OF[code] || 'name'] = code; });
@@ -353,8 +433,9 @@
     st.error = null;
     st.animate = !motion.prefersReduced();
     render();
-    const key = STEPS[step];
-    if (key === 'goal') focusKey(app.isPhone() ? 'onb-next' : 'onb-name');
+    const key = st.steps[step];
+    if (key === 'account') focusKey('onb-acc-create');
+    else if (key === 'goal') focusKey(app.isPhone() ? 'onb-next' : 'onb-name');
     else if (key === 'days') focusKey('onb-days:' + (st.draft.days[0] || 0));
     else focusKey('onb-opt-log');
   }
@@ -362,12 +443,13 @@
   function next() {
     const st = current;
     if (!st) return;
-    if (st.step === STEPS.length - 1) { st.completed = true; st.handle.close(); return; }
+    if (st.steps[st.step] === 'account') { go(st.step + 1); return; }
+    if (st.step === st.steps.length - 1) { st.completed = true; st.handle.close(); return; }
     const r = commit(st);
     if (!r.ok) {
       st.errors = r.errors;
       const first = ['name', 'distance', 'raceDate', 'target'].find(f => st.errors[f]);
-      if (st.step !== 0 && first) { go(0); st.errors = r.errors; render(); }
+      if (st.steps[st.step] !== 'goal' && first) { go(st.steps.indexOf('goal')); st.errors = r.errors; render(); }
       else render();
       focusKey({ name: 'onb-name', distance: st.draft.preset === 'custom' ? 'onb-km' : 'onb-dist:' + st.draft.preset, raceDate: 'onb-race-date', target: 'onb-target' }[first] || 'onb-next');
       return;
@@ -436,6 +518,8 @@
 
   /** Closing in any way: keep a valid draft, mark the guide as done, then run the chosen start. */
   function finish(st) {
+    // a restored backup brought the profile and maybe a plan: what the guide holds does not count
+    if (st.restored) { if (planWanted()) planSetupWhenFree(); return; }
     const s = app.state();
     const today = app.today();
     const built = S().profilePatch(Object.assign({}, st.draft, raceDateError(st.draft) ? { raceDate: '' } : null), { today });
@@ -447,18 +531,15 @@
     setTimeout(() => {
       if (after.kind === 'log') app.dialogs.open(app.dialogs.has('runLog') ? 'runLog' : 'run', { mode: 'new' });
       else if (after.kind === 'strava') app.dialogs.open('settings', { section: 'connections', connect: true });
-      else if (after.kind === 'account') app.dialogs.open('account', { mode: 'signIn', from: 'onboarding' });
       else if (after.kind === 'restore') app.dialogs.open('settings', { section: 'data', backupText: after.text, backupName: after.name });
     }, 40);
   }
 
   function open() {
     if (current && current.handle && current.handle.isOpen()) return current.handle;
-    const profile = app.state().profile;
-    const draft = S().draftFromProfile(profile);
-    if (!profile.onboarded) draft.target = ''; // the default profile's 20:00 is nobody's goal: the runner types one, or none
+    const draft = draftNow();
     const st = current = {
-      handle: null, step: 0, prevStep: 0, dir: 1, draft, errors: {}, error: null, after: null, completed: false,
+      handle: null, steps: stepsFor(), restored: false, profile: profileText(), step: 0, prevStep: 0, dir: 1, draft, errors: {}, error: null, after: null, completed: false,
       animate: false, first: true, lastPace: null, pace: null, daysSum: null, fileInput: null
     };
     st.root = h('div.onb');
@@ -467,14 +548,18 @@
     st.next = h('button.btn.btn-primary.onb-next', { type: 'button', dataset: { key: 'onb-next' }, onClick: next });
     render();
     st.root.addEventListener('keydown', ev => {
-      if (ev.key === 'Enter' && st.step === 0 && ev.target && ev.target.matches && ev.target.matches('input')) { ev.preventDefault(); next(); }
+      if (ev.key === 'Enter' && st.steps[st.step] === 'goal' && ev.target && ev.target.matches && ev.target.matches('input')) { ev.preventDefault(); next(); }
     });
     st.handle = app.dialogs.create({
-      title: t('goal.title'), eyebrow: t('eyebrow'), kind: 'modal', size: 'md', className: 'onb-dlg dlg-full',
+      title: t(st.steps[0] + '.title'), eyebrow: t('eyebrow'), kind: 'modal', size: 'md', className: 'onb-dlg dlg-full',
       body: st.root, actions: [st.back, st.stepText, st.next],
-      initialFocus: app.isPhone() ? '.dlg-panel' : '[data-key="onb-name"]',
-      onClose: () => { const done = current; current = null; if (done) finish(done); }
+      initialFocus: app.isPhone() ? '.dlg-panel' : st.steps[0] === 'account' ? '[data-key="onb-acc-create"]' : '[data-key="onb-name"]',
+      onClose: () => { const done = current; current = null; offs.forEach(off => off()); if (done) finish(done); }
     });
+    const offs = [
+      app.on('state', ev => { if (!ev || ev.reason !== 'onboarding-step') takeProfile(st); endIfRestored(st); }),
+      app.on('dialog', () => setTimeout(() => endIfRestored(st), 0))
+    ];
     const offLang = app.on('language', () => {
       if (!current) { offLang(); return; }
       current.back.replaceChildren(icon('arrow-left'), h('span', app.t('common.button.back')));
@@ -486,5 +571,5 @@
 
   app.dialogs.register('onboarding', { open });
 
-  UI.onboarding = { STEPS, MESSAGES, PLAN_DIALOG, PLAN_DELAY, readBackup, planWanted };
+  UI.onboarding = { STEPS, stepsFor, MESSAGES, PLAN_DIALOG, PLAN_DELAY, readBackup, planWanted };
 })(globalThis);

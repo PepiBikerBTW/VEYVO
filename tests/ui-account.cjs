@@ -87,7 +87,7 @@ run('VEYVO UI: account and encrypted backup', async t => {
   t.equal(net.sent.length, 0, 'and nothing is sent');
   await t.exec("VeyvoUI.app.dialogs.open('settings', { section: 'data' }); await T.wait(() => T.$('[data-group=\"account\"]'), 4000, 'account group');");
   t.equal(await t.js("T.$$('.set-main [data-group]').map(x => x.dataset.group)[0]"), 'account', 'Data a zálohy starts with "Účet a záloha v cloudu"');
-  t.match(await t.js("T.text('[data-group=\"account\"]')"), /Účet a záloha v cloudu.*zůstávají v tomto zařízení.*server ji neumí přečíst/, 'the group explains itself');
+  t.match(await t.js("T.text('[data-group=\"account\"]')"), /Účet a záloha v cloudu.*zůstávají v tomto zařízení.*server je neumí přečíst/, 'the group explains itself');
   await click('set-acc-create');
   await page('create');
   t.equal(await t.js("['acc-email', 'acc-password'].map(k => T.need('[data-key=\"' + k + '\"]').autocomplete)"), ['username', 'new-password'], 'autocomplete for password managers');
@@ -141,7 +141,7 @@ run('VEYVO UI: account and encrypted backup', async t => {
   await input('acc-word', code.slice(-4).toLowerCase()); await click('acc-submit');
   await page('main'); await state('saved');
   await until("T.$$('.acc-dlg [data-key^=\"acc-version-\"]').length === 1", 'one version');
-  t.match(await dialogText(), new RegExp(EMAIL.replace('.', '\\.') + '.*Zálohováno.*Verze zálohy.*Windows|VEYVO.*Přihlášená zařízení.*toto zařízení'), 'signed in: state, versions, devices');
+  t.match(await dialogText(), new RegExp(EMAIL.replace('.', '\\.') + '.*Synchronizováno.*Verze zálohy.*Windows|VEYVO.*Přihlášená zařízení.*toto zařízení'), 'signed in: state, versions, devices');
   t.ok(!(await t.js("document.body.textContent")).includes(code), 'the code is not on the page any more');
   await shoot('main'); await layout('main');
   const main = A.sessionFromText(secrets.get('veyvo-account'));
@@ -218,10 +218,10 @@ run('VEYVO UI: account and encrypted backup', async t => {
   secrets.clear();
   await t.seed({});
   await until("!!T.$('.onb-dlg')", 'welcome guide');
-  await t.exec("T.click('[data-key=\"onb-next\"]'); await T.sleep(60); T.click('[data-key=\"onb-next\"]'); await T.wait(() => T.$('[data-key=\"onb-opt-account\"]'), 4000, 'step 3');");
-  t.match(await t.js("T.text('[data-key=\"onb-opt-account\"]')"), /Přihlásit se a obnovit data/, 'step 3 offers the account');
-  await shoot('onboarding');
-  await click('onb-opt-account');
+  await until("!!T.$('[data-key=\"onb-acc-signin\"]')", 'account step');
+  t.match(await t.js("T.text('.onb-dlg')"), /Začni účtem.*Vytvořit účet.*Už účet mám.*Pokračovat bez účtu/, 'the guide starts with the account');
+  await shoot('onboarding'); await layout('welcome guide');
+  await click('onb-acc-signin');
   await page('signIn');
   await input('acc-email', EMAIL.toUpperCase()); await input('acc-password', PASS + 'x'); await click('acc-submit');
   await until("/E-mail nebo heslo nesedí/.test(T.text(T.dialog()))", 'wrong password');
@@ -235,6 +235,8 @@ run('VEYVO UI: account and encrypted backup', async t => {
   await click('acc-restore');
   await until('T.state().runHistory.length === ' + (t.OWNER_RUNS.length + 4), 'restored'); await state('saved');
   t.equal([await t.js('T.state().profile.name'), await t.js('T.state().profile.onboarded'), (await status()).revision], ['Pepa', true, 5], 'the profile is back; nothing new was uploaded');
+  await until("!T.$('.onb-dlg') && !T.$('.acc-dlg')", 'the guide is over');
+  t.equal(await t.js('T.state().profile.goalDistanceKm'), 5, 'and it did not touch the restored profile');
   await t.reload();
   t.equal([await t.js('T.state().runHistory.length'), (await status()).state], [t.OWNER_RUNS.length + 4, 'saved'], 'also after a restart');
 
@@ -322,7 +324,7 @@ run('VEYVO UI: account and encrypted backup', async t => {
   const kept = await t.js('T.state().runHistory.length');
   await t.exec("VeyvoUI.app.update(s => VeyvoStore.addRun(s, { date: '2026-11-27', type: 'run', distance: '6', time: '31:00' }, { today: VeyvoUI.app.today() }), { toast: 'ULOŽENO', undo: true }); window.dispatchEvent(new Event('pagehide')); await T.sleep(700);");
   t.match(await t.js('T.toast()'), /ULOŽENO.*Vrátit/, 'an offered Undo is not replaced');
-  await until("/Sloučeno se zálohou/.test(T.toast())", 'merge toast');
+  await until("/Převzaty změny z tvého/.test(T.toast())", 'merge toast');
   t.equal([await t.js('T.state().runHistory.length'), await t.js("localStorage.getItem('veyvo-pre-run-v1')")], [kept + 2, '{"note":"banán"}'], 'then the other device is merged');
   await t.exec('await T.toastAction();');
   await state('hold');
@@ -413,7 +415,83 @@ run('VEYVO UI: account and encrypted backup', async t => {
   await t.exec("T.byText('.list-row', 'Účet a záloha', T.dialog()).click(); await T.wait(() => T.$('.acc-p-intro'), 4000, 'account');");
   t.ok(true, 'and opens it');
 
-  // ------------------------------------------------------------ 12. a device that cannot encrypt
+  // ------------------------------------------------------------ 11b. a first run: the account, then the plan
+  await t.exec('await T.closeDialogs();');
+  await t.setSize(1480, 940);
+  secrets.clear();
+  await t.seed({});
+  await until("!!T.$('[data-key=\"onb-acc-create\"]')", 'welcome guide');
+  await click('onb-acc-create'); await page('create');
+  await input('acc-email', 'nova@example.com'); await input('acc-password', PASS); await click('acc-adult'); await click('acc-health');
+  net.offline = true; await click('acc-submit');
+  await until("/spí nebo není dostupný/.test(T.text(T.dialog()))", 'asleep');
+  await t.key('Escape'); await t.js('T.sleep(300)');
+  await until('T.dialogs() === 1', 'back in the guide');
+  t.equal(await t.js("T.text('.onb-dlg .dlg-title')"), 'Začni účtem', 'the server sleeps: back at the first step');
+  await click('onb-next');
+  await until("!!T.$('[data-key=\"onb-name\"]')", 'goal');
+  t.ok(true, 'and the guide goes on without an account');
+  await t.exec("await T.closeDialogs(); await T.sleep(700); await T.closeDialogs();");
+  net.offline = false;
+  await t.reload();
+  await until("/Účet se minule nepodařilo vytvořit/.test(T.toast() || '')", 'reminder');
+  t.ok(true, 'the next start reminds');
+  await t.reload(); await t.js('T.sleep(800)');
+  t.ok(!/nepodařilo vytvořit/.test((await t.js('T.toast()')) || ''), 'and only once');
+  await t.seed({});
+  await until("!!T.$('[data-key=\"onb-acc-create\"]')", 'welcome guide');
+  await click('onb-acc-create'); await page('create');
+  await input('acc-email', 'nova@example.com'); await input('acc-password', PASS); await click('acc-adult'); await click('acc-health'); await click('acc-submit');
+  await page('code');
+  const fresh = await t.js("T.$$('.acc-code-g').map(x => x.textContent).join('-')");
+  await input('acc-word', fresh.slice(-4)); await click('acc-submit');
+  await until("T.dialogs() === 1 && !!T.$('[data-key=\"onb-name\"]')", 'the goal step after the account');
+  t.equal([(await status()).signedIn, await t.js("T.text('.onb-dlg .dlg-title')")], [true, 'Jak ti říkat a kam míříš'], 'after the account the guide goes on with the goal');
+  await t.exec("T.click('[data-key=\"onb-next\"]'); await T.sleep(80); T.click('[data-key=\"onb-next\"]'); await T.sleep(80); T.click('[data-key=\"onb-next\"]');");
+  await until("!!T.$('dialog[open] [data-key^=\"ps-\"]')", 'plan setup');
+  t.ok(true, 'and then with the plan');
+  await t.exec('await T.closeDialogs();');
+
+  // ------------------------------------------------------------ 12. sync: the other device's change comes by itself
+  await t.seed({ 'veyvo-state': t.ownerState() });
+  await t.exec("await VeyvoUI.account.backupNow(); await T.sleep(200);");
+  if ((await status()).hold) { await openAccount('main'); await page('main'); await t.exec('await T.closeDialogs();'); }
+  const pc = await device.login({ email: 'nova@example.com', password: PASS });
+  t.equal([(await status()).hold, (await status()).state, pc.revision], [null, 'saved', 1], 'the first data of the new account is on the server');
+  const newest = await device.download(pc.session), doc2 = JSON.parse(newest.text);
+  doc2.state.runHistory.push({ id: 'm-pc-1', source: 'manual', date: '2026-11-19', startTime: null, type: 'easy', distance: 7, movingSeconds: 2500, effort: 4, note: 'z počítače' });
+  doc2.state.runHistory.sort((a, b) => (a.date < b.date ? -1 : 1));
+  await device.upload(pc.session, JSON.stringify(doc2), { baseRevision: 1, appVersion: '0.8.0', id: 'cd'.repeat(8), parents: [newest.id, ...newest.parents] });
+  const there = "T.state().runHistory.some(r => r.note === 'z počítače')";
+  await t.exec("VeyvoUI.app.dialogs.open('more'); await T.sleep(15500); window.dispatchEvent(new Event('focus')); await T.sleep(900);");
+  t.equal(await t.js(there), false, 'while a dialog is open nothing changes under it');
+  await t.exec("await T.closeDialogs(); window.dispatchEvent(new Event('focus'));");
+  await until(there, 'the change of the other device');
+  await until("/Převzaty změny z tvého jiného zařízení/.test(T.toast() || '')", 'told');
+  await state('saved');
+  t.equal([(await status()).revision, (await device.account(pc.session)).revision], [2, 2], 'nothing is sent back');
+
+  // ------------------------------------------------------------ 12b. a restore while the guide is open ends it
+  secrets.clear();
+  await t.seed({});
+  await until("!!T.$('[data-key=\"onb-acc-signin\"]')", 'welcome guide');
+  await click('onb-acc-signin'); await page('signIn');
+  await input('acc-email', 'nova@example.com'); await input('acc-password', PASS); await click('acc-submit');
+  await until("!!T.$('[data-key=\"acc-later\"]') && !!T.$('[data-key=\"acc-restore\"]')", 'backup found');
+  await click('acc-later');
+  await until("T.dialogs() === 1 && !!T.$('[data-key=\"onb-name\"]')", 'the goal step');
+  t.equal(await t.exec("return [T.$$('.onb-seg').length, T.need('[data-key=\"onb-back\"]').disabled];"), [3, true], 'signed in: the account step is gone');
+  await input('onb-name', 'Někdo'); await click('onb-next');
+  await until("!!T.$('[data-key^=\"onb-days:\"]')", 'days');
+  await t.exec("VeyvoUI.app.dialogs.open('account', { mode: 'restore' });");
+  await until("T.dialogs() === 2 && !!T.$('[data-key=\"acc-restore\"]')", 'restore');
+  await click('acc-restore');
+  await until("T.state().runHistory.length > 0 && !T.$('.onb-dlg') || !!T.$('.acc-p-main')", 'restored');
+  await t.exec('await T.closeDialogs(); await T.sleep(300);');
+  t.equal([await t.js("!!T.$('.onb-dlg')"), await t.js('T.state().profile.name'), await t.js('T.state().profile.targetSeconds')], [false, 'Pepa', 1200], 'the guide is over and the restored profile stays');
+  await t.exec('await T.sleep(600); await T.closeDialogs();');
+
+  // ------------------------------------------------------------ 13. a device that cannot encrypt
   await t.exec("await T.closeDialogs();");
   t.equal(t.errors.filter(e => /veyvo-account|Bearer/.test(e)), [], 'nothing of the account in the console');
   t.noErrors();

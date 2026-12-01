@@ -27,7 +27,7 @@ Texts to paste are in this folder: [play-listing.cs.md](play-listing.cs.md), [pl
 - [ ] **Server:** set up and checked as in [accounts.md](../accounts.md#operations); `VEYVO_REGISTRATION=open` only when the app is out; one test restore from the RAID copy.
 - [ ] **Demo account for the reviewers:** create it in the released build with a few example runs (no real health data). Type its email and password only into Play Console (App access) and App Store Connect (App Review Information). Do not put them into the repository, a commit or an email.
 - [ ] **Leave the server on during both reviews.** Off from 22:30 to 6:20 Prague time means off during most of the Californian working day.
-- [ ] **Real devices:** create, sign in, restore, delete on an Android phone and on an iPhone; then two devices on one account: change, delete and answer health questions on both, and check that both end up the same after "Zálohovat teď" on each. On the iPhone check that the account group offers the account at all (it hides when the WebView has no WebCrypto).
+- [ ] **Real devices:** create, sign in, restore, delete on an Android phone and on an iPhone; then two devices on one account: change, delete and answer health questions on both, and check that both end up the same after "Synchronizovat teď" on each. On the iPhone check that the account group offers the account at all (it hides when the WebView has no WebCrypto).
 - [ ] Play: Data safety (Email address, Other info, account deletion URL), App access. Apple: App Privacy label and `PrivacyInfo.xcprivacy`, export self-assessment, App Review note ([declarations.md](declarations.md)).
 - [ ] Keep the Cloudflare data processing addendum with your records; note yourself as controller and Cloudflare as processor.
 

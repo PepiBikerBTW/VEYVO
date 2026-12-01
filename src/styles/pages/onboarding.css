@@ -12,7 +12,7 @@ dialog.onb-dlg { --dlg-w: 620px; }
 .onb { display: flex; flex-direction: column; gap: 20px; }
 
 /* ---------------------------------------------------------------- lane progress (3 steps) */
-.onb-progress { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.onb-progress { display: grid; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); gap: 6px; }
 .onb-seg { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .onb-seg-bar { position: relative; height: 4px; overflow: hidden; background: var(--seg-off); border-radius: 2px; }
 .onb-seg-fill {
@@ -36,6 +36,13 @@ dialog.onb-dlg { --dlg-w: 620px; }
 .onb-in-back { animation: onb-in-back var(--dur-4) var(--ease-out) both; }
 @keyframes onb-in-next { from { opacity: 0; transform: translateX(20px); } to { opacity: 1; transform: none; } }
 @keyframes onb-in-back { from { opacity: 0; transform: translateX(-20px); } to { opacity: 1; transform: none; } }
+
+/* step 0: the account */
+.onb-points { display: flex; flex-direction: column; gap: 12px; margin: 0; padding: 0; list-style: none; }
+.onb-points li { display: flex; align-items: flex-start; gap: 10px; font-size: 14.5px; line-height: 1.45; color: var(--text); }
+.onb-points .ic { flex: none; margin-top: 1px; color: var(--accent-text); }
+.onb-account-actions { display: flex; flex-wrap: wrap; gap: 10px; }
+.onb-account-actions .btn { flex: 1 1 200px; min-height: 48px; }
 
 /* step 1: name + goal */
 .onb-dist-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }

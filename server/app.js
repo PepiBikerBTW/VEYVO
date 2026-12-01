@@ -18,7 +18,7 @@ const LIMITS = Object.freeze({
 // devices and the recovery code do not depend on it.
 const RATES = Object.freeze({
   any: [300, 60e3], prelogin: [60, 15 * 60e3], login: [30, 15 * 60e3], loginPair: [10, 15 * 60e3], loginPairDay: [50, 86400e3], loginEmail: [1000, 86400e3],
-  register: [5, 86400e3], registerAll: [200, 86400e3], recover: [10, 60 * 60e3], backup: [60, 60 * 60e3], confirm: [10, 15 * 60e3]
+  register: [10, 86400e3], registerAll: [300, 86400e3], recover: [10, 60 * 60e3], backup: [240, 60 * 60e3], confirm: [10, 15 * 60e3]
 });
 const WIDE = 4;
 
