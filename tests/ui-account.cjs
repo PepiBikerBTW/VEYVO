@@ -383,8 +383,9 @@ run('VEYVO UI: account and encrypted backup', async t => {
   for (const mode of ['main', 'password', 'newCode', 'remove']) {
     if (mode !== 'main') await click({ password: 'acc-password-open', newCode: 'acc-code-open', remove: 'acc-remove-open' }[mode]);
     await page(mode);
-    const text = await dialogText();
-    t.ok(!/[ěščřžůťďň]/i.test(text), 'English: no Czech on ' + mode);
+    // the page itself: a Czech toast from before the switch may still be up in the dialog
+    const text = await t.js("T.text('.acc-dlg .dlg-head') + ' ' + T.text('.acc-dlg .dlg-body')");
+    t.ok(text.length > 40 && !/[ěščřžůťďň]/i.test(text), 'English: no Czech on ' + mode + ': ' + ((/.{0,30}[ěščřžůťďň].{0,30}/i.exec(text) || [''])[0] || 'ok'));
     if (mode === 'remove') break;
     if (mode !== 'main') { await click('acc-back'); await page('main'); }
   }
