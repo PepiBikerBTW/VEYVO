@@ -1,0 +1,15 @@
+[Unit]
+Description=Second copy of the VEYVO accounts on the RAID
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/.local/lib/veyvo-accounts/current
+EnvironmentFile=%h/.config/veyvo-accounts/server.env
+ExecStartPre=/usr/bin/mountpoint --quiet /srv/apps
+ExecStartPre=/usr/bin/mountpoint --quiet /srv/kozisek-nas
+ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning copy.js
+UMask=0077
+MemoryMax=512M
+Nice=10
+NoNewPrivileges=yes
+TimeoutStartSec=30min

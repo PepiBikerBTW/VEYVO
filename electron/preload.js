@@ -33,7 +33,7 @@ contextBridge.exposeInMainWorld('veyvo', {
   saveFile: file => invoke('file-save', file),                 // { name, mime, data } -> { saved, path? }
   showItemInFolder: filePath => invoke('file-show', filePath), // -> { shown }
   openExternal: url => invoke('open-external', url),           // http/https only
-  http: request => invoke('http-request', request),            // intervals.icu / api.github.com, https, 15 s
+  http: request => invoke('http-request', request),            // intervals.icu, the account server, api.github.com: https, 15 s (an account backup 60 s)
   secrets: {
     get: name => invoke('secret-get', name),
     set: (name, value) => invoke('secret-set', name, value),

@@ -434,7 +434,7 @@ function loadApp() {
   const root = path.join(__dirname, '..');
   const core = [['VeyvoFormat', 'core/format.js'], ['VeyvoI18n', 'core/i18n.js'], ['VeyvoRuns', 'core/runs-model.js'], ['VeyvoStore', 'core/store.js'],
     ['VeyvoWorkouts', 'core/workouts.js'], ['VeyvoFitness', 'core/fitness.js'], ['VeyvoPlanner', 'core/planner.js'], ['VeyvoFit', 'core/export/fit.js'],
-    ['VeyvoApple', 'core/export/apple.js'], ['VeyvoZwo', 'core/export/zwo.js'], ['VeyvoIntervals', 'core/export/intervals.js'],
+    ['VeyvoApple', 'core/export/apple.js'], ['VeyvoZwo', 'core/export/zwo.js'], ['VeyvoIntervals', 'core/export/intervals.js'], ['VeyvoAccount', 'core/account.js'],
     ['VeyvoTraining', 'training-context.js'], ['VeyvoNutrition', 'nutrition-context.js'], ['VeyvoPlatform', 'platform.js']];
   for (const [name, file] of core) globalThis[name] = require(path.join(root, 'src', file));
   globalThis.VeyvoPlatform.registerMessages(globalThis.VeyvoI18n);
@@ -445,7 +445,7 @@ function loadApp() {
   return { root, ui };
 }
 
-const APP_NAMESPACES = ['charts', 'common', 'home', 'intervals', 'nutrition', 'onboarding', 'plan', 'planSetup', 'planner', 'platform', 'progress',
+const APP_NAMESPACES = ['account', 'charts', 'common', 'home', 'intervals', 'nutrition', 'onboarding', 'plan', 'planSetup', 'planner', 'platform', 'progress',
   'recovery', 'run', 'settings', 'store', 'ui', 'workout', 'workouts'];
 const CLEAN = { missing: { cs: [], en: [] }, incompletePlurals: [], placeholderMismatch: [] };
 

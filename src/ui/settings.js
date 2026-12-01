@@ -77,12 +77,12 @@
       },
       lead: {
         profile: 'Jméno, cíl a dny, kdy můžeš běhat. Podle nich VEYVO sestaví plán a ukazuje, kolik ti do cíle chybí.',
-        training: 'Tréninkový plán, čas na běhání, zdravotní otázky a odkud VEYVO bere tep. VEYVO je nikam neposílá.',
+        training: 'Tréninkový plán, čas na běhání, zdravotní otázky a odkud VEYVO bere tep. Odejdou jen zašifrované v záloze v cloudu, když si ji zapneš.',
         appearance: 'Motiv i jazyk se změní hned a zůstanou uložené.',
         connections: 'Obě služby jsou volitelné. Bez nich VEYVO funguje celé offline.',
         connectionsStore: 'Propojení s intervals.icu je volitelné. Bez něj VEYVO funguje celé offline.',
         connectionsIos: 'Apple Zdraví i intervals.icu jsou volitelné. Bez nich VEYVO funguje celé offline.',
-        data: 'Všechno je uložené v tomto zařízení, VEYVO nemá žádný cloud. Zálohu si stáhneš do souboru a obnovíš ji tady.',
+        data: 'Všechno je uložené v tomto zařízení. Zálohu si stáhneš do souboru, nebo si s účtem zapneš zašifrovanou zálohu v cloudu.',
         updates: 'Nové verze VEYVO a jejich instalace.',
         about: 'Verze, soukromí, zdravotní upozornění a licence.'
       },
@@ -298,7 +298,7 @@
         errorTitle: 'Poslední načtení selhalo.',
         ignored: { one: '{n} smazaný běh z Apple Zdraví se znovu nenačítá.', few: '{n} smazané běhy z Apple Zdraví se znovu nenačítají.', many: '{n} smazaného běhu z Apple Zdraví se znovu nenačítá.', other: '{n} smazaných běhů z Apple Zdraví se znovu nenačítá.' },
         restoreIgnored: 'Povolit znovu načíst',
-        reads: 'VEYVO ze Zdraví jen čte běžecké tréninky, vzdálenost a tep. Nic do něj nezapisuje a data neposílá mimo tento iPhone.',
+        reads: 'VEYVO ze Zdraví jen čte běžecké tréninky, vzdálenost a tep. Nic do něj nezapisuje. Mimo tento iPhone se data dostanou jen zašifrovaná v záloze, když si k ní založíš účet.',
         rules: 'První import načte posledních 90 dní, další už jen nové běhy. Když běh zapíšeš i ručně, platí tvůj čas a vzdálenost.',
         permission: 'Přístup VEYVO k datům změníš v aplikaci Zdraví v nastavení svého profilu, v seznamu aplikací.'
       },
@@ -335,6 +335,11 @@
         storeNone: 'Tahle verze neumí klíč bezpečně uložit.'
       },
       data: {
+        account: {
+          title: 'Účet a záloha v cloudu',
+          sub: 'Nepovinné. Pro případ, že aplikaci smažeš nebo změníš telefon.',
+          text: 'Data zůstávají v tomto zařízení. S účtem se navíc sama zálohují na server VEYVO. Záloha se zašifruje už tady a server ji neumí přečíst.'
+        },
         deviceTitle: 'V tomto zařízení',
         deviceSub: 'Běhy, regenerace, tréninkový plán, profil i nastavení stránky Před během.',
         runsLabel: { one: 'běh', few: 'běhy', many: 'běhu', other: 'běhů' },
@@ -382,8 +387,8 @@
         },
         auto: {
           title: 'Automatické zálohy',
-          sub: 'VEYVO ukládá zálohu jednou denně a drží jich posledních {n}. Před nahrazením nebo smazáním dat uloží ještě samostatnou kopii.',
-          kind: { replace: 'před nahrazením zálohou', wipe: 'před smazáním dat' },
+          sub: 'VEYVO ukládá zálohu jednou denně a drží jich posledních {n}. Před nahrazením, smazáním nebo sloučením dat se zálohou v cloudu uloží ještě samostatnou kopii.',
+          kind: { replace: 'před nahrazením zálohou', wipe: 'před smazáním dat', merge: 'před sloučením se zálohou v cloudu' },
           lastFailed: 'Poslední automatickou zálohu se nepodařilo uložit: {message}',
           empty: 'Zatím tu žádná automatická záloha není. První vznikne po první změně dat.',
           failed: 'Seznam záloh se nepodařilo načíst: {message}',
@@ -398,6 +403,8 @@
           sub: 'Nevratně v tomto zařízení',
           text: 'Smaže běhy, regeneraci, tréninkový plán, zdravotní odpovědi, profil i nastavení stránky Před během. Motiv, jazyk a propojení zůstanou.',
           strava: 'Připojená Strava pak znovu načte běhy za posledních 45 dní.',
+          account: 'Záloha na serveru VEYVO zůstane a nic ji nepřepíše, dokud se nerozhodneš. Smažeš ji smazáním účtu.',
+          accountOpen: 'Odhlásit se nebo smazat účet',
           safety: 'Současná data se předtím uloží do samostatné zálohy v Automatických zálohách, takže je půjde obnovit.',
           exportFirst: 'Tahle verze nemá automatické zálohy. Nejdřív si zálohu exportuj.',
           start: 'Smazat všechna data…',
@@ -479,11 +486,11 @@
         version: 'verze {version}',
         platform: { desktop: 'Windows', android: 'Android', ios: 'iPhone', web: 'Web' },
         privacyTitle: 'Tvoje data',
-        privacySub: 'Bez účtu a bez cloudu',
-        privacy: 'VEYVO nemá účet ani cloud. Běhy, regeneraci, zdravotní odpovědi, plán ani profil samo nikam neposílá.',
-        privacyOut: 'Ven odcházejí data jen přes volitelné propojení: Strava (načítání tvých běhů) a intervals.icu (odesílání tréninků). Kontrola aktualizací se GitHubu ptá na nejnovější verzi a novou verzi z něj stahuje.',
-        privacyOutStore: 'Ven odcházejí data jen přes volitelné propojení s intervals.icu, když do něj pošleš trénink.',
-        privacyHealth: 'Běhy z Apple Zdraví VEYVO jen čte a ukládá v tomto iPhonu. Nikam je neposílá a do Zdraví nic nezapisuje.',
+        privacySub: 'V tomto zařízení, účet je nepovinný',
+        privacy: 'Běhy, regenerace, zdravotní odpovědi, plán i profil jsou v tomto zařízení. Bez účtu je VEYVO samo nikam neposílá. S účtem odesílá jen zálohu, kterou zašifruje už zařízení: server ji uloží, ale přečíst ji neumí.',
+        privacyOut: 'Jinak odcházejí data ven jen přes volitelné propojení: Strava (načítání tvých běhů) a intervals.icu (odesílání tréninků). Kontrola aktualizací se GitHubu ptá na nejnovější verzi a novou verzi z něj stahuje.',
+        privacyOutStore: 'Jinak odcházejí data ven jen přes volitelné propojení s intervals.icu, když do něj pošleš trénink.',
+        privacyHealth: 'Běhy z Apple Zdraví VEYVO jen čte a ukládá v tomto iPhonu. Do Zdraví nic nezapisuje a běhy odcházejí jen zašifrované v záloze, když si k ní založíš účet.',
         privacyPolicy: 'Zásady ochrany osobních údajů',
         healthTitle: 'Zdravotní upozornění',
         healthSub: 'Obecné rady, ne lékařská péče',
@@ -512,12 +519,12 @@
       },
       lead: {
         profile: 'Your name, goal and the days you can run. VEYVO builds your plan from them and shows how far you are from your goal.',
-        training: 'Your training plan, time for running, health questions and where VEYVO gets your heart rate from. VEYVO does not send them anywhere.',
+        training: 'Your training plan, time for running, health questions and where VEYVO gets your heart rate from. They leave the device only encrypted in the cloud backup, if you turn it on.',
         appearance: 'Theme and language change right away and stay saved.',
         connections: 'Both services are optional. Without them VEYVO works fully offline.',
         connectionsStore: 'The intervals.icu link is optional. Without it VEYVO works fully offline.',
         connectionsIos: 'Apple Health and intervals.icu are both optional. Without them VEYVO works fully offline.',
-        data: 'Everything is stored on this device; VEYVO has no cloud. Download a backup to a file and restore it here.',
+        data: 'Everything is stored on this device. Download a backup to a file, or turn on an encrypted cloud backup with an account.',
         updates: 'New VEYVO versions and how to install them.',
         about: 'Version, privacy, health notice and licences.'
       },
@@ -733,7 +740,7 @@
         errorTitle: 'The last import failed.',
         ignored: { one: '{n} deleted Apple Health run is not imported again.', other: '{n} deleted Apple Health runs are not imported again.' },
         restoreIgnored: 'Allow importing again',
-        reads: 'VEYVO only reads running workouts, distance and heart rate from Health. It writes nothing to Health and sends no data off this iPhone.',
+        reads: 'VEYVO only reads running workouts, distance and heart rate from Health. It writes nothing to Health. The data leaves this iPhone only encrypted inside the backup, if you create an account for it.',
         rules: 'The first import reads the last 90 days, later ones only new runs. When you also log a run by hand, your time and distance win.',
         permission: 'You can change what VEYVO may read in the Health app, in your profile settings, in the list of apps.'
       },
@@ -770,6 +777,11 @@
         storeNone: 'This version cannot store the key safely.'
       },
       data: {
+        account: {
+          title: 'Account and cloud backup',
+          sub: 'Optional. For when you delete the app or change your phone.',
+          text: 'Your data stays on this device. With an account it is also backed up to the VEYVO server on its own. The backup is encrypted here first and the server cannot read it.'
+        },
         deviceTitle: 'On this device',
         deviceSub: 'Runs, recovery, training plan, profile and your Before the run settings.',
         runsLabel: { one: 'run', other: 'runs' },
@@ -817,8 +829,8 @@
         },
         auto: {
           title: 'Automatic backups',
-          sub: 'VEYVO saves a backup once a day and keeps the latest {n}. Before replacing or deleting your data it also saves a separate copy.',
-          kind: { replace: 'before a replace', wipe: 'before deleting data' },
+          sub: 'VEYVO saves a backup once a day and keeps the latest {n}. Before replacing, deleting or merging your data with the cloud backup it also saves a separate copy.',
+          kind: { replace: 'before a replace', wipe: 'before deleting data', merge: 'before merging the cloud backup' },
           lastFailed: 'The last automatic backup could not be saved: {message}',
           empty: 'No automatic backup yet. The first one is made after your first change.',
           failed: 'The backup list could not be loaded: {message}',
@@ -833,6 +845,8 @@
           sub: 'Cannot be undone on this device',
           text: 'Deletes runs, recovery, training plan, health answers, profile and your Before the run settings. Theme, language and connections stay.',
           strava: 'A connected Strava then imports the runs from the last 45 days again.',
+          account: 'The backup on the VEYVO server stays, and nothing overwrites it until you decide. You delete it by deleting the account.',
+          accountOpen: 'Sign out or delete the account',
           safety: 'The current data is saved to a separate backup under Automatic backups first, so you can restore it.',
           exportFirst: 'This version has no automatic backups. Export a backup first.',
           start: 'Delete all data…',
@@ -914,11 +928,11 @@
         version: 'version {version}',
         platform: { desktop: 'Windows', android: 'Android', ios: 'iPhone', web: 'Web' },
         privacyTitle: 'Your data',
-        privacySub: 'No account, no cloud',
-        privacy: 'VEYVO has no account and no cloud. It does not send your runs, recovery, health answers, plan or profile anywhere by itself.',
-        privacyOut: 'Data leaves the device only through the optional links: Strava (importing your runs) and intervals.icu (sending workouts). The update check asks GitHub for the newest version and downloads new versions from it.',
-        privacyOutStore: 'Data leaves the device only through the optional intervals.icu link, when you send a workout there.',
-        privacyHealth: 'VEYVO only reads runs from Apple Health and keeps them on this iPhone. It sends them nowhere and writes nothing to Health.',
+        privacySub: 'On this device, the account is optional',
+        privacy: 'Runs, recovery, health answers, plan and profile are on this device. Without an account VEYVO sends them nowhere by itself. With an account it sends only a backup that the device encrypts first: the server stores it but cannot read it.',
+        privacyOut: 'Otherwise data leaves the device only through the optional links: Strava (importing your runs) and intervals.icu (sending workouts). The update check asks GitHub for the newest version and downloads new versions from it.',
+        privacyOutStore: 'Otherwise data leaves the device only through the optional intervals.icu link, when you send a workout there.',
+        privacyHealth: 'VEYVO only reads runs from Apple Health and keeps them on this iPhone. It writes nothing to Health, and the runs leave it only encrypted inside the backup, if you create an account for it.',
         privacyPolicy: 'Privacy policy',
         healthTitle: 'Health notice',
         healthSub: 'General guidance, not medical care',
@@ -949,7 +963,7 @@
   const SECTION_ICON = Object.freeze({ profile: 'user', training: 'plan', appearance: 'sun', connections: 'link', data: 'database', updates: 'download', about: 'info' });
   const SECTION_ALIASES = Object.freeze({
     strava: 'connections', intervals: 'connections', connection: 'connections', language: 'appearance', theme: 'appearance',
-    backup: 'data', backups: 'data', update: 'updates', goal: 'profile', days: 'profile',
+    backup: 'data', backups: 'data', account: 'data', update: 'updates', goal: 'profile', days: 'profile',
     plan: 'training', screening: 'training', heartRate: 'training', hours: 'training'
   });
   // Health screening (docs/plan-engine.md §8): 7 questions in this order, answers[i] === true means "yes".
@@ -1700,6 +1714,7 @@
       const st = app.state(), dv = app.derived();
       if (activePlan(st) && (dv.planError || screeningStatus(st.training && st.training.safety, app.today()).key === 'expired')) return 'attention';
     }
+    if (section === 'data' && accountUi() && ['hold', 'error', 'signedOut'].indexOf(accountUi().status().state) >= 0) return 'attention';
     if (section === 'updates') {
       const u = updateView(app.updates.status(), app.updates.supported);
       if (u.key === 'ready' || u.key === 'available') return 'update';
@@ -2646,9 +2661,38 @@
       button('btn-secondary', t('data.import'), { key: 'set-import', icon: 'upload', busy: view.reading, onClick: () => fileInput.click() }),
       fileInput);
     return h('div.set-groups', { class: view.enter ? 'stagger' : null },
+      accountGroup(),
       group({ id: 'device', icon: 'database', title: t('data.deviceTitle'), sub: t('data.deviceSub'), body: [board, actions, note('file', t('data.fileHint'), 'set-note-faint'), note('info', t('data.versionHint'), 'set-note-faint'), importPanel()] }),
       autoGroup(),
       dangerGroup());
+  }
+
+  /** VeyvoUI.account (ui/account.js, loaded after this file), or null. */
+  function accountUi() { return UI.account && UI.account.status ? UI.account : null; }
+
+  /** The optional account: its state in one line and the way to its dialog. */
+  function accountGroup() {
+    const A = accountUi();
+    if (!A) return null;
+    const st = A.status();
+    const head = { id: 'account', icon: 'lock', title: t('data.account.title'), sub: t('data.account.sub') };
+    const open = (mode, key, cls, label, ic) => button(cls, label, { key, icon: ic, onClick: () => app.dialogs.open('account', { mode }) });
+    if (!st.supported) return group(Object.assign(head, { body: [h('p.set-text', A.text('unsupported'))] }));
+    if (!st.signedIn && st.state !== 'signedOut') {
+      return group(Object.assign(head, { body: [h('p.set-text', t('data.account.text')),
+        h('div.btn-row.set-actions', open('create', 'set-acc-create', 'btn-primary', A.text('create.open'), 'plus'), open('signIn', 'set-acc-signin', 'btn-secondary', A.text('signIn.open')))] }));
+    }
+    const c = A.chip(st);
+    return group(Object.assign(head, {
+      end: chip(c.kind, c.label, c.icon),
+      body: [
+        st.email ? h('p.set-text.set-acc-mail', st.email) : null,
+        h('p.set-text', A.statusText(st)),
+        h('div.btn-row.set-actions',
+          st.state === 'signedOut' ? open('signIn', 'set-acc-signin', 'btn-primary', A.text('signIn.again')) : open('main', 'set-acc-open', 'btn-secondary', A.text('main.open'), 'settings'),
+          st.signedIn && !st.hold && st.state !== 'empty' ? button('btn-ghost', A.text('main.now'), { key: 'set-acc-now', icon: 'upload', busy: st.state === 'saving', onClick: () => A.backupNow() }) : null)
+      ]
+    }));
   }
 
   async function exportBackup() {
@@ -2691,7 +2735,7 @@
     const m = meta || {};
     const parsed = Store.parseBackup(text);
     if (!parsed.ok) view.importing = { error: app.t('store.error.' + parsed.error), name: m.name || null };
-    else view.importing = { parsed, name: m.name || null, auto: !!m.auto, summary: importSummary(app.state(), parsed) };
+    else view.importing = { parsed, name: m.name || null, auto: !!m.auto, applied: typeof m.applied === 'function' ? m.applied : null, guard: typeof m.guard === 'function' ? m.guard : null, undo: typeof m.undo === 'function' ? m.undo : null, refused: m.refused || '', summary: importSummary(app.state(), parsed) };
     view.appear.add('import');
     if (view.phone) { render(); scrollToSection('data', true); } else if (view.section !== 'data') select('data'); else render();
     focusKey(view.importing.error ? 'set-import-other' : 'set-merge');
@@ -2758,7 +2802,11 @@
   }
 
   /** Puts back a whole earlier state (+ nutrition) after replace / wipe, incl. theme and language. */
-  function undoTo(prevState, prevNutrition) {
+  function undoTo(prevState, prevNutrition, o) {
+    const opts = o || {};
+    // whoever has to know about the Undo (the account) hears of it before the data goes back
+    if (opts.onUndo) opts.onUndo();
+    if (opts.legacyAdded) { try { root.localStorage.removeItem(Store.LEGACY_BACKUP_KEY); } catch (e) { /* storage blocked */ } }
     const copy = JSON.parse(JSON.stringify(prevState));
     const r = updateWithNutrition(copy, prevNutrition === undefined ? null : prevNutrition, { reason: 'undo', toast: app.t('ui.toast.undone') });
     if (!r.ok) return;
@@ -2790,59 +2838,104 @@
     }
   }
 
-  /** A restored backup that carries pre-0.4 data (chatHistory, …) keeps it for the next exports. */
+  /** A restored backup that carries pre-0.4 data (chatHistory, …) keeps it for the next exports. -> true when it was added (its Undo removes it). */
   function keepLegacy(parsed) {
-    if (parsed && parsed.legacy && !app.storage.get(Store.LEGACY_BACKUP_KEY)) app.storage.set(Store.LEGACY_BACKUP_KEY, JSON.stringify(parsed.legacy));
+    if (!parsed || !parsed.legacy || app.storage.get(Store.LEGACY_BACKUP_KEY)) return false;
+    app.storage.set(Store.LEGACY_BACKUP_KEY, JSON.stringify(parsed.legacy));
+    return true;
   }
 
-  function applyMerge() {
-    const im = view.importing;
-    if (!im || !im.parsed) return;
-    const res = Store.applyBackup(app.state(), im.parsed, { mode: 'merge' });
-    if (!res.ok) { app.toast(app.t('store.error.' + (res.error || 'backup-invalid')), { kind: 'error' }); return; }
+  /**
+   * Merges a parsed backup into the stored data (one Undo). Used by the import preview; a backup of the account
+   * whose sign-in is another one by now is refused (guard). toast(detail) -> the toast text.
+   */
+  function mergeParsed(parsed, options) {
+    const res = Store.applyBackup(app.state(), parsed, { mode: 'merge' });
+    if (!res.ok) return { ok: false, error: res.error || 'backup-invalid' };
     const nutritionBefore = app.storage.get(Store.NUTRITION_KEY);
     const st = res.stats || { added: 0, updated: 0, unchanged: 0 };
     const detail = [st.added ? app.t('store.notice.runsAdded', { n: st.added }) : null, st.updated ? app.t('store.notice.runsUpdated', { n: st.updated }) : null,
       !st.added && !st.updated && st.unchanged ? app.t('store.notice.runsUnchanged', { n: st.unchanged }) : null].filter(Boolean).join(' ');
-    const r = updateWithNutrition(res.state, res.nutrition && !nutritionBefore ? res.nutrition : undefined, { reason: 'backup-merge', toast: t('data.preview.merged', { detail }), undo: true });
-    if (!r.ok) { render(); return; }
+    const r = applyState(res.state, res.nutrition && !nutritionBefore ? res.nutrition : undefined, { reason: options.reason, toast: options.toast(detail), legacy: parsed, onUndo: options.onUndo });
+    if (!r.ok) return { ok: false, shown: true, error: (r.errors && r.errors[0]) || 'failed' };
+    return { ok: true, stats: st };
+  }
+
+  /** Stores a merged state (and nutrition, and the pre-0.4 data of o.legacy); the Undo takes all of it back and calls o.onUndo first. Theme and language follow. */
+  function applyState(nextState, nutrition, o) {
+    const prev = app.state(), prevNutrition = app.storage.get(Store.NUTRITION_KEY);
+    const r = updateWithNutrition(nextState, nutrition, { reason: o.reason });
+    if (!r.ok) return r;
+    if (nextState.language !== app.language()) app.setLanguage(nextState.language);
+    if (nextState.theme !== app.theme()) app.setTheme(nextState.theme);
+    const legacyAdded = o.legacy ? keepLegacy(o.legacy) : false;
+    app.toast(o.toast, { kind: 'success', action: { label: app.t('ui.toast.undo'), run: () => undoTo(prev, prevNutrition, { legacyAdded, onUndo: o.onUndo }) } });
+    return r;
+  }
+
+  /** A preview that belongs to another sign-in is closed. -> false when there is nothing to apply any more. */
+  function checkImport(quiet) {
+    const im = view.importing;
+    if (!im || !im.guard || im.guard()) return true;
     view.importing = null;
-    keepLegacy(im.parsed);
+    if (!quiet || im.refused) app.toast(im.refused, { kind: 'error' });
+    render();
+    return false;
+  }
+
+  function applyMerge() {
+    const im = view.importing;
+    if (!im || !im.parsed || !checkImport()) return;
+    const r = mergeParsed(im.parsed, { reason: 'backup-merge', toast: detail => t('data.preview.merged', { detail }), onUndo: im.undo });
+    if (!r.ok) { if (!r.shown) app.toast(app.t('store.error.' + r.error), { kind: 'error' }); render(); return; }
+    view.importing = null;
+    if (im.applied) im.applied('merge');
     render();
     focusKey('set-import');
   }
 
   async function applyReplace() {
     const im = view.importing;
-    if (!im || !im.parsed) return;
+    if (!im || !im.parsed || !checkImport()) return;
     const cur = app.state();
     const backupSupported = !!(P().backup && P().backup.supported);
     const body = h('div.set-confirm-body',
       h('p', t('data.preview.replaceBody', { current: fmt.count('common.count.runs', cur.runHistory.length), incoming: fmt.count('common.count.runs', im.summary.runs) })),
       backupSupported ? h('p.set-text-faint', t('data.preview.replaceSafety')) : null);
     const ok = await app.confirm({ title: t('data.preview.replaceTitle'), body, confirmLabel: t('data.preview.replace'), danger: true });
-    if (!ok) return;
+    if (!ok || view.importing !== im || !checkImport()) return;
+    const r = await replaceParsed(im.parsed, t('data.preview.replaced'), im.undo);
+    if (!r.ok) { render(); return; }
+    view.importing = null;
+    if (im.applied) im.applied('replace');
+    render();
+  }
+
+  /**
+   * Replaces the data on the device with a parsed backup: a safety copy first (asks again when that fails), theme
+   * and language follow, the toast has an Undo. Used by the import preview and by the account (an empty device).
+   */
+  async function replaceParsed(parsed, toast, onUndo) {
     const prev = app.state();
     const prevNutrition = app.storage.get(Store.NUTRITION_KEY);
     const safety = await safetySnapshot(prev, prevNutrition, 'replace');
     if (safety.supported && !safety.ok) {
       // The confirm promised a backup of the current data: say it failed and ask again (as wipeAll).
       const go = await app.confirm({ title: t('data.danger.safetyFailedTitle'), body: t('data.danger.safetyFailed', { message: app.errorText(safety.error) }), confirmLabel: t('data.preview.replace'), danger: true });
-      if (!go) return;
+      if (!go) return { ok: false };
     }
-    const res = Store.applyBackup(app.state(), im.parsed, { mode: 'replace' });
-    if (!res.ok) { app.toast(app.t('store.error.' + (res.error || 'backup-invalid')), { kind: 'error' }); return; }
+    const res = Store.applyBackup(app.state(), parsed, { mode: 'replace' });
+    if (!res.ok) { app.toast(app.t('store.error.' + (res.error || 'backup-invalid')), { kind: 'error' }); return { ok: false }; }
     const r = updateWithNutrition(res.state, res.nutrition || null, { reason: 'backup-replace' });
-    if (!r.ok) { render(); return; }
-    view.importing = null;
-    keepLegacy(im.parsed);
+    if (!r.ok) return { ok: false };
+    const legacyAdded = keepLegacy(parsed);
     if (res.state.language !== app.language()) app.setLanguage(res.state.language);
     if (res.state.theme !== app.theme()) app.setTheme(res.state.theme);
     if (app.strava.supported) app.strava.refresh().catch(() => null);
     view.draft = draftFromProfile(app.state().profile);
     view.errors = {};
-    app.toast(t('data.preview.replaced'), { kind: 'success', action: { label: app.t('ui.toast.undo'), run: () => undoTo(prev, prevNutrition) } });
-    render();
+    app.toast(toast, { kind: 'success', action: { label: app.t('ui.toast.undo'), run: () => undoTo(prev, prevNutrition, { legacyAdded, onUndo }) } });
+    return { ok: true };
   }
 
   // ---------------------------------------------------------------- automatic backups
@@ -2916,6 +3009,11 @@
     const st = app.strava.status();
     body.push(h('p.set-text', t('data.danger.text')));
     if (app.strava.supported && st.connected) body.push(note('link', t('data.danger.strava'), 'set-note-faint'));
+    // the copy on the account server is another thing: deleting data here leaves it alone
+    if (accountUi() && (accountUi().status().signedIn || accountUi().status().state === 'signedOut')) {
+      body.push(note('lock', t('data.danger.account'), 'set-note-faint'));
+      body.push(h('button.btn-link.set-ext', { type: 'button', dataset: { key: 'set-wipe-account' }, onClick: () => app.dialogs.open('account', { mode: 'main' }) }, h('span', t('data.danger.accountOpen')), icon('chevron-right', 14)));
+    }
     body.push(note(backup ? 'check' : 'warning', backup ? t('data.danger.safety') : t('data.danger.exportFirst'), backup ? 'set-note-faint' : 'set-note-warn'));
     if (!w.open) {
       body.push(h('div.btn-row.set-actions', button('btn-danger', t('data.danger.start'), { key: 'set-wipe-start', icon: 'trash', onClick: () => { w.open = true; w.text = ''; view.appear.add('wipe'); render(); focusKey('set-wipe-input'); } })));
@@ -3161,7 +3259,7 @@
     if (view.handle && view.handle.isOpen()) {
       applyParams(p);
       if (p.section) select(p.section);
-      if (p.backupText) startImport(String(p.backupText), { name: p.backupName });
+      if (p.backupText) startImport(String(p.backupText), { name: p.backupName, applied: p.backupApplied, undo: p.backupUndo, guard: p.backupGuard, refused: p.backupRefused });
       return view.handle;
     }
     view = freshView();
@@ -3199,7 +3297,8 @@
       app.on('language', onLanguage),
       app.on('strava', st => { if (st && st.connected) view.strava.waiting = false; if (st && (!st.connected || !st.lastError)) stravaAuthFailed = false; render(); }),
       app.on('updates', st => { if (st && st.type && ['checking', 'progress', 'installing'].indexOf(st.type) < 0) view.updateAt = new Date(); render(); }),
-      app.on('backup', () => { view.backups.list = null; render(); })
+      app.on('backup', () => { view.backups.list = null; render(); }),
+      accountUi() ? accountUi().on(() => { checkImport(true); render(); }) : () => {}
     ];
     if (root.matchMedia) {
       view.mq = root.matchMedia('(max-width: 760px)');
@@ -3211,7 +3310,7 @@
     if (view.phone) { if (p.section || p.connect) scrollToSection(view.section, false); }
     else focusKey('set-tab:' + view.section);
     if (view.strava.open) focusKey('set-strava-secret');
-    if (p.backupText) startImport(String(p.backupText), { name: p.backupName });
+    if (p.backupText) startImport(String(p.backupText), { name: p.backupName, applied: p.backupApplied, undo: p.backupUndo, guard: p.backupGuard, refused: p.backupRefused });
     ensureVersion();
     return hd;
   }
@@ -3223,6 +3322,8 @@
     SCREENING_IDS, SCREENING_VERSION, WEEKLY_HOURS, GOAL_METERS, PLAN_DIALOG,
     sectionsFor, connectionsFor, healthKey, healthToast, importHealth, sectionOf, parseTarget, parseKm, presetOf, draftFromProfile, draftKey, profilePatch, goalPace, goalPreview,
     draftKm, dataCounts, isDateKey, goalMetersOf, goalKeyOf, planGoalDiffers, planDaysDiffer, activePlan, regenQuestion, screeningStatus, planInfo, hrInfo, hoursUpdate, singlesUpdate, goalLabel,
-    isReauthError, backupFileName, confirmWord, confirmMatches, maskKey, athleteName, wipeState, importSummary, updateView
+    isReauthError, backupFileName, confirmWord, confirmMatches, maskKey, athleteName, wipeState, importSummary, updateView,
+    // used by ui/account.js
+    replaceParsed, applyState, safetySnapshot, whenText
   };
 })(globalThis);

@@ -23,6 +23,7 @@ const ORDER = [
   ['src/core/export/apple.js', 'VeyvoApple'],
   ['src/core/export/zwo.js', 'VeyvoZwo'],
   ['src/core/export/intervals.js', 'VeyvoIntervals'],
+  ['src/core/account.js', 'VeyvoAccount'],
   ['src/training-context.js', 'VeyvoTraining'],
   ['src/platform.js', 'VeyvoPlatform']
 ];

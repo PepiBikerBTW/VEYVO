@@ -1,0 +1,32 @@
+[Unit]
+Description=VEYVO accounts and encrypted backups
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/.local/lib/veyvo-accounts/current
+EnvironmentFile=%h/.config/veyvo-accounts/server.env
+ExecStartPre=/usr/bin/mountpoint --quiet /srv/apps
+ExecStart=/usr/local/bin/node --disable-warning=ExperimentalWarning main.js
+Restart=on-failure
+RestartSec=10
+UMask=0077
+MemoryMax=512M
+TasksMax=64
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/srv/apps/VEYVO
+InaccessiblePaths=-%h/.ssh -%h/.veyvo-keys -%h/.cloudflared -%h/.gnupg -%h/.claude -%h/.config/gh -%h/.t3
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictSUIDSGID=yes
+ProtectKernelTunables=yes
+SystemCallFilter=@system-service
+SystemCallArchitectures=native
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=default.target

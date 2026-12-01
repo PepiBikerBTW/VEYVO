@@ -13,13 +13,13 @@ VEYVO: běžecký deník a plán
 ## Krátký popis (max. 80 znaků)
 <!-- field: short | max: 80 -->
 ```text
-Běžecký deník a plán tréninku bez účtu. Trénink pak pošleš do hodinek.
+Běžecký deník a plán tréninku. Trénink pak pošleš do hodinek.
 ```
 
 ## Úplný popis (max. 4000 znaků)
 <!-- field: full | max: 4000 -->
 ```text
-VEYVO je běžecký deník a plán tréninku. Zapíšeš běh a VEYVO z tvých vlastních běhů spočítá tempo, ukáže, kolik ti chybí do cíle, a sestaví plán na dny, kdy můžeš běhat. Trénink pak pošleš do hodinek. Nepotřebuješ účet: data jsou v telefonu a VEYVO je samo nikam neposílá.
+VEYVO je běžecký deník a plán tréninku. Zapíšeš běh a VEYVO z tvých vlastních běhů spočítá tempo, ukáže, kolik ti chybí do cíle, a sestaví plán na dny, kdy můžeš běhat. Trénink pak pošleš do hodinek. Účet nepotřebuješ: data jsou v telefonu. Když chceš, zapneš si zašifrovanou zálohu.
 
 Přehled
 • Dnešní doporučení: běh, nebo volno, a kdy je další trénink
@@ -54,9 +54,10 @@ Před během
 Časový plán jídla a pití před během, výpočet občerstvení pro běhy delší než 75 minut a kontrolní seznam před odchodem. Obecné rady pro zdravé dospělé s odkazy na zdroje (NSW Institute of Sport, Australian Institute of Sport, Cleveland Clinic).
 
 Tvoje data
-• Bez účtu, bez reklam, bez analytiky a sledování
+• Bez reklam, bez analytiky a sledování
 • Data jsou v telefonu a aplikace funguje offline
 • Automatická denní záloha v telefonu a záloha do souboru, kterou obnovíš i v jiném zařízení
+• Nepovinný účet se zálohou pro nový telefon: zálohu zašifruje už tvoje zařízení a server ji neumí přečíst. Server v noci (středoevropského času) bývá vypnutý, záloha pak počká
 • Propojení s intervals.icu je volitelné a používá tvůj vlastní API klíč
 • Česky i anglicky, tmavý i světlý motiv
 
@@ -71,7 +72,7 @@ Garmin, Apple Watch, COROS, Suunto, Huawei, Amazfit, Polar, Samsung, Pixel Watch
 Play Console: *Vydání › (stopa) › Vytvořit vydání › Poznámky k vydání*, jazyk `<cs-CZ>`.
 <!-- field: release-notes | max: 500 -->
 ```text
-První vydání na Google Play. Deník běhů, tréninkový plán na 5 km až maraton nebo kondici, odhad času jako rozpětí, výkonnost z tvých běhů, trénink do hodinek přes intervals.icu nebo jako soubor a rady před během. Česky i anglicky, bez účtu a bez reklam.
+První vydání na Google Play. Deník běhů, tréninkový plán na 5 km až maraton nebo kondici, odhad času jako rozpětí, výkonnost z tvých běhů, trénink do hodinek přes intervals.icu nebo jako soubor a rady před během. Česky i anglicky, bez reklam, účet se zálohou je nepovinný.
 ```
 
 ## Kategorie a kontakty

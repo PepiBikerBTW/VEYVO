@@ -24,8 +24,8 @@
  *   showInFolder(path): Promise<boolean>
  *   openExternal(url): Promise<void>                  http/https only
  *   http({ url, method, headers, body }): Promise<{ status, ok, text, json, headers }>
- *                                                     https://intervals.icu, plus GitHub's API in the
- *                                                     'github' channel only (httpHostsFor)
+ *                                                     https://intervals.icu and the account server, plus
+ *                                                     GitHub's API in the 'github' channel only (httpHostsFor)
  *   secrets: { supported, encrypted, get(name), set(name, value), remove(name) }
  *                                                     names [a-z0-9-]{1,40}
  *   backup: { supported, snapshot(json): Promise<{ path }>, list(), read(name) }
@@ -79,14 +79,19 @@
 
   // Build channels (src/build-info.js): 'github' plus the store channels. Unknown values count as 'github'.
   const CHANNELS = Object.freeze(['github', 'play', 'appstore']);
-  // intervals.icu: the workout push, in every build. GitHub's API: the Android update check, GitHub build only.
-  const STORE_HTTP_HOSTS = Object.freeze(['intervals.icu']);
+  // The host of the optional account (docs/accounts.md); VeyvoAccount.SERVER names the same host (tests/account-ui.test.js).
+  const ACCOUNT_HOST = 'api.veyvo.app';
+  // intervals.icu: the workout push, the account server: the encrypted backup, both in every build.
+  // GitHub's API: the Android update check, GitHub build only.
+  const STORE_HTTP_HOSTS = Object.freeze(['intervals.icu', ACCOUNT_HOST]);
   // #if-channel github
-  const GITHUB_HTTP_HOSTS = Object.freeze(['intervals.icu', 'api.github.com']);
+  const GITHUB_HTTP_HOSTS = Object.freeze(['intervals.icu', ACCOUNT_HOST, 'api.github.com']);
   // #end-channel
   const HTTP_HOSTS = httpHostsFor(buildInfo(root.window).channel);
   const HTTP_METHODS = Object.freeze(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE']);
   const HTTP_TIMEOUT_MS = 15000;
+  // A backup of the account server holds up to 3 MiB of ciphertext (4 MiB as base64): a slow phone network needs longer.
+  const HTTP_BACKUP_TIMEOUT_MS = 60000;
   const MAX_HTTP_BODY_CHARS = 5 * 1024 * 1024;
   const MAX_HTTP_RESPONSE_BYTES = 10 * 1024 * 1024;
   const MAX_FILE_BYTES = 50 * 1024 * 1024;
@@ -98,7 +103,10 @@
   // Safety copies made right before a destructive step (Nahradit, Smazat vše): one file each, never
   // overwritten by the daily backup or by each other, pruned separately (newest SAFETY_KEEP stay).
   const SAFETY_KEEP = 10;
-  const SAFETY_KINDS = Object.freeze(['replace', 'wipe']);
+  const SAFETY_KINDS = Object.freeze(['replace', 'wipe', 'merge']);
+  // 'merge' copies (a backup of another device was merged in) are pruned on their own, so a day with many of
+  // them never pushes out the copy made before a replace or a wipe.
+  const MERGE_KEEP = 3;
   const BACKUP_DIR = 'backups';
   // Apple Watch: a scheduled workout appears in the Workout app at this local hour of its day.
   const WATCH_SCHEDULE_HOUR = 7;
@@ -232,6 +240,12 @@
     if (!u) return false;
     if (u.protocol !== 'https:' && u.protocol !== 'http:') return false;
     return Boolean(u.hostname) && !u.username && !u.password;
+  }
+
+  /** How long a request may take: 15 s, a backup of the account server 60 s. */
+  function httpTimeoutFor(url) {
+    const u = parseUrl(url);
+    return u && u.hostname === ACCOUNT_HOST && u.pathname === '/v1/backup' ? HTTP_BACKUP_TIMEOUT_MS : HTTP_TIMEOUT_MS;
   }
 
   function headerList(headers) {
@@ -598,7 +612,7 @@
   }
 
   /**
-   * '2026-11-27' -> 'veyvo-2026-11-27.json' (the daily backup); with { kind: 'replace' | 'wipe', time:
+   * '2026-11-27' -> 'veyvo-2026-11-27.json' (the daily backup); with { kind: 'replace' | 'wipe' | 'merge', time:
    * 'HHMMSS' } -> 'veyvo-2026-11-27-101500-before-replace.json' (a safety copy). Null for anything invalid.
    */
   function backupFileName(dateKey, options) {
@@ -609,7 +623,7 @@
     return 'veyvo-' + dateKey + '-' + o.time + '-before-' + o.kind + '.json';
   }
 
-  /** backupInfo(name) -> { name, date, time, kind: 'daily' | 'replace' | 'wipe' } or null. */
+  /** backupInfo(name) -> { name, date, time, kind: 'daily' | 'replace' | 'wipe' | 'merge' } or null. */
   function backupInfo(name) {
     if (typeof name !== 'string') return null;
     const m = BACKUP_NAME_RE.exec(name);
@@ -641,11 +655,12 @@
     const safetyLimit = Number.isInteger(safetyKeep) && safetyKeep >= 1 ? safetyKeep : SAFETY_KEEP;
     const sorted = sortBackupNames(names);
     const daily = sorted.filter(function (name) { return backupInfo(name).kind === 'daily'; });
-    const safety = sorted.filter(function (name) { return backupInfo(name).kind !== 'daily'; });
-    return daily.slice(limit).concat(safety.slice(safetyLimit));
+    const merges = sorted.filter(function (name) { return backupInfo(name).kind === 'merge'; });
+    const safety = sorted.filter(function (name) { return ['daily', 'merge'].indexOf(backupInfo(name).kind) < 0; });
+    return daily.slice(limit).concat(safety.slice(safetyLimit), merges.slice(MERGE_KEEP));
   }
 
-  /** snapshot() options -> the safety kind ('replace' | 'wipe') or null for the daily backup. */
+  /** snapshot() options -> the safety kind ('replace' | 'wipe' | 'merge') or null for the daily backup. */
   function snapshotKind(options) {
     const kind = options && typeof options === 'object' ? options.kind : null;
     if (kind === undefined || kind === null || kind === 'daily') return null;
@@ -705,7 +720,7 @@
     cs: {
       error: {
         unsupported: 'Tahle funkce v této verzi VEYVO není dostupná.',
-        host_not_allowed: 'VEYVO se smí připojit jen k intervals.icu a GitHubu.',
+        host_not_allowed: 'VEYVO se smí připojit jen k intervals.icu, GitHubu a serveru záloh VEYVO.',
         invalid_url: 'Tohle není platná webová adresa.',
         invalid_request: 'Požadavek není platný.',
         timeout: 'Server neodpověděl do 15 sekund. Zkus to znovu.',
@@ -746,7 +761,7 @@
     en: {
       error: {
         unsupported: 'This feature is not available in this version of VEYVO.',
-        host_not_allowed: 'VEYVO may only connect to intervals.icu and GitHub.',
+        host_not_allowed: 'VEYVO may only connect to intervals.icu, GitHub and the VEYVO backup server.',
         invalid_url: 'That is not a valid web address.',
         invalid_request: 'The request is not valid.',
         timeout: 'The server did not respond within 15 seconds. Try again.',
@@ -786,10 +801,10 @@
     }
   });
 
-  // A store build talks to intervals.icu only, so its texts must not mention GitHub.
+  // A store build never talks to GitHub, so its texts must not mention it.
   const STORE_MESSAGES = Object.freeze({
-    cs: { error: { host_not_allowed: 'VEYVO se smí připojit jen k intervals.icu.' } },
-    en: { error: { host_not_allowed: 'VEYVO may only connect to intervals.icu.' } }
+    cs: { error: { host_not_allowed: 'VEYVO se smí připojit jen k intervals.icu a serveru záloh VEYVO.' } },
+    en: { error: { host_not_allowed: 'VEYVO may only connect to intervals.icu and the VEYVO backup server.' } }
   });
 
   /** MESSAGES for a build ({ store }): the store builds get STORE_MESSAGES on top. */
@@ -1115,7 +1130,7 @@
       },
       backup: {
         supported: has('backupSnapshot'),
-        /** snapshot(json, { kind? }): the daily backup, or with kind 'replace' | 'wipe' a separate safety copy. */
+        /** snapshot(json, { kind? }): the daily backup, or with kind 'replace' | 'wipe' | 'merge' a separate safety copy. */
         snapshot: function (json, options) {
           let kind = null;
           return attempt(function () { checkBackupJson(json); kind = snapshotKind(options); })
@@ -1224,16 +1239,17 @@
         const r = normalizeHttpRequest(request, { hosts: hosts });
         const Http = plugin('CapacitorHttp');
         const headers = Object.assign({}, r.headers);
+        const limit = httpTimeoutFor(r.url);
         const options = {
           url: r.url, method: r.method, headers: headers, responseType: 'text',
-          connectTimeout: HTTP_TIMEOUT_MS, readTimeout: HTTP_TIMEOUT_MS, disableRedirects: true
+          connectTimeout: HTTP_TIMEOUT_MS, readTimeout: limit, disableRedirects: true
         };
         if (r.body !== undefined) {
           // CapacitorHttp sends a body only together with a Content-Type header.
           if (!hasHeader(headers, 'content-type')) headers['Content-Type'] = 'text/plain; charset=utf-8';
           options.data = r.body;
         }
-        return withTimeout(Promise.resolve(Http.request(options)), HTTP_TIMEOUT_MS + 1000).catch(function (error) {
+        return withTimeout(Promise.resolve(Http.request(options)), limit + 1000).catch(function (error) {
           if (error && error.code === 'timeout') throw error;
           const message = errorMessage(error);
           throw codedError(/time(d)?\s?out/i.test(message) ? 'timeout' : 'network', message);
@@ -1925,7 +1941,11 @@
     buildInfo: buildInfo,
     httpHostsFor: httpHostsFor,
     HTTP_METHODS: HTTP_METHODS,
+    ACCOUNT_HOST: ACCOUNT_HOST,
     HTTP_TIMEOUT_MS: HTTP_TIMEOUT_MS,
+    HTTP_BACKUP_TIMEOUT_MS: HTTP_BACKUP_TIMEOUT_MS,
+    httpTimeoutFor: httpTimeoutFor,
+    MAX_HTTP_BODY_CHARS: MAX_HTTP_BODY_CHARS,
     MAX_HTTP_RESPONSE_BYTES: MAX_HTTP_RESPONSE_BYTES,
     MAX_FILE_BYTES: MAX_FILE_BYTES,
     MAX_FIT_BYTES: MAX_FIT_BYTES,
@@ -1934,6 +1954,7 @@
     BACKUP_KEEP: BACKUP_KEEP,
     SAFETY_KEEP: SAFETY_KEEP,
     SAFETY_KINDS: SAFETY_KINDS,
+    MERGE_KEEP: MERGE_KEEP,
     WEB_VERSION: WEB_VERSION,
     // #if-channel github
     RELEASES_LATEST_URL: RELEASES_LATEST_URL,

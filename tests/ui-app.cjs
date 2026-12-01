@@ -345,7 +345,7 @@ run('VEYVO UI: shell, onboarding, language, theme, legacy data, drag strip', asy
     const s = seg.getBoundingClientRect(), b = last.getBoundingClientRect(); return { inside: b.right <= s.right + 1 && b.left >= s.left - 1, w: Math.round(b.width) };`);
   t.ok(dist.inside && dist.w >= 44, '360 px: the goal "Vlastni" option is fully visible (' + JSON.stringify(dist) + ')');
   await t.js('T.closeDialogs()');
-  await t.exec(`VeyvoUI.app.dialogs.open('more', {}); await T.wait(() => document.querySelector('dialog[open] .switch'), 3000, 'more sheet'); await T.sleep(250);`);
+  await t.exec(`VeyvoUI.app.dialogs.open('more', {}); await T.wait(() => document.querySelector('dialog[open] .switch'), 3000, 'more sheet'); await T.settled();`);
   t.ok(await t.js("T.need('dialog[open] .switch').closest('label').getBoundingClientRect().height >= 44"), '360 px: the More sheet theme switch row is at least 44 px tall');
   await t.js('T.closeDialogs()');
   await t.js("T.go('nutrition')");

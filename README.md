@@ -12,6 +12,7 @@ VEYVO is a running journal for Windows and Android, in Czech and English. Log ea
 - **Před během (pre-run):** source-based nutrition and preparation timeline, carb calculator, checklist and notes.
 - **Do hodinek (send to watch):** Garmin `.fit` (USB), Apple Watch `.workout` (via iPhone), COROS / Suunto / Huawei / Amazfit / wireless Garmin via intervals.icu, Zwift / TrainingPeaks `.zwo`, and text for everything else.
 - **Data:** stored locally on the device, automatic daily backups on the device, export/import of backup files, optional Strava import (Windows).
+- **Account (optional):** an end-to-end encrypted cloud backup for when the app is deleted or the phone changes. Email, password and a recovery code; the server stores only ciphertext. It runs at the author's home and usually sleeps at night. Everything works without it. Protocol and operations: [docs/accounts.md](docs/accounts.md).
 - **Updates:** the Windows app and the Android APK from GitHub look for a new version every 4 hours. They download and install it on their own, or only report it when automatic updates are off (Settings › Aktualizace). The portable Windows app only reports a new version. The Google Play and App Store versions update through the store.
 
 ## Development

@@ -22,13 +22,13 @@ Plán, cíl a trénink do hodinek
 Dá se měnit kdykoli bez nové verze.
 <!-- field: promo | max: 170 -->
 ```text
-Plán na 5 km až maraton nebo kondici podle toho, kolik teď běháš. Zapiš běh a uvidíš tempo i cestu k cíli. Bez účtu a bez reklam, data jsou v iPhonu.
+Plán na 5 km až maraton nebo kondici podle toho, kolik teď běháš. Zapiš běh a uvidíš tempo i cestu k cíli. Bez reklam, účet je nepovinný.
 ```
 
 ## Popis (max. 4000 znaků)
 <!-- field: description | max: 4000 -->
 ```text
-VEYVO je běžecký deník a plán tréninku. Zapíšeš běh a VEYVO z tvých vlastních běhů spočítá tempo, ukáže, kolik ti chybí do cíle, a sestaví plán na dny, kdy můžeš běhat. Trénink pak přidáš do hodinek. Nepotřebuješ účet: data jsou v iPhonu a VEYVO je samo nikam neposílá.
+VEYVO je běžecký deník a plán tréninku. Zapíšeš běh a VEYVO z tvých vlastních běhů spočítá tempo, ukáže, kolik ti chybí do cíle, a sestaví plán na dny, kdy můžeš běhat. Trénink pak přidáš do hodinek. Účet nepotřebuješ: data jsou v iPhonu. Když chceš, zapneš si zašifrovanou zálohu.
 
 Přehled
 • Dnešní doporučení: běh, nebo volno, a kdy je další trénink
@@ -37,7 +37,7 @@ Přehled
 • Regenerace: spánek, únava a bolest svalů. Před klíčovým tréninkem i nemoc, bolest a volitelně ranní tep. VEYVO podle odpovědí navrhne trénovat podle plánu, zkrátit, přesunout, běžet lehce nebo odpočívat.
 
 Běhy z aplikace Zdraví
-Když to povolíš, VEYVO načte tvoje běhy z aplikace Zdraví (Apple Health). Přístup je jen pro čtení, do Zdraví VEYVO nic nezapisuje a načtené běhy nikam neposílá. Používá je v deníku a v plánu, třeba pro tepový limit lehkých běhů. Běhy můžeš zapisovat i ručně.
+Když to povolíš, VEYVO načte tvoje běhy z aplikace Zdraví (Apple Health). Přístup je jen pro čtení, do Zdraví VEYVO nic nezapisuje. Načtené běhy odcházejí jen zašifrované v záloze, když si ji s účtem zapneš. Používá je v deníku a v plánu, třeba pro tepový limit lehkých běhů. Běhy můžeš zapisovat i ručně.
 
 Můj plán
 • Plán sestavený podle tvého cíle, data závodu, dnů a toho, kolik teď běháš: 5 km, 10 km, půlmaraton, maraton nebo kondice bez závodu
@@ -65,9 +65,10 @@ Před během
 Časový plán jídla a pití před během, výpočet občerstvení pro běhy delší než 75 minut a kontrolní seznam před odchodem. Obecné rady pro zdravé dospělé s odkazy na zdroje (NSW Institute of Sport, Australian Institute of Sport, Cleveland Clinic).
 
 Tvoje data
-• Bez účtu, bez reklam, bez analytiky a sledování
+• Bez reklam, bez analytiky a sledování
 • Data jsou v iPhonu a aplikace funguje offline
 • Záloha do souboru, kterou obnovíš i v jiném zařízení
+• Nepovinný účet se zálohou pro nový telefon: zálohu zašifruje už tvoje zařízení a server ji neumí přečíst. Server v noci (středoevropského času) bývá vypnutý, záloha pak počká
 • Propojení s intervals.icu je volitelné a používá tvůj vlastní API klíč
 • Česky i anglicky, tmavý i světlý motiv
 
@@ -89,7 +90,7 @@ běh,běhání,tempo,5 km,10 km,maraton,intervaly,běžec,rekord,regenerace,kond
 U první verze aplikace App Store Connect toto pole nezobrazuje; text je pro další verzi nebo pro TestFlight (*Co testovat*).
 <!-- field: whats-new | max: 4000 -->
 ```text
-První vydání pro iPhone. Deník běhů, tréninkový plán na 5 km až maraton nebo kondici, odhad času jako rozpětí, výkonnost z tvých běhů, trénink do Apple Watch a dalších hodinek, načítání běhů z aplikace Zdraví a rady před během. Česky i anglicky, bez účtu a bez reklam.
+První vydání pro iPhone. Deník běhů, tréninkový plán na 5 km až maraton nebo kondici, odhad času jako rozpětí, výkonnost z tvých běhů, trénink do Apple Watch a dalších hodinek, načítání běhů z aplikace Zdraví a rady před během. Česky i anglicky, bez reklam, účet se zálohou je nepovinný.
 ```
 
 ## Ostatní pole

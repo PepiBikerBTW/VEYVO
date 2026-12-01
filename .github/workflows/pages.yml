@@ -2,6 +2,7 @@
 #   https://pepibikerbtw.github.io/VEYVO/            landing
 #   https://pepibikerbtw.github.io/VEYVO/privacy/    privacy policy (linked from the app and both stores)
 #   https://pepibikerbtw.github.io/VEYVO/support/    support URL for both stores
+#   https://pepibikerbtw.github.io/VEYVO/account-deletion/  account deletion URL for Google Play
 # One-time setup by the owner: Settings > Pages > Build and deployment > Source: "GitHub Actions".
 name: Pages
 
@@ -29,7 +30,7 @@ jobs:
       - name: Check the site
         run: |
           set -eu
-          for page in site/index.html site/privacy/index.html site/support/index.html; do
+          for page in site/index.html site/privacy/index.html site/support/index.html site/account-deletion/index.html; do
             test -s "$page" || { echo "missing $page"; exit 1; }
           done
           # No unfilled placeholders and nothing loaded from other hosts (fonts and scripts are local).

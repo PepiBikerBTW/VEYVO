@@ -582,7 +582,7 @@
       },
       running: {
         title: 'Tvoje běhání',
-        lead: 'Podle odpovědí nastavíme začátek plánu. VEYVO je nikam neposílá.',
+        lead: 'Podle odpovědí nastavíme začátek plánu. Zůstanou v zařízení (a zašifrované v záloze, když si ji zapneš).',
         continuous: 'Uběhneš 30 minut bez zastavení?',
         continuousNo: 'Plán začne střídáním běhu a chůze, dokud neuběhneš 30 minut v kuse. Vychází z britského programu Couch to 5K.',
         weeklyKm: 'Kolik km týdně teď naběháš?',
@@ -621,7 +621,7 @@
       },
       screening: {
         title: 'Zdraví',
-        intro: 'Než sestavíme plán, odpověz na 7 krátkých otázek o zdraví. VEYVO odpovědi nikam neposílá.',
+        intro: 'Než sestavíme plán, odpověz na 7 krátkých otázek o zdraví. Odpovědi zůstanou v zařízení (a zašifrované v záloze, když si ji zapneš).',
         doctor: 'Než začneš s maximálním výkonem, poraď se s lékařem. Do té doby plán vychází z úsilí, bez testu naplno.',
         again: 'Projít zdravotní otázky znovu',
         expired: 'Zdravotní otázky jsou starší než rok. Projdi je prosím znovu.',
@@ -767,7 +767,7 @@
       },
       running: {
         title: 'Your running',
-        lead: 'Your answers set where the plan starts. VEYVO does not send them anywhere.',
+        lead: 'Your answers set where the plan starts. They stay on this device (and encrypted in the backup, if you turn it on).',
         continuous: 'Can you run for 30 minutes without stopping?',
         continuousNo: 'The plan starts with run-walk sessions until you can run 30 minutes in one go. It follows the NHS Couch to 5K programme.',
         weeklyKm: 'How many km a week do you run now?',
@@ -806,7 +806,7 @@
       },
       screening: {
         title: 'Health',
-        intro: 'Before we build the plan, answer 7 short health questions. VEYVO does not send your answers anywhere.',
+        intro: 'Before we build the plan, answer 7 short health questions. Your answers stay on this device (and encrypted in the backup, if you turn it on).',
         doctor: 'Talk to a doctor before any all-out effort. Until then the plan is based on effort, with no all-out test.',
         again: 'Go through the health questions again',
         expired: 'Your health answers are over a year old. Please go through them again.',

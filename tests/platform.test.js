@@ -58,7 +58,7 @@ test('detect: desktop needs window.veyvo.saveFile, android and ios need a native
 // ---------------------------------------------------------------- http allowlist
 
 test('http allowlist: only https intervals.icu and api.github.com on the default port', () => {
-  assert.deepEqual([...U.HTTP_HOSTS], ['intervals.icu', 'api.github.com']);
+  assert.deepEqual([...U.HTTP_HOSTS], ['intervals.icu', 'api.veyvo.app', 'api.github.com']);
   for (const url of [
     'https://intervals.icu/api/v1/athlete/0/events/bulk?upsert=true',
     'https://api.github.com/repos/PepiBikerBTW/VEYVO/releases/latest',
@@ -1273,6 +1273,35 @@ test('safety backup names: one file per replace/wipe, listed with their kind, pr
   assert.deepEqual(doomed.filter(n => n.includes('before')).sort(), safety.slice(0, 2).sort(), 'the two oldest safety copies go');
   assert.deepEqual(doomed.filter(n => !n.includes('before')).sort(), daily.slice(0, 6).sort(), 'the six oldest daily backups go');
   assert.equal(U.SAFETY_KEEP, 10);
+  // copies made before merging another device's backup are pruned on their own (3) and never push out the others
+  const merges = Array.from({ length: 5 }, (_, i) => 'veyvo-2026-11-01-' + String(100000 + i) + '-before-merge.json');
+  assert.deepEqual(U.backupsToPrune(safety.slice(0, 10).concat(merges)).sort(), merges.slice(0, 2).sort());
+  assert.deepEqual([U.snapshotKind({ kind: 'merge' }), U.backupInfo(merges[0]).kind, U.MERGE_KEEP], ['merge', 'merge', 3]);
+});
+
+test('account server: in the allowlist of every channel, room for a whole backup, errors say nothing about the request', async () => {
+  const url = 'https://' + U.ACCOUNT_HOST + '/v1/backup';
+  for (const channel of U.CHANNELS) assert.equal(U.isAllowedHttpUrl(url, U.httpHostsFor(channel)), true, channel);
+  for (const bad of ['http://api.veyvo.app/', 'https://api.veyvo.app:8443/', 'https://veyvo.app/', 'https://x.api.veyvo.app/', 'https://api.veyvo.app.evil.com/', 'https://u:p@api.veyvo.app/']) {
+    assert.equal(U.isAllowedHttpUrl(bad, U.HTTP_HOSTS), false, bad);
+  }
+  assert.deepEqual([U.httpTimeoutFor(url), U.httpTimeoutFor(url + '?revision=3'), U.httpTimeoutFor('https://api.veyvo.app/v1/login'), U.httpTimeoutFor('https://intervals.icu/v1/backup')], [60000, 60000, 15000, 15000]);
+  // a 3 MiB blob as base64 with its JSON around it, both ways
+  const blob = 'A'.repeat(Math.ceil(3 * 1024 * 1024 / 3) * 4), body = JSON.stringify({ baseRevision: 1, blob, appVersion: '0.7.0' });
+  assert.equal(U.normalizeHttpRequest({ url, method: 'POST', body }).body.length, body.length);
+  assert.ok(body.length + 200 < U.MAX_HTTP_RESPONSE_BYTES);
+  // Android: the read timeout is the long one, connecting stays at 15 s
+  const a = fakeAndroid();
+  const seen = [];
+  a.win.Capacitor.Plugins.CapacitorHttp = { request: async o => { seen.push(o); return { status: 200, data: '{}', headers: {} }; } };
+  const android = Platform.create(a.win);
+  await android.http({ url, method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  await android.http({ url: 'https://api.veyvo.app/v1/login', method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+  assert.deepEqual(seen.map(o => [o.connectTimeout, o.readTimeout, o.disableRedirects]), [[15000, 60000, true], [15000, 15000, true]]);
+  const secret = 'TAJNE-TELO-POZADAVKU';
+  for (const request of [{ url: 'https://evil.com/', method: 'POST', body: secret }, { url, method: 'GET', body: secret }, { url, method: 'POST', body: secret.repeat(400000) }, { url, method: 'POST', headers: { Authorization: 'Bearer ' + secret + '\n' } }]) {
+    await assert.rejects(android.http(request), e => !String(e.message).includes('TAJNE'));
+  }
 });
 
 test('desktop and android: snapshot(json, { kind }) writes a separate safety copy; the daily file stays', async () => {
@@ -1413,7 +1442,7 @@ test('ios adapter: Capacitor plugins as on Android, no updater in any channel, w
   const fake = fakeIos();
   const ios = Platform.create(fake.win);
   assert.equal(ios.build.channel, 'appstore');
-  assert.deepEqual([...U.httpHostsFor(ios.build.channel)], ['intervals.icu']);
+  assert.deepEqual([...U.httpHostsFor(ios.build.channel)], ['intervals.icu', 'api.veyvo.app']);
   const shared = await ios.saveFile({ name: 'plan.txt', data: 'Běh' });
   assert.equal(shared.shared, true);
   await rejectsWith(ios.http({ url: 'https://api.github.com/repos/x/y/releases/latest' }), 'host_not_allowed');

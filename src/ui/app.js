@@ -1130,7 +1130,7 @@
     const el = h('div', { class: ['toast', 'is-' + kind], role: kind === 'error' ? 'alert' : null, style: { '--toast-ms': duration + 'ms' } },
       icons.get(iconName), h('div.toast-msg', fmt.typo(message)));
     const handle = {
-      el,
+      el, hasAction: !!(o.action && o.action.label),
       dismiss(immediate) {
         if (gone) return;
         gone = true;
@@ -1155,6 +1155,19 @@
     currentToast = handle;
     run();
     return handle;
+  }
+
+  /** undoIdle(ms) -> Promise<boolean>: true once no toast offers an action (Undo) any more, false after ms. */
+  function undoIdle(ms) {
+    const end = Date.now() + ms;
+    return new Promise(resolve => {
+      const look = () => {
+        if (!currentToast || !currentToast.hasAction) resolve(true);
+        else if (Date.now() >= end) resolve(false);
+        else setTimeout(look, 150);
+      };
+      look();
+    });
   }
 
   // ================================================================ theme + language
@@ -1852,6 +1865,7 @@
         row('user', p.name || t('ui.profile.anonymous'), fmt.goal(p), go(() => dialogsApi.open('settings', { section: 'profile' }))),
         row('checklist', t('ui.nav.nutrition'), null, go(() => navigate('nutrition'))),
         row('settings', t('ui.nav.settings'), null, go(() => dialogsApi.open('settings'))),
+        UI.account && UI.account.supported ? row('lock', t('account.more'), UI.account.status().signedIn ? UI.account.chip(UI.account.status()).label : t('account.moreOff'), go(() => dialogsApi.open('account', { mode: 'main' }))) : null,
         st.supported ? row('link', t('ui.strava.name'), st.connected ? (st.lastError || t('common.status.connected')) : t('ui.strava.connect'), go(() => dialogsApi.open('settings', { section: 'connections' }))) : null);
       const lang = componentsApi.create('segmented', {
         label: t('ui.more.language'), value: I18n.getLocale(),
@@ -2348,6 +2362,7 @@
     components: componentsApi,
     actions: actionsApi,
     toast,
+    undoIdle,
     confirm,
     setTheme,
     setLanguage,

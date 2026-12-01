@@ -12,7 +12,8 @@
  *   2. Kdy můžeš běhat      square day toggles Po–Ne (profile.days, 0 = Monday)
  *   3. Čím začneš           Zapiš poslední běh (dialog runLog) / Připojit Stravu (desktop: Settings ›
  *                           Propojení with the connect form open) / Obnovit ze zálohy (file picker ->
- *                           VeyvoStore.parseBackup -> Settings › Data import preview)
+ *                           VeyvoStore.parseBackup -> Settings › Data import preview) / Přihlásit se a obnovit
+ *                           data (dialog account, from: 'onboarding')
  * Every "Další" saves its step with VeyvoStore.setProfile; closing the guide in any way sets
  * profile.onboarded = true (and keeps a valid name/goal typed on the current step), so it never nags.
  * The plan questions (level, weekly km, recent race, health) live in the planSetup dialog
@@ -63,7 +64,9 @@
         strava: 'Připojit Stravu',
         stravaText: 'Načte tvoje běhy za posledních 45 dní.',
         restore: 'Obnovit ze zálohy',
-        restoreText: 'Soubor zálohy VEYVO (.json), třeba z počítače.'
+        restoreText: 'Soubor zálohy VEYVO (.json), třeba z počítače.',
+        account: 'Přihlásit se a obnovit data',
+        accountText: 'Když už máš účet VEYVO se zálohou.'
       },
       pace: 'Cílové tempo',
       paceNone: 'bez cílového času',
@@ -101,7 +104,9 @@
         strava: 'Connect Strava',
         stravaText: 'Imports your runs from the last 45 days.',
         restore: 'Restore from a backup',
-        restoreText: 'A VEYVO backup file (.json), for example from your computer.'
+        restoreText: 'A VEYVO backup file (.json), for example from your computer.',
+        account: 'Sign in and restore data',
+        accountText: 'If you already have a VEYVO account with a backup.'
       },
       pace: 'Goal pace',
       paceNone: 'no target time',
@@ -248,7 +253,8 @@
       h('div.onb-options', { class: st.animate ? 'stagger' : null },
         option('log', 'plus', t('option.log'), t('option.logText')),
         app.strava.supported ? option('strava', 'link', t('option.strava'), t('option.stravaText')) : null,
-        option('restore', 'upload', t('option.restore'), t('option.restoreText'))),
+        option('restore', 'upload', t('option.restore'), t('option.restoreText')),
+        UI.account && UI.account.supported ? option('account', 'lock', t('option.account'), t('option.accountText')) : null),
       st.error ? h('div.callout.callout-danger.onb-error', { role: 'alert' }, icon('warning'), h('div', st.error)) : null,
       planWanted() ? h('p.onb-plan-note', icon('plan', 14), h('span', t('start.planNote'))) : null,
       input
@@ -441,6 +447,7 @@
     setTimeout(() => {
       if (after.kind === 'log') app.dialogs.open(app.dialogs.has('runLog') ? 'runLog' : 'run', { mode: 'new' });
       else if (after.kind === 'strava') app.dialogs.open('settings', { section: 'connections', connect: true });
+      else if (after.kind === 'account') app.dialogs.open('account', { mode: 'signIn', from: 'onboarding' });
       else if (after.kind === 'restore') app.dialogs.open('settings', { section: 'data', backupText: after.text, backupName: after.name });
     }, 40);
   }

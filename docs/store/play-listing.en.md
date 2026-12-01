@@ -13,13 +13,13 @@ VEYVO: Running Journal & Plan
 ## Short description (max 80 characters)
 <!-- field: short | max: 80 -->
 ```text
-A running journal and training plan, no account. Send workouts to your watch.
+A running journal and training plan. Send workouts to your watch.
 ```
 
 ## Full description (max 4000 characters)
 <!-- field: full | max: 4000 -->
 ```text
-VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and builds a plan for the days you can run. Then send the workout to your watch. No account needed: your data is on your phone and VEYVO does not send it anywhere on its own.
+VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and builds a plan for the days you can run. Then send the workout to your watch. No account needed: your data is on your phone. If you like, turn on an encrypted backup.
 
 Overview
 • Today's suggestion: run or rest, and when your next session is
@@ -54,9 +54,10 @@ Before the run
 A timeline for food and drink before you run, a fuel estimate for runs longer than 75 minutes and a checklist before you head out. General guidance for healthy adults with links to its sources (NSW Institute of Sport, Australian Institute of Sport, Cleveland Clinic).
 
 Your data
-• No account, no ads, no analytics, no tracking
+• No ads, no analytics, no tracking
 • Your data is on your phone and the app works offline
 • An automatic daily backup on the phone, plus a backup file you can restore on another device
+• An optional account with a backup for your next phone: your device encrypts the backup and the server cannot read it. The server is usually off at night (Central European Time); the backup then waits
 • The intervals.icu link is optional and uses your own API key
 • Czech and English, dark and light theme
 
@@ -71,7 +72,7 @@ Garmin, Apple Watch, COROS, Suunto, Huawei, Amazfit, Polar, Samsung, Pixel Watch
 Play Console: *Release › (track) › Create release › Release notes*, language `<en-US>`.
 <!-- field: release-notes | max: 500 -->
 ```text
-First release on Google Play. A run journal, a training plan for 5 km to a marathon or general fitness, time estimates shown as a range, progress from your own runs, workouts for your watch through intervals.icu or as a file, and tips before you run. In Czech and English, with no account and no ads.
+First release on Google Play. A run journal, a training plan for 5 km to a marathon or general fitness, time estimates shown as a range, progress from your own runs, workouts for your watch through intervals.icu or as a file, and tips before you run. In Czech and English, with no ads; the account with a backup is optional.
 ```
 
 ## Category and contact details

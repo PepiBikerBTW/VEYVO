@@ -21,6 +21,16 @@ Texts to paste are in this folder: [play-listing.cs.md](play-listing.cs.md), [pl
 - [ ] App Store Connect: **Regulated medical device status: No** for every region (required for new Health & Fitness apps, [declarations.md](declarations.md#regulated-medical-device-status)).
 - [ ] If forms were already filled in for an older version, paste again: both listings, Data safety, Health apps declaration, content rating notes, age rating, App Review note.
 
+## 0b. New in 0.7.0 (account and encrypted backup)
+
+- [ ] **Publish the policy before the app:** `site/privacy`, `site/support` and the new `site/account-deletion` (effective 1 December 2026, policy version `2026-12`). Change the date if the release comes later.
+- [ ] **Server:** set up and checked as in [accounts.md](../accounts.md#operations); `VEYVO_REGISTRATION=open` only when the app is out; one test restore from the RAID copy.
+- [ ] **Demo account for the reviewers:** create it in the released build with a few example runs (no real health data). Type its email and password only into Play Console (App access) and App Store Connect (App Review Information). Do not put them into the repository, a commit or an email.
+- [ ] **Leave the server on during both reviews.** Off from 22:30 to 6:20 Prague time means off during most of the Californian working day.
+- [ ] **Real devices:** create, sign in, restore, delete on an Android phone and on an iPhone; then two devices on one account: change, delete and answer health questions on both, and check that both end up the same after "Zálohovat teď" on each. On the iPhone check that the account group offers the account at all (it hides when the WebView has no WebCrypto).
+- [ ] Play: Data safety (Email address, Other info, account deletion URL), App access. Apple: App Privacy label and `PrivacyInfo.xcprivacy`, export self-assessment, App Review note ([declarations.md](declarations.md)).
+- [ ] Keep the Cloudflare data processing addendum with your records; note yourself as controller and Cloudflare as processor.
+
 ## 1. Before the accounts
 
 - [ ] **Trader status: declare "non-trader" in both stores.** Free, no purchases, no ads, no donations and not run through a business (no IČO for software work) points to non-trader. This is your own legal self-assessment: a false non-trader declaration can get the account suspended. Consequences for launching paid extras later are in [section 8](#8-later-paid-extras-what-changes-when-you-start-charging).
@@ -69,7 +79,7 @@ Texts to paste are in this folder: [play-listing.cs.md](play-listing.cs.md), [pl
 - [ ] Archive, validate and upload; add yourself as an internal TestFlight tester and install the build from TestFlight.
 - [ ] Create the App Store Connect record: English (U.S.) primary from [appstore-listing.en.md](appstore-listing.en.md), Czech from [appstore-listing.cs.md](appstore-listing.cs.md), Health & Fitness, price Free, support / marketing / privacy URLs, copyright `2026 Josef Kožíšek`, screenshots (6.9-inch set required, 6.3-inch set optional).
 - [ ] **Before submitting, compare the description with the uploaded build**: Apple Health import, Apple Watch and intervals.icu must work as described, or delete that paragraph (guideline 2.3.1).
-- [ ] App Privacy **Data Not Collected**, age rating questionnaire, regulated medical device status **No**, App Review information (no sign-in, your phone in `+420` format, email) and the App Review note, all from [declarations.md](declarations.md). Then *Submit for Review* (Apple: 90 % within 48 hours; slower around 20–27 December).
+- [ ] App Privacy as in [declarations.md](declarations.md#app-privacy-nutrition-label), age rating questionnaire, regulated medical device status **No**, App Review information (demo account of the optional backup, your phone in `+420` format, email) and the App Review note, all from [declarations.md](declarations.md). Then *Submit for Review* (Apple: 90 % within 48 hours; slower around 20–27 December).
 - [ ] Budget 1–3 review rounds: guideline 4.2 (apps built on a web view) is the main risk. Answer in App Store Connect, point to the native features in the review note, fix and resubmit.
 
 ## 8. Later: paid extras (what changes when you start charging)

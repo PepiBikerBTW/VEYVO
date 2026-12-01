@@ -1,5 +1,6 @@
 # Czech plural entries of every VeyvoI18n namespace: key :: text for n = 1 / text for n = 5.
 # tests/i18n.test.js checks that this list matches the registered plural objects exactly; add new plural keys here.
+account.toast.runsRemoved :: Odebrán 1 běh, který je jinde smazaný. / Odebráno 5 běhů, které jsou jinde smazané.
 charts.pace.desc :: 1 běh od {from} do {to}. Rychlejší tempo je výš. / 5 běhů od {from} do {to}. Rychlejší tempo je výš.
 common.count.days :: 1 den / 5 dní
 common.count.hours :: 1 hodina / 5 hodin

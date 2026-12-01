@@ -51,9 +51,10 @@ globalThis.VeyvoStore = require('../src/core/store.js');
 globalThis.VeyvoWorkouts = require('../src/core/workouts.js');
 globalThis.VeyvoFit = require('../src/core/export/fit.js');
 globalThis.VeyvoIntervals = require('../src/core/export/intervals.js');
+globalThis.VeyvoAccount = require('../src/core/account.js');
 globalThis.VeyvoTraining = require('../src/training-context.js');
 globalThis.VeyvoPlatform = Platform.create(androidWindow('play'));
-for (const file of ['dom.js', 'icons.js', 'motion.js', 'charts.js', 'app.js', 'home.js', 'progress.js', 'workout-sheet.js', 'settings.js', 'onboarding.js']) {
+for (const file of ['dom.js', 'icons.js', 'motion.js', 'charts.js', 'app.js', 'home.js', 'progress.js', 'workout-sheet.js', 'settings.js', 'account.js', 'onboarding.js']) {
   require(path.join(SRC, 'ui', file));
 }
 const UI = globalThis.VeyvoUI;
@@ -81,7 +82,7 @@ test('build-info.js as committed is the github channel; anything unknown falls b
   Object.defineProperty(broken, 'VEYVO_BUILD', { get() { throw new Error('blocked'); } });
   assert.deepEqual({ ...U.buildInfo(broken) }, GITHUB);
   assert.deepEqual({ ...Platform.build }, GITHUB, 'Node (electron/main.js) is the github channel');
-  assert.deepEqual([...U.HTTP_HOSTS], ['intervals.icu', 'api.github.com']);
+  assert.deepEqual([...U.HTTP_HOSTS], ['intervals.icu', 'api.veyvo.app', 'api.github.com']);
 });
 
 // ---------------------------------------------------------------- platform rules
@@ -105,8 +106,8 @@ test('play on Android: no updater at all, and GitHub is not on the http allowlis
   assert.equal(res.ok, true, 'intervals.icu still works');
   assert.deepEqual(log, [['http', 'GET', 'https://intervals.icu/api/v1/athlete/0']], 'nothing else went out, no browser opened');
 
-  assert.deepEqual([...U.httpHostsFor('play')], ['intervals.icu']);
-  assert.deepEqual([...U.httpHostsFor('appstore')], ['intervals.icu']);
+  assert.deepEqual([...U.httpHostsFor('play')], ['intervals.icu', 'api.veyvo.app']);
+  assert.deepEqual([...U.httpHostsFor('appstore')], ['intervals.icu', 'api.veyvo.app']);
   assert.equal(U.isAllowedHttpUrl('https://api.github.com/repos/x', U.httpHostsFor('play')), false);
   assert.equal(play.strava.supported, false);
   assert.equal(play.garmin.supported, false);
@@ -140,7 +141,7 @@ test('github on Android keeps the daily GitHub update check (the APK channel is 
   assert.equal(github.supports.updates, true);
   await github.updates.check();
   assert.deepEqual(log[0], ['http', 'GET', U.RELEASES_LATEST_URL]);
-  assert.deepEqual([...U.httpHostsFor('github')], ['intervals.icu', 'api.github.com']);
+  assert.deepEqual([...U.httpHostsFor('github')], ['intervals.icu', 'api.veyvo.app', 'api.github.com']);
 });
 
 test('desktop and web adapters follow the channel too', async () => {
@@ -160,7 +161,7 @@ test('the store builds do not mention GitHub in the host error', () => {
   const store = Platform.messagesFor(PLAY);
   for (const locale of ['cs', 'en']) {
     assert.doesNotMatch(store[locale].error.host_not_allowed, /GitHub/i, locale);
-    assert.match(store[locale].error.host_not_allowed, /intervals\.icu/, locale);
+    assert.match(store[locale].error.host_not_allowed, /intervals\.icu.*VEYVO/, locale);
     assert.deepEqual(Object.keys(store[locale].error).sort(), Object.keys(Platform.MESSAGES[locale].error).sort(), locale + ' keeps every code');
   }
   assert.equal(Platform.messagesFor(GITHUB), Platform.MESSAGES);
@@ -219,7 +220,7 @@ test('health notice and privacy policy wording (cs + en), every touched namespac
   assert.match(t('onboarding.health', 'en'), /^VEYVO is not a medical device\./);
   assert.equal(t('settings.about.privacyPolicy', 'cs'), 'Zásady ochrany osobních údajů');
   assert.equal(t('settings.about.privacyPolicy', 'en'), 'Privacy policy');
-  for (const ns of ['settings', 'onboarding', 'workout', 'home', 'progress']) {
+  for (const ns of ['settings', 'account', 'onboarding', 'workout', 'home', 'progress']) {
     assert.deepEqual(I18n.audit(ns), { missing: { cs: [], en: [] }, incompletePlurals: [], placeholderMismatch: [] }, ns);
   }
 });
@@ -254,7 +255,7 @@ const NOT_IN_STORE = {
 
 test('0.6 plan, health and onboarding texts are store-safe in every build (no Windows, APK, GitHub)', () => {
   const FORBIDDEN = /Windows|\bAPK\b|GitHub/i;
-  const prefixes = ['settings.training.', 'settings.regen.', 'settings.lead.training', 'settings.section.training', 'settings.profile.', 'settings.data.versionHint', 'onboarding.'];
+  const prefixes = ['settings.training.', 'settings.regen.', 'settings.lead.training', 'settings.section.training', 'settings.profile.', 'settings.data.', 'account.', 'onboarding.'];
   for (const locale of ['cs', 'en']) {
     const keys = I18n.keys().filter(k => prefixes.some(p => k.startsWith(p)));
     assert.ok(keys.length > 40, locale + ': the 0.6 keys are registered');
@@ -350,7 +351,7 @@ test('sync-web --channel play: the www copy has no GitHub updater, still parses 
   assert.equal(P.build.channel, 'play');
   assert.equal(P.build.store, true);
   assert.equal(P.updates.supported, false);
-  assert.deepEqual([...P.util.HTTP_HOSTS], ['intervals.icu']);
+  assert.deepEqual([...P.util.HTTP_HOSTS], ['intervals.icu', 'api.veyvo.app']);
   assert.equal(P.util.releaseInfo, undefined, 'the GitHub release parser is not in the Play build');
   assert.equal(P.util.RELEASES_LATEST_URL, undefined);
   assert.equal(P.util.nextUpdateDelay, undefined, 'no update schedule either');

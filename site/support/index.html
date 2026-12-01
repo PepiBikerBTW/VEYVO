@@ -54,7 +54,7 @@
       <details>
         <summary>Umí VEYVO načítat běhy automaticky?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><strong>iPhone:</strong> VEYVO umí načíst běhy z&nbsp;aplikace Zdraví (Apple Health), když mu to povolíš. Přístup je jen pro čtení a&nbsp;VEYVO načtené běhy nikam neposílá. Zrušíš ho v&nbsp;<span class="path">Nastavení iPhonu › Soukromí a&nbsp;zabezpečení › Zdraví › VEYVO</span>.</p>
+          <p><strong>iPhone:</strong> VEYVO umí načíst běhy z&nbsp;aplikace Zdraví (Apple Health), když mu to povolíš. Přístup je jen pro čtení. Načtené běhy odcházejí jen zašifrované v&nbsp;záloze v&nbsp;cloudu, když si ji zapneš. Zrušíš ho v&nbsp;<span class="path">Nastavení iPhonu › Soukromí a&nbsp;zabezpečení › Zdraví › VEYVO</span>.</p>
           <p><strong>Android:</strong> zatím běhy zapisuješ ručně. Načítání přes Health Connect plánujeme pro některou z&nbsp;dalších verzí.</p>
           <p><strong>Windows:</strong> aplikace pro Windows umí načítat běhy z&nbsp;tvého účtu Strava (<span class="path">Nastavení › Propojení</span>). Když stejný běh zapíšeš i&nbsp;ručně, VEYVO oba záznamy spojí a&nbsp;platí tvůj zapsaný čas a&nbsp;vzdálenost.</p>
         </div>
@@ -123,21 +123,31 @@
       <details>
         <summary>Kde jsou moje data a&nbsp;jak je zálohovat?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p>VEYVO ukládá data do tvého zařízení, nemá účet ani cloud. Pokud máš zapnutou zálohu telefonu (Google, iCloud nebo počítač), mohou být i&nbsp;v&nbsp;ní. Zálohu do souboru uložíš v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Exportovat zálohu</span>. Je to jeden nešifrovaný soubor JSON se všemi daty včetně zdravotních odpovědí, ulož si ho na bezpečné místo.</p>
-          <p>VEYVO navíc jednou denně ukládá automatickou zálohu v&nbsp;zařízení (drží posledních 14) a&nbsp;před nahrazením nebo smazáním dat ještě samostatnou kopii. Najdeš je v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Automatické zálohy</span>. Automatické zálohy jsou ve stejném zařízení, takže při ztrátě telefonu nepomůžou; pro jistotu si občas exportuj zálohu do souboru.</p>
+          <p>VEYVO ukládá data do tvého zařízení. S&nbsp;nepovinným účtem je navíc samo zálohuje zašifrovaná na server (níže). Pokud máš zapnutou zálohu telefonu (Google, iCloud nebo počítač), mohou být i&nbsp;v&nbsp;ní. Zálohu do souboru uložíš v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Exportovat zálohu</span>. Je to jeden nešifrovaný soubor JSON se všemi daty včetně zdravotních odpovědí, ulož si ho na bezpečné místo.</p>
+          <p>VEYVO navíc jednou denně ukládá automatickou zálohu v&nbsp;zařízení (drží posledních 14) a&nbsp;před nahrazením nebo smazáním dat a&nbsp;před sloučením se zálohou z&nbsp;jiného zařízení ještě samostatnou kopii. Najdeš je v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Automatické zálohy</span>. Automatické zálohy jsou ve stejném zařízení, takže při ztrátě telefonu nepomůžou; zapni si zálohu v&nbsp;cloudu, nebo si občas exportuj zálohu do souboru.</p>
+        </div>
+      </details>
+      <details>
+        <summary>Jak funguje účet a&nbsp;záloha v&nbsp;cloudu?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>Účet je nepovinný. Založíš ho v&nbsp;<span class="path">Nastavení › Data a&nbsp;zálohy › Účet a&nbsp;záloha v&nbsp;cloudu</span> e-mailem a&nbsp;heslem. VEYVO pak zálohu samo zašifruje a&nbsp;odešle po každé změně. Server ji neumí přečíst. Na e-mail nic neposíláme.</p>
+          <p><strong>Obnovovací kód</strong> se ukáže jen jednou, ulož si ho mimo telefon. Když zapomeneš heslo, nastavíš s&nbsp;ním nové (<span class="path">Přihlásit se › Nepamatuju si heslo</span>). Kdo ztratí heslo i&nbsp;kód, přijde o&nbsp;zálohu; neumí ji otevřít nikdo, ani autor. Data v&nbsp;telefonu tím nejsou dotčená.</p>
+          <p><strong>Server spí?</strong> Běží u&nbsp;autora doma a&nbsp;v&nbsp;noci (zhruba 22:30 až 6:20) bývá vypnutý. Záloha počká v&nbsp;telefonu a&nbsp;odešle se sama později. Přihlásit se a&nbsp;obnovit data jde, když server běží.</p>
+          <p>Je to záloha, ne živá synchronizace. Když se stejným účtem používáš dvě zařízení, VEYVO před další zálohou převezme změny z&nbsp;toho druhého: nové, upravené i&nbsp;smazané běhy. Co je změněné na obou, zůstane podle zařízení, které právě zálohuje. Nemoc, bolest a&nbsp;„ano“ ve zdravotních otázkách se sloučením neztratí, pokud na ně později neodpovíš jinak nebo ten záznam nesmažeš. Když VEYVO nepozná, co se kde změnilo, nebo by zmizela většina běhů či záznamů regenerace nebo plán, nic nesloučí a&nbsp;zeptá se tě. Když pak zvolíš Sloučit, může se vrátit i&nbsp;běh smazaný na druhém zařízení.</p>
+          <p><strong>Nový telefon:</strong> v&nbsp;úvodním průvodci zvol <span class="path">Přihlásit se a&nbsp;obnovit data</span>. <strong>Smazání účtu</strong> popisuje <a href="../account-deletion/">tato stránka</a>.</p>
         </div>
       </details>
       <details>
         <summary>Jak přenesu data do nového telefonu?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p>Ve starém zařízení exportuj zálohu a&nbsp;přenes soubor do nového (třeba e-mailem nebo přes cloudové úložiště). V&nbsp;novém zařízení otevři VEYVO a&nbsp;zvol <span class="path">Nastavení › Data a&nbsp;zálohy › Obnovit ze souboru</span>, případně obnovení ze zálohy nabídne už úvodní průvodce. <strong>Sloučit</strong> přidá chybějící běhy a&nbsp;záznamy, <strong>Nahradit</strong> použije jen obsah zálohy.</p>
+          <p>S&nbsp;účtem se v&nbsp;novém zařízení jen přihlas a&nbsp;data obnov. Bez účtu ve starém zařízení exportuj zálohu a&nbsp;přenes soubor do nového (třeba e-mailem nebo přes cloudové úložiště). V&nbsp;novém zařízení otevři VEYVO a&nbsp;zvol <span class="path">Nastavení › Data a&nbsp;zálohy › Obnovit ze souboru</span>, případně obnovení ze zálohy nabídne už úvodní průvodce. <strong>Sloučit</strong> přidá chybějící běhy a&nbsp;záznamy, <strong>Nahradit</strong> použije jen obsah zálohy.</p>
           <p>Zálohu z&nbsp;Androidu obnovíš i&nbsp;na iPhonu nebo ve Windows a&nbsp;naopak.</p>
         </div>
       </details>
       <details>
         <summary>Jak smažu svoje data?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><span class="path">Nastavení › Data a&nbsp;zálohy › Smazat všechna data</span> smaže běhy, regeneraci, plán a&nbsp;jeho historii, zdravotní odpovědi, odhady, profil i&nbsp;nastavení Před během. VEYVO předtím uloží bezpečnostní kopii mezi Automatické zálohy, aby šlo smazání vrátit. V&nbsp;zařízení s&nbsp;Androidem nebo iOS smaže úplně všechno včetně automatických záloh odinstalace aplikace. Kopie v&nbsp;záloze telefonu se maže zvlášť, v&nbsp;nastavení zálohy. Podrobnosti jsou v&nbsp;<a href="../privacy/#cs-smazani">zásadách ochrany osobních údajů</a>.</p>
+          <p><span class="path">Nastavení › Data a&nbsp;zálohy › Smazat všechna data</span> smaže běhy, regeneraci, plán a&nbsp;jeho historii, zdravotní odpovědi, odhady, profil i&nbsp;nastavení Před během. VEYVO předtím uloží bezpečnostní kopii mezi Automatické zálohy, aby šlo smazání vrátit. Zálohu v&nbsp;účtu to nemaže; tu smažeš <a href="../account-deletion/">smazáním účtu</a>. V&nbsp;zařízení s&nbsp;Androidem nebo iOS smaže úplně všechno včetně automatických záloh odinstalace aplikace. Kopie v&nbsp;záloze telefonu se maže zvlášť, v&nbsp;nastavení zálohy. Podrobnosti jsou v&nbsp;<a href="../privacy/#cs-smazani">zásadách ochrany osobních údajů</a>.</p>
         </div>
       </details>
     </div>
@@ -146,7 +156,7 @@
     <div class="faq">
       <details>
         <summary>Kolik VEYVO stojí?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
-        <div class="answer"><p>VEYVO je zdarma, bez reklam a&nbsp;bez účtu.</p></div>
+        <div class="answer"><p>VEYVO je zdarma a&nbsp;bez reklam. Účet se zálohou je nepovinný a&nbsp;taky zdarma.</p></div>
       </details>
       <details>
         <summary>Jak přepnu jazyk nebo motiv?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
@@ -181,7 +191,7 @@
       <details>
         <summary>Can VEYVO import runs automatically?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><strong>iPhone:</strong> VEYVO can import your runs from Apple Health if you allow it. Access is read-only and VEYVO does not send the imported runs anywhere. Withdraw it in <span class="path">iPhone Settings › Privacy &amp; Security › Health › VEYVO</span>.</p>
+          <p><strong>iPhone:</strong> VEYVO can import your runs from Apple Health if you allow it. Access is read-only. The imported runs leave the iPhone only encrypted in the cloud backup, if you turn it on. Withdraw it in <span class="path">iPhone Settings › Privacy &amp; Security › Health › VEYVO</span>.</p>
           <p><strong>Android:</strong> for now you log runs by hand. Importing through Health Connect is planned for a later version.</p>
           <p><strong>Windows:</strong> the Windows app can import runs from your Strava account (<span class="path">Settings › Connections</span>). When you also log the same run by hand, VEYVO merges the two and keeps the time and distance you typed.</p>
         </div>
@@ -250,21 +260,31 @@
       <details>
         <summary>Where is my data and how do I back it up?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p>VEYVO stores your data on your device; it has no account and no cloud. Your phone's own backup (Google, iCloud or a computer) may include it if you turned that on. Save a backup to a file in <span class="path">Settings › Data and backups › Export backup</span>. It is one unencrypted JSON file with all your data, health answers included; keep it somewhere safe.</p>
-          <p>VEYVO also saves an automatic backup on the device once a day (it keeps the last 14) and a separate copy before data is replaced or deleted. You find them in <span class="path">Settings › Data and backups › Automatic backups</span>. They live on the same device, so they will not help if you lose the phone; export a backup file now and then.</p>
+          <p>VEYVO stores your data on your device. With the optional account it also backs it up to a server, encrypted (see below). Your phone's own backup (Google, iCloud or a computer) may include it if you turned that on. Save a backup to a file in <span class="path">Settings › Data and backups › Export backup</span>. It is one unencrypted JSON file with all your data, health answers included; keep it somewhere safe.</p>
+          <p>VEYVO also saves an automatic backup on the device once a day (it keeps the last 14) and a separate copy before data is replaced or deleted and before another device's backup is merged in. You find them in <span class="path">Settings › Data and backups › Automatic backups</span>. They live on the same device, so they will not help if you lose the phone; turn on the cloud backup or export a backup file now and then.</p>
+        </div>
+      </details>
+      <details>
+        <summary>How do the account and the cloud backup work?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
+        <div class="answer">
+          <p>The account is optional. Create it in <span class="path">Settings › Data and backups › Account and cloud backup</span> with an email and a password. VEYVO then encrypts and sends the backup on its own after every change. The server cannot read it. We send nothing to your email.</p>
+          <p>The <strong>recovery code</strong> is shown only once; store it outside your phone. If you forget your password, you set a new one with it (<span class="path">Sign in › I forgot my password</span>). Whoever loses both the password and the code loses the backup; nobody can open it, not even the author. The data on the phone is not affected.</p>
+          <p><strong>Server asleep?</strong> It runs at the author's home and is usually off at night (about 22:30 to 6:20, Prague time). The backup waits on the phone and is sent later on its own. Signing in and restoring work while the server is on.</p>
+          <p>It is a backup, not a live sync. If you use two devices with one account, VEYVO takes over the other one's changes before the next backup: new, edited and deleted runs. What changed on both stays as on the device that is backing up. Illness, pain and a "yes" in the health questions are never lost in a merge unless you answered differently later or deleted that entry. When VEYVO cannot tell what changed where, or most runs or recovery entries or the plan would disappear, it merges nothing and asks you. If you then choose Merge, a run deleted on the other device can come back.</p>
+          <p><strong>New phone:</strong> choose <span class="path">Sign in and restore data</span> in the welcome guide. <a href="../account-deletion/#en">This page</a> describes <strong>deleting the account</strong>.</p>
         </div>
       </details>
       <details>
         <summary>How do I move my data to a new phone?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p>Export a backup on the old device and move the file to the new one (for example by email or cloud storage). On the new device, open VEYVO and choose <span class="path">Settings › Data and backups › Restore from a file</span>; the welcome guide also offers it. <strong>Merge</strong> adds runs and entries that are missing, <strong>Replace</strong> keeps only what is in the backup.</p>
+          <p>With an account, just sign in on the new device and restore your data. Without one, export a backup on the old device and move the file to the new one (for example by email or cloud storage). On the new device, open VEYVO and choose <span class="path">Settings › Data and backups › Restore from a file</span>; the welcome guide also offers it. <strong>Merge</strong> adds runs and entries that are missing, <strong>Replace</strong> keeps only what is in the backup.</p>
           <p>A backup from Android restores on iPhone or Windows too, and the other way round.</p>
         </div>
       </details>
       <details>
         <summary>How do I delete my data?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
         <div class="answer">
-          <p><span class="path">Settings › Data and backups › Delete all data</span> deletes runs, recovery, the plan and its history, health answers, estimates, profile and your Before the run settings. VEYVO first keeps a safety copy among the Automatic backups so the deletion can be undone. On Android and iPhone, uninstalling the app removes everything on the device, automatic backups included. A copy in your phone's backup is deleted separately, in the backup settings. Details are in the <a href="../privacy/#en-deletion">privacy policy</a>.</p>
+          <p><span class="path">Settings › Data and backups › Delete all data</span> deletes runs, recovery, the plan and its history, health answers, estimates, profile and your Before the run settings. VEYVO first keeps a safety copy among the Automatic backups so the deletion can be undone. This does not delete the backup in your account; <a href="../account-deletion/#en">delete the account</a> for that. On Android and iPhone, uninstalling the app removes everything on the device, automatic backups included. A copy in your phone's backup is deleted separately, in the backup settings. Details are in the <a href="../privacy/#en-deletion">privacy policy</a>.</p>
         </div>
       </details>
     </div>
@@ -273,7 +293,7 @@
     <div class="faq">
       <details>
         <summary>How much does VEYVO cost?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
-        <div class="answer"><p>VEYVO is free, with no ads and no account.</p></div>
+        <div class="answer"><p>VEYVO is free, with no ads. The account with the backup is optional and free too.</p></div>
       </details>
       <details>
         <summary>How do I change the language or theme?<svg class="ic"><use href="#i-chevron-down"/></svg></summary>
@@ -303,8 +323,8 @@
       </div>
     </div>
     <div class="foot-links">
-      <span class="l-cs"><a href="../">VEYVO</a><a href="../privacy/">Zásady ochrany osobních údajů</a></span>
-      <span class="l-en" lang="en"><a href="../#en">VEYVO</a><a href="../privacy/#en">Privacy policy</a></span>
+      <span class="l-cs"><a href="../">VEYVO</a><a href="../privacy/">Zásady ochrany osobních údajů</a><a href="../account-deletion/">Smazání účtu</a></span>
+      <span class="l-en" lang="en"><a href="../#en">VEYVO</a><a href="../privacy/#en">Privacy policy</a><a href="../account-deletion/#en">Account deletion</a></span>
       <a href="https://github.com/PepiBikerBTW/VEYVO">GitHub</a>
     </div>
     <p class="copy">© 2026 Josef Kožíšek · VEYVO</p>

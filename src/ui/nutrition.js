@@ -140,7 +140,7 @@
       title: 'Vlastní poznámky',
       label: 'Co ti sedělo a co příště změnit',
       placeholder: 'Jídlo, čas před startem, pití a pocit při běhu…',
-      hint: 'Poznámky a nastavení zůstávají v tomto zařízení. Ukládají se automaticky.',
+      hint: 'Poznámky a nastavení se ukládají automaticky v tomto zařízení a jsou i v zálohách.',
       count: '{n} / {max}'
     },
     sources: {
@@ -249,7 +249,7 @@
       title: 'My notes',
       label: 'What worked and what to change next time',
       placeholder: 'Food, time before the start, drinks and how the run felt…',
-      hint: 'Notes and settings stay on this device. They save automatically.',
+      hint: 'Notes and settings save automatically on this device and are part of your backups.',
       count: '{n} / {max}'
     },
     sources: {

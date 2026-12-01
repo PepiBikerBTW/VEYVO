@@ -104,10 +104,10 @@ test('index.html loads every module in the documented order, and every file exis
   const scripts = [...html.matchAll(/<script src="([^"]+)"><\/script>/g)].map(m => m[1]);
   assert.deepEqual(scripts, [
     'build-info.js', 'vendor/workoutkit.js', 'core/format.js', 'core/i18n.js', 'core/runs-model.js', 'core/store.js', 'core/workouts.js',
-    'core/fitness.js', 'core/planner.js', 'core/export/fit.js', 'core/export/apple.js', 'core/export/zwo.js', 'core/export/intervals.js', 'training-context.js',
+    'core/fitness.js', 'core/planner.js', 'core/export/fit.js', 'core/export/apple.js', 'core/export/zwo.js', 'core/export/intervals.js', 'core/account.js', 'training-context.js',
     'nutrition-context.js', 'platform.js', 'ui/dom.js', 'ui/icons.js', 'ui/motion.js', 'ui/charts.js', 'ui/app.js',
     'ui/home.js', 'ui/plan.js', 'ui/progress.js', 'ui/run-dialog.js', 'ui/recovery.js', 'ui/workout-sheet.js', 'ui/settings.js',
-    'ui/plan-setup.js', 'ui/onboarding.js', 'ui/nutrition.js', 'ui/boot.js'
+    'ui/account.js', 'ui/plan-setup.js', 'ui/onboarding.js', 'ui/nutrition.js', 'ui/boot.js'
   ]);
   const styles = [...html.matchAll(/<link rel="stylesheet" href="([^"]+)">/g)].map(m => m[1]);
   for (const file of scripts.concat(styles)) assert.ok(fs.existsSync(path.join(SRC, file)), file + ' exists');

@@ -5,6 +5,7 @@
  *   migrate(raw) / migrateWithReport(raw)   any stored value (legacy 0.3.x, v2, v3, junk) -> v3 state
  *   load(storage, { now, key }) / save(storage, state)
  *   exportBackup(state, nutritionRaw, { appVersion, exportedAt }) / parseBackup(text) / applyBackup
+ *   mergeDigest(state, nutrition) / mergeThreeWay(ours, parsed, base)   the account's backup: other devices' changes
  *   mergeRuns(existing, incoming) / importStravaRuns(state, incoming)
  *   importHealthRuns(state, rows, { at }) / healthRunFrom(row) / healthImportSince(state, now)
  *   validateRun, addRun, updateRun, deleteRun, upsertRecovery, deleteRecovery, setProfile, applyUndo
@@ -719,7 +720,7 @@
       }
       matched.add(at);
       const current = runs[at];
-      const merged = combineRuns(current, run);
+      const merged = keepPain(combineRuns(current, run), current, run);
       if (run.id !== merged.id) renamed.incoming.set(run.id, merged.id);
       if (current.id !== merged.id) {
         for (const [from, to] of renamed.existing) if (to === current.id) renamed.existing.set(from, merged.id);
@@ -1767,7 +1768,8 @@
    * replace: the backup state as is. merge: runs via mergeRuns, recovery logs and milestones
    * added where missing (current wins on the same date); profile, theme, language and
    * connections stay current unless the current profile is not onboarded yet; the training
-   * subtree merges by mergeTraining (current plan wins, logs are unions).
+   * subtree merges by mergeTraining (current plan wins, logs are unions). Health answers and pain never get
+   * weaker in a merge (safestScreening, keepPain).
    */
   /**
    * Merge of two normalized training subtrees (current wins, as everywhere in merge): the plan, the
@@ -1789,13 +1791,16 @@
       return kept.length ? sorted(x.concat(kept)) : x;
     };
     const fitness = union(cur.fitness, inc.fitness, e => e.at + '|' + e.score + '|' + e.source, e => e.at, TRAINING_LIMITS.fitness);
+    // health answers: the newer ones, any "yes" of the same day; a confirmation belongs to the answers (or the pain) of
+    // its own side: it never crosses over
+    const screening = safestScreening(cur.safety.screening, inc.safety.screening);
+    const own = deepEqual(screening, cur.safety.screening) ? confirmationsOf(cur.safety) : deepEqual(screening, inc.safety.screening) ? confirmationsOf(inc.safety) : {};
+    if (answersClash(cur.safety.screening, inc.safety.screening)) delete own.doctorConfirmedAt;
+    let intake = intakeSet(cur.intake) ? cur.intake : inc.intake;
+    if (intakeSet(cur.intake) && inc.intake.injury === true && cur.intake.injury !== true && (inc.intake.at || '') >= (cur.intake.at || '')) intake = Object.assign({}, intake, { injury: true });
     const out = {
-      intake: intakeSet(cur.intake) ? cur.intake : inc.intake,
-      // a confirmation belongs to the answers (or the pain) of its own side: it never crosses over
-      safety: Object.assign({
-        screening: cur.safety.screening || inc.safety.screening,
-        firstMarathonAdvice: cur.safety.firstMarathonAdvice || inc.safety.firstMarathonAdvice
-      }, confirmationsOf(cur.safety.screening || !inc.safety.screening ? cur.safety : inc.safety)),
+      intake,
+      safety: Object.assign({ screening, firstMarathonAdvice: cur.safety.firstMarathonAdvice || inc.safety.firstMarathonAdvice }, own),
       plan: cur.plan || inc.plan,
       history: union(cur.history, inc.history, e => e.id, e => e.startDate, TRAINING_LIMITS.history),
       fitness,
@@ -1824,8 +1829,14 @@
     const incomingRuns = incoming.runHistory.filter(run => !(run.stravaActivityId && ignoredSet.has(run.stravaActivityId)) &&
       !(run.healthId && ignoredHealthSet.has(run.healthId)));
     const merged = mergeRuns(base.runHistory, incomingRuns);
-    const days = new Set(base.recoveryLogs.map(log => log.date));
-    const recoveryLogs = base.recoveryLogs.concat(incoming.recoveryLogs.filter(log => !days.has(log.date)))
+    const days = new Set(base.recoveryLogs.map(log => log.date)), there = new Map(incoming.recoveryLogs.map(log => [log.date, log]));
+    // ill and pain of either side stay
+    const here = base.recoveryLogs.map(log => {
+      const other = there.get(log.date), add = {};
+      for (const k of ['ill', 'pain']) if (other && other[k] === true && log[k] !== true) add[k] = true;
+      return Object.keys(add).length ? Object.assign({}, log, add) : log;
+    });
+    const recoveryLogs = here.concat(incoming.recoveryLogs.filter(log => !days.has(log.date)))
       .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
     const seen = new Set(base.legacyMilestones.map(m => m.date + '\n' + m.label));
     const legacyMilestones = base.legacyMilestones.concat(incoming.legacyMilestones.filter(m => !seen.has(m.date + '\n' + m.label)));
@@ -1846,12 +1857,345 @@
     const exportLog = normalizeExportLog(base.exportLog.concat(incoming.exportLog.filter(e => !exportKeys.has(e.at + '\n' + e.workoutId + '\n' + e.format)))
       .sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), null);
     const training = mergeTraining(remapTraining(base.training, merged.renamed.existing), remapTraining(incoming.training, merged.renamed.incoming));
-    const state = Object.assign({}, base, { profile, runHistory: merged.runs, recoveryLogs, training, legacyMilestones, ignoredStravaIds, ignoredHealthIds, plannedWorkouts, exportLog });
+    const draft = Object.assign({}, base, { profile, runHistory: merged.runs, recoveryLogs, training, legacyMilestones, ignoredStravaIds, ignoredHealthIds, plannedWorkouts, exportLog });
+    const kept = training.safety;
+    const state = withConfirmations(draft, [base, incoming].map(x => ({
+      state: x, painClearedAt: kept.painClearedAt && x.training.safety.painClearedAt === kept.painClearedAt ? kept.painClearedAt : null,
+      doctorConfirmedAt: kept.doctorConfirmedAt && x.training.safety.doctorConfirmedAt === kept.doctorConfirmedAt ? kept.doctorConfirmedAt : null
+    })));
     return {
       ok: true, mode, state, nutrition: parsed.nutrition || null,
       stats: { added: merged.added, updated: merged.updated, unchanged: merged.unchanged, invalid: merged.invalid, ignored: incoming.runHistory.length - incomingRuns.length },
       warnings: merged.warnings
     };
+  }
+
+  // ---------------------------------------------------------------- health answers and pain in a merge
+  // Whatever is merged: the newer answers win; on the same day (or without a date) any "yes" wins. A merge never
+  // makes an active restriction disappear.
+
+  /** One of two screenings: the newer one, on the same day every "yes" of both. */
+  function safestScreening(a, b) {
+    if (!a || !b) return a || b || null;
+    if (a.version !== b.version) return a.version > b.version ? a : b;
+    if (a.at !== b.at) return a.at > b.at ? a : b;
+    const answers = a.answers.map((yes, i) => yes || b.answers[i]);
+    return { version: a.version, at: a.at, answers, cleared: answers.every(x => x === false) };
+  }
+  /** Different answers of one day: a doctor's confirmation of one of them does not cover the other. */
+  const answersClash = (a, b) => !!a && !!b && a.at === b.at && !deepEqual(a.answers, b.answers);
+  const painRank = p => (isPlainObject(p) ? (p.level === null || p.level === undefined ? 4 : p.level) : -1);
+  /** Pain reported on either copy of a run stays, the stronger one. */
+  function keepPain(merged, a, b) {
+    if (!isPlainObject(a.pain) && !isPlainObject(b.pain)) return merged;
+    const out = Object.assign({}, merged, { pain: painRank(b.pain) > painRank(a.pain) ? b.pain : a.pain });
+    if (painRank(out.pain) > 0 && (a.completion === 'stopped' || b.completion === 'stopped')) out.completion = 'stopped';
+    return out;
+  }
+  /** Two logs of one day: the first one's values, its blanks from the second; ill and pain stay when either says so. */
+  function mergeLogs(a, b) {
+    const out = Object.assign({}, b, a);
+    for (const k of RECOVERY_KEYS) if (blank(out[k]) && filled(b[k])) out[k] = b[k];
+    if (!a.note && b.note) out.note = b.note;
+    for (const k of ['ill', 'pain']) if (a[k] === true || b[k] === true) out[k] = true;
+    return out;
+  }
+  /** The dated pain of a state: [{ date, hash }]. */
+  function painEvidence(state) {
+    const out = [];
+    for (const r of state.runHistory) if (painRank(r.pain) > 0) out.push({ date: r.date, hash: 'run|' + r.date + '|' + digestOf(r.pain) + '|' + (r.completion === 'stopped') });
+    for (const l of state.recoveryLogs) if (l.pain === true) out.push({ date: l.date, hash: 'log|' + l.date });
+    return out;
+  }
+  /**
+   * The confirmations a merged state may keep. "A doctor cleared me" belongs to the answers it was given for, "the pain
+   * is gone" holds only against pain the confirming side knew (or that is older than the confirmation).
+   * candidates: [{ state, painClearedAt, doctorConfirmedAt }], the first usable one wins.
+   */
+  function safeConfirmations(merged, candidates) {
+    const out = {}, evidence = painEvidence(merged);
+    for (const c of candidates) {
+      const safety = c.state.training.safety;
+      if (!out.doctorConfirmedAt && c.doctorConfirmedAt && deepEqual(safety.screening, merged.training.safety.screening)) out.doctorConfirmedAt = c.doctorConfirmedAt;
+      if (!out.painClearedAt && c.painClearedAt) {
+        const known = new Set(painEvidence(c.state).map(e => e.hash));
+        if (evidence.every(e => e.date < c.painClearedAt || known.has(e.hash))) out.painClearedAt = c.painClearedAt;
+      }
+    }
+    return confirmationsOf(out);   // the key order of normalizeSafety
+  }
+  function withConfirmations(state, candidates) {
+    const safety = { screening: state.training.safety.screening, firstMarathonAdvice: state.training.safety.firstMarathonAdvice };
+    return Object.assign({}, state, { training: Object.assign({}, state.training, { safety: Object.assign(safety, safeConfirmations(state, candidates)) }) });
+  }
+
+  // ---------------------------------------------------------------- three-way merge (the account's backup)
+
+  /** JSON with sorted keys: the same value gives the same text on every device. */
+  function stableText(value) {
+    if (Array.isArray(value)) return '[' + value.map(v => (v === undefined ? 'null' : stableText(v))).join(',') + ']';
+    if (isPlainObject(value)) return '{' + Object.keys(value).filter(k => value[k] !== undefined).sort().map(k => JSON.stringify(k) + ':' + stableText(value[k])).join(',') + '}';
+    return JSON.stringify(value === undefined ? null : value);
+  }
+  /** A 53-bit hash (cyrb53) of a value: only tells "the same" from "changed". */
+  function digestOf(value) {
+    const text = stableText(value);
+    let a = 0xdeadbeef, b = 0x41c6ce57;
+    for (let i = 0; i < text.length; i++) {
+      const c = text.charCodeAt(i);
+      a = Math.imul(a ^ c, 2654435761);
+      b = Math.imul(b ^ c, 1597334677);
+    }
+    a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909);
+    b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+    return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+  }
+
+  const MERGE_VERSION = 2;
+  // Raise it whenever migrate() starts to write something differently: a digest of the old form would make every entry
+  // look changed (tests/store-merge.test.js notices). A device then compares with the downloaded content instead.
+  const MERGE_NORM = 1;
+  const LIST_KEYS = Object.freeze({
+    history: e => e.id, fitness: e => e.at + '|' + e.score + '|' + e.source, dismissed: e => e.key,
+    overrides: e => e.date + '|' + e.kind, predictions: e => e.id
+  });
+  const exportKey = e => e.at + '\n' + e.workoutId + '\n' + e.format;
+  const milestoneKey = m => m.date + '\n' + m.label;
+  const goalOf = p => ({ goalType: p.goalType, goalDistanceKm: p.goalDistanceKm, targetSeconds: p.targetSeconds, raceDate: p.raceDate });
+  /** The independent single values of a state. */
+  function partsOf(state, nutrition) {
+    const p = state.profile, t = state.training, s = t.safety;
+    return {
+      name: p.name, birthYear: p.birthYear, onboarded: p.onboarded, goal: goalOf(p), days: p.days, theme: state.theme, language: state.language,
+      plan: t.plan, intake: t.intake, screening: s.screening, firstMarathonAdvice: s.firstMarathonAdvice, painClearedAt: s.painClearedAt || null,
+      doctorConfirmedAt: s.doctorConfirmedAt || null, nutrition: nutrition || null
+    };
+  }
+  // keys are hashed too: the digest names no dates, runs or entries
+  const keyHash = key => '=' + digestOf(String(key));
+  const digestMap = (list, keyOf) => { const out = {}; for (const e of list) out[keyHash(keyOf(e))] = digestOf(e); return out; };
+
+  /**
+   * mergeDigest(state, nutrition) -> what mergeThreeWay needs to know about a common ancestor: a short hash per run,
+   * log, entry and part, no content (pain: only place and level of the runs that have some). Plain JSON.
+   */
+  function mergeDigest(state, nutrition) {
+    const s = migrate(state), parts = partsOf(s, nutritionValue(nutrition)), out = { v: MERGE_VERSION, n: MERGE_NORM, parts: {}, lists: {}, pain: {} };
+    for (const k of Object.keys(parts)) out.parts[k] = digestOf(parts[k]);
+    out.runs = digestMap(s.runHistory, r => r.id);
+    out.logs = digestMap(s.recoveryLogs, l => l.date);
+    out.planned = digestMap(s.plannedWorkouts, x => x.date);
+    for (const k of Object.keys(LIST_KEYS)) out.lists[k] = digestMap(s.training[k], LIST_KEYS[k]);
+    for (const r of s.runHistory) if (painRank(r.pain) > 0) out.pain[keyHash(r.id)] = { area: r.pain.area, level: r.pain.level, stopped: r.completion === 'stopped' };
+    out.strava = s.ignoredStravaIds.map(keyHash);
+    out.health = s.ignoredHealthIds.map(keyHash);
+    return out;
+  }
+  function isMergeDigest(d) {
+    return isPlainObject(d) && d.v === MERGE_VERSION && d.n === MERGE_NORM && isPlainObject(d.pain) && isPlainObject(d.parts) && isPlainObject(d.lists) && isPlainObject(d.runs) && isPlainObject(d.logs) &&
+      isPlainObject(d.planned) && Object.keys(LIST_KEYS).every(k => isPlainObject(d.lists[k])) && Array.isArray(d.strava) && Array.isArray(d.health);
+  }
+
+  /**
+   * deletedPain(base, digest, gone) -> [{ k, area, level, stopped }]: the pain of runs that were in `base` (or gone
+   * earlier) and are not in `digest` any more. It travels with a backup: a run that another device edited survives its
+   * deletion, and then keeps the pain only the deleted version had.
+   */
+  function deletedPain(base, digest, gone) {
+    const out = new Map((gone || []).map(g => [g.k, g]));
+    if (isMergeDigest(base)) for (const k of Object.keys(base.pain)) out.set(k.slice(1), Object.assign({ k: k.slice(1) }, base.pain[k]));
+    return Array.from(out.values()).filter(g => !hasOwn(digest.runs, '=' + g.k)).slice(-200);
+  }
+
+  /**
+   * Three-way merge of two lists by key. Unchanged on one side: the other side's version (or its deletion); changed
+   * on both: both(ours, theirs); deleted on one side and changed on the other: the changed entry stays.
+   * -> { list: theirs' order, then what only we have, newOurs, newTheirs: entries the other side does not have }
+   */
+  function mergeList(ours, theirs, base, keyOf, both) {
+    const mine = new Map(ours.map(e => [keyOf(e), e])), known = key => { const k = keyHash(key); return hasOwn(base, k) ? base[k] : undefined; };
+    const list = [], newOurs = [], newTheirs = [], seen = new Set();
+    for (const t of theirs) {
+      const key = keyOf(t);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const b = known(key), th = digestOf(t);
+      if (mine.has(key)) {
+        const o = mine.get(key), oh = digestOf(o);
+        list.push(oh === th || oh === b ? t : th === b ? o : both(o, t));
+      } else if (b === undefined || th !== b) { list.push(t); newTheirs.push(t); }
+    }
+    for (const [key, o] of mine) {
+      if (seen.has(key)) continue;
+      const b = known(key);
+      if (b === undefined || digestOf(o) !== b) { list.push(o); newOurs.push(o); }
+    }
+    return { list, newOurs, newTheirs };
+  }
+
+  /** Runs by activity and by day: take(run) -> the first one left that is the same run (VeyvoStore's duplicate rule), or null. */
+  function runIndex(runs) {
+    const strava = new Map(), health = new Map(), days = new Map(), used = new Set();
+    for (const r of runs) {
+      if (r.stravaActivityId) strava.set(r.stravaActivityId, r);
+      if (r.healthId) health.set(r.healthId, r);
+      if (!days.has(r.date)) days.set(r.date, []);
+      days.get(r.date).push(r);
+    }
+    const free = r => (r && !used.has(r) ? r : null);
+    return {
+      take(run) {
+        const twin = free(run.stravaActivityId && strava.get(run.stravaActivityId)) || free(run.healthId && health.get(run.healthId)) ||
+          (run.separate === true ? null : (days.get(run.date) || []).find(x => !used.has(x) && x.separate !== true && isDuplicateRun(x, run)) || null);
+        if (twin) used.add(twin);
+        return twin;
+      }
+    };
+  }
+
+  /**
+   * mergeThreeWay({ state, nutrition }, parsed, base, { today, atomic, gone }?) -> { ok, state, nutrition, stats }.
+   * ours: this device; parsed: a parsed backup (parseBackup) that other devices wrote since; base: mergeDigest of the
+   * content both started from. Per run, log, entry and part: what only one side changed is taken, a deletion only when
+   * the other side left the entry as it was, and when both changed it nothing is lost silently: an edited entry stays
+   * over a deletion, two edits of a run or a log keep ours with theirs filling the blanks (and any pain), other parts
+   * keep ours. Health answers follow safestScreening. Connections and ui belong to the device and stay ours.
+   * atomic: the plan, its changes and the accepted fitness come from one side as a whole (used when the mixture would
+   * not be a valid plan). Without a usable base it is the two-way merge of applyBackup.
+   * gone: deletedPain of the other side's backup.
+   * stats: { added, updated, removed } runs of this device (a run that lives on under the id of its Strava or Health copy
+   * is not removed), logsRemoved, planLost (the plan is gone without an entry in the history). Pure.
+   */
+  function mergeThreeWay(ours, parsed, base, options) {
+    const opts = isPlainObject(options) ? options : {};
+    if (!isPlainObject(ours) || !parsed || parsed.ok !== true || !isPlainObject(parsed.state)) return { ok: false, error: 'backup-invalid', state: ours && ours.state, nutrition: null, stats: null };
+    const o = migrate(ours.state), oNut = nutritionValue(ours.nutrition), t = migrate(parsed.state), tNut = nutritionValue(parsed.nutrition);
+    const countOf = state => {
+      const before = digestMap(o.runHistory, r => r.id), after = digestMap(state.runHistory, r => r.id);
+      const keys = Object.keys(after), fresh = runIndex(state.runHistory.filter(r => !hasOwn(before, keyHash(r.id))));
+      let added = keys.filter(k => !hasOwn(before, k)).length, updated = keys.filter(k => hasOwn(before, k) && before[k] !== after[k]).length, removed = 0;
+      for (const r of o.runHistory) {
+        if (hasOwn(after, keyHash(r.id))) continue;
+        const twin = fresh.take(r);
+        if (twin) { added -= 1; updated += 1; } else removed += 1;
+      }
+      const dates = new Set(state.recoveryLogs.map(l => l.date)), plan = o.training.plan;
+      return { added, updated, removed, logsRemoved: o.recoveryLogs.filter(l => !dates.has(l.date)).length,
+        planLost: !!plan && !(state.training.plan && state.training.plan.id === plan.id) && !state.training.history.some(e => e.id === plan.id) };
+    };
+    if (!isMergeDigest(base)) {
+      const r = applyBackup(o, parsed, { mode: 'merge' });
+      return r.ok ? { ok: true, state: r.state, nutrition: oNut || tNut, stats: countOf(r.state) } : { ok: false, error: r.error, state: o, nutrition: oNut, stats: null };
+    }
+
+    const op = partsOf(o, oNut), tp = partsOf(t, tNut), side = {};
+    for (const k of Object.keys(op)) {
+      const oh = digestOf(op[k]), th = digestOf(tp[k]), b = base.parts[k];
+      side[k] = oh === th ? 'same' : oh === b ? 'theirs' : th === b ? 'ours' : 'both';
+    }
+    const pick = k => (side[k] === 'theirs' ? tp[k] : op[k]);
+
+    // runs: by id, then the same run recorded on both sides under two ids
+    const keepOurs = (a, b) => keepPain(combineRuns(a, b), a, b);
+    const merged = mergeList(o.runHistory, t.runHistory, base.runs, r => r.id, keepOurs);
+    const baseStrava = new Set(base.strava), baseHealth = new Set(base.health), oStrava = new Set(o.ignoredStravaIds), oHealth = new Set(o.ignoredHealthIds);
+    const freshlyIgnored = r => (r.stravaActivityId && oStrava.has(r.stravaActivityId) && !baseStrava.has(keyHash(r.stravaActivityId))) ||
+      (r.healthId && oHealth.has(r.healthId) && !baseHealth.has(keyHash(r.healthId)));
+    const renames = { ours: new Map(), theirs: new Map() }, drop = new Set(), replace = new Map();
+    // a run that survives its deletion on the other side keeps the pain of the deleted version
+    const gone = new Map((Array.isArray(opts.gone) ? opts.gone : []).map(g => ['=' + g.k, g]));
+    if (gone.size) {
+      merged.newOurs.forEach((r, i) => {
+        const g = gone.get(keyHash(r.id));
+        if (!g) return;
+        const one = normalizeRun(keepPain(r, r, { pain: { area: g.area, level: g.level }, completion: g.stopped ? 'stopped' : null }), { index: -1, warnings: null }) || r;
+        merged.list[merged.list.indexOf(r)] = one;
+        merged.newOurs[i] = one;
+      });
+    }
+    const mine = runIndex(merged.newOurs);
+    for (const r of merged.newTheirs) {
+      // deleted here in the meantime (a Strava or Apple Health run under its activity)
+      if (!hasOwn(base.runs, keyHash(r.id)) && freshlyIgnored(r)) { drop.add(r); continue; }
+      const twin = mine.take(r);
+      if (!twin) continue;
+      const one = keepOurs(twin, r);
+      if (one.id !== twin.id) renames.ours.set(twin.id, one.id);
+      if (one.id !== r.id) renames.theirs.set(r.id, one.id);
+      replace.set(r, one);
+      drop.add(twin);
+    }
+    const runs = normalizeRunList(merged.list.filter(r => !drop.has(r)).map(r => replace.get(r) || r), [], 'merged');
+    const logs = mergeList(o.recoveryLogs, t.recoveryLogs, base.logs, l => l.date, mergeLogs).list;
+    const planned = mergeList(o.plannedWorkouts, t.plannedWorkouts, base.planned, x => x.date, a => a).list;
+
+    // what was deleted on one side and has come back on the other follows the runs that are really here
+    const ids = (a, b, known) => {
+      const inBase = new Set(known), A = new Set(a), B = new Set(b);
+      return b.filter(x => A.has(x) || !inBase.has(keyHash(x))).concat(a.filter(x => !B.has(x) && !inBase.has(keyHash(x))));
+    };
+    const hereStrava = new Set(runs.map(r => r.stravaActivityId).filter(Boolean)), hereHealth = new Set(runs.map(r => r.healthId).filter(Boolean));
+    const ignoredStravaIds = normalizeIgnoredIds(ids(o.ignoredStravaIds, t.ignoredStravaIds, base.strava).filter(x => !hereStrava.has(x)), null);
+    const ignoredHealthIds = normalizeIgnoredHealthIds(ids(o.ignoredHealthIds, t.ignoredHealthIds, base.health).filter(x => !hereHealth.has(x)), null);
+
+    // training
+    const ot = remapTraining(o.training, renames.ours), tt = remapTraining(t.training, renames.theirs);
+    const lists = {};
+    for (const k of Object.keys(LIST_KEYS)) {
+      lists[k] = mergeList(ot[k], tt[k], base.lists[k], LIST_KEYS[k], k === 'predictions' ? (a, b) => (a.result || !b.result ? a : b) : a => a).list;
+    }
+    const byDay = key => (a, b) => (String(a[key] || '') < String(b[key] || '') ? -1 : String(a[key] || '') > String(b[key] || '') ? 1 : 0);
+    lists.fitness = lists.fitness.slice().sort(byDay('at'));
+    lists.history = lists.history.slice().sort(byDay('startDate'));
+    lists.predictions = lists.predictions.slice().sort(byDay('raceDate'));
+    const plan = pick('plan'), planFrom = side.plan === 'theirs' ? tt : ot, other = side.plan === 'theirs' ? ot : tt;
+    if (opts.atomic) {
+      for (const k of ['fitness', 'overrides', 'dismissed', 'predictions']) lists[k] = planFrom[k];
+    } else if (plan && other.plan && other.plan.id !== plan.id) {
+      // the moves and skips of the days ahead belong to the plan they were made for
+      const own = new Set(planFrom.overrides.map(LIST_KEYS.overrides));
+      lists.overrides = lists.overrides.filter(e => own.has(LIST_KEYS.overrides(e)) || e.date < plan.createdAt);
+    }
+    // two different new plans: the one that gives way stays in the history
+    if (side.plan === 'both' && tt.plan && plan && tt.plan.id !== plan.id && isDateKey(opts.today) && !lists.history.some(e => e.id === tt.plan.id)) {
+      lists.history = lists.history.concat([historyEntryOf(tt.plan, opts.today, null)]);
+    }
+    if (plan) lists.history = lists.history.filter(e => e.id !== plan.id);
+    let intake = pick('intake');
+    if (side.intake === 'both') {
+      const a = op.intake, b = tp.intake;
+      intake = (b.at || '') > (a.at || '') ? b : a;
+      if ((a.at || '') === (b.at || '') && (a.injury === true || b.injury === true)) intake = Object.assign({}, intake, { injury: true });
+    }
+    let screening = pick('screening');
+    if (side.screening !== 'same') {
+      const newer = side.screening === 'theirs' ? tp.screening : side.screening === 'ours' ? op.screening : null;
+      const older = side.screening === 'theirs' ? op.screening : tp.screening;
+      // an answer only one side gave since is the newer one: a "yes" whatever the dates say (a clock may be wrong), a
+      // "no" unless its own date says otherwise
+      screening = newer && (!older || !newer.cleared || newer.at >= older.at) ? newer : newer === null && older && older.cleared && side.screening !== 'both' ? null : safestScreening(op.screening, tp.screening);
+    }
+    const confirmed = k => (side[k] === 'both' ? (op[k] && tp[k] ? (op[k] < tp[k] ? op[k] : tp[k]) : null) : pick(k));
+    const training = normalizeTraining({
+      intake, plan, history: lists.history, fitness: lists.fitness, dismissed: lists.dismissed, overrides: lists.overrides, predictions: lists.predictions,
+      safety: { screening, firstMarathonAdvice: side.firstMarathonAdvice === 'both' ? op.firstMarathonAdvice || tp.firstMarathonAdvice : pick('firstMarathonAdvice') || op.firstMarathonAdvice || tp.firstMarathonAdvice }
+    }, null);
+
+    const unite = (a, b, keyOf) => { const have = new Set(b.map(keyOf)); return b.concat(a.filter(x => !have.has(keyOf(x)))); };
+    const exportLog = normalizeExportLog(unite(o.exportLog, t.exportLog, exportKey).sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0)), null);
+    const draft = migrate(Object.assign({}, o, {
+      profile: Object.assign({}, o.profile, pick('goal'), { name: pick('name'), birthYear: pick('birthYear'), onboarded: o.profile.onboarded || t.profile.onboarded, days: pick('days') }),
+      runHistory: runs, recoveryLogs: logs, plannedWorkouts: planned, training, exportLog, ignoredStravaIds, ignoredHealthIds,
+      legacyMilestones: unite(o.legacyMilestones, t.legacyMilestones, milestoneKey), theme: pick('theme'), language: pick('language')
+    }));
+    const clash = side.screening === 'both' && answersClash(op.screening, tp.screening);
+    const pain = confirmed('painClearedAt'), doctor = clash ? null : confirmed('doctorConfirmedAt');
+    const state = withConfirmations(draft, [o, t].map(s => ({
+      state: s,
+      painClearedAt: pain && s.training.safety.painClearedAt === pain ? pain : null,
+      doctorConfirmedAt: doctor && s.training.safety.doctorConfirmedAt === doctor ? doctor : null
+    })));
+    return { ok: true, state, nutrition: pick('nutrition'), stats: countOf(state) };
   }
 
   // ---------------------------------------------------------------- validation
@@ -3096,7 +3440,7 @@
     migrate, migrateWithReport, normalizeRun, typeCode, parseClockDuration, isDateKey,
     load, save, restoreTraining, settleRestore, takeRawCopies, putRawCopies,
     LEGACY_BACKUP_KEY: MIGRATION_BACKUP_PREFIX + '1',
-    exportBackup, parseBackup, applyBackup, backupFileName, legacyExtras,
+    exportBackup, parseBackup, applyBackup, mergeDigest, isMergeDigest, deletedPain, mergeThreeWay, MERGE_NORM, parseNutrition: nutritionValue, backupFileName, legacyExtras,
     mergeRuns, remapTraining, importStravaRuns, isDuplicateRun, stravaActivityIds, sortRuns,
     importHealthRuns, healthRunFrom, healthImportSince, restoreIgnoredHealth,
     validateRun, addRun, updateRun, deleteRun, restoreIgnoredStrava,

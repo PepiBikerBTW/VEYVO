@@ -78,7 +78,7 @@ test('App Store keywords: comma list, no spaces around commas, no trademarks, no
 });
 
 // ---------------------------------------------------------------- site/
-const PAGES = ['index.html', 'privacy/index.html', 'support/index.html'];
+const PAGES = ['index.html', 'privacy/index.html', 'support/index.html', 'account-deletion/index.html'];
 
 test('site pages: health notice in every footer, no placeholders, nothing from other hosts', () => {
   for (const page of PAGES) {
@@ -118,6 +118,8 @@ test('privacy policy: the URL the app opens, publisher, contact, effective date,
   assert.ok(html.includes('id="cs"') && html.includes('id="en"'), 'both languages with anchors');
   assert.ok(html.includes('Josef Kožíšek') && html.includes('mailto:' + CONTACT), 'publisher and contact');
   assert.ok(html.includes('1.&nbsp;prosince 2026') && html.includes('1 December 2026'), 'effective date');
+  // the version a new account is created with
+  assert.ok(html.split('2026-12').length === 3 && /PRIVACY_VERSION = '2026-12'/.test(read('src/core/account.js')), 'policy version');
   for (const word of ['intervals.icu', 'Strava', 'Apple Health', 'Smazat všechna data', 'Delete all data', '18+', 'GDPR']) {
     assert.ok(html.includes(word), 'privacy policy mentions ' + word);
   }
@@ -147,7 +149,7 @@ test('privacy policy names every kind of data the 0.6 state stores, in both lang
 
 test('privacy policy: what is sent, system backups and deletion', () => {
   const { cs, en } = siteParts();
-  assert.ok(cs.includes('VEYVO je nikam neposílá') && en.includes('VEYVO does not send them anywhere'), 'health data is not sent');
+  assert.ok(cs.includes('Bez účtu je VEYVO nikam neposílá') && en.includes('Without an account VEYVO does not send them anywhere'), 'health data is not sent without an account');
   assert.ok(cs.includes('Tepové limity spočítané z běhů z Apple Health VEYVO neposílá') &&
     en.includes('VEYVO does not send heart-rate limits calculated from Apple Health runs'), 'Health-derived limits');
   assert.ok(cs.includes('název, popis tréninku, kroky, cílová tempa') && en.includes('its date, name, description, steps, target paces'), 'what intervals.icu receives');
@@ -186,16 +188,39 @@ test('listings describe the generated plan modestly: source of paces, ranges, ge
 test('declarations cover 0.6: health questions, Medical answers, device status, intervals.icu content', () => {
   const text = read('docs/store/declarations.md');
   assert.doesNotMatch(text, /VEYVO 0\.4/);
-  for (const word of ['VEYVO 0.6.0', 'Why "Medical" stays No', 'Regulated medical device status', 'caffeine', 'Heart-rate limits derived from Apple Health runs are not sent', 'Health info']) {
+  for (const word of ['VEYVO 0.7.0', 'Why "Medical" stays No', 'Regulated medical device status', 'caffeine', 'Heart-rate limits derived from Apple Health runs are not sent', 'Health info']) {
     assert.ok(text.includes(word), word);
   }
   const note = fields('docs/store/declarations.md')['app-review-notes'];
   for (const word of ['Plan setup', 'health questions', 'not a diagnosis', 'ranges']) assert.ok(note.includes(word), 'App Review note: ' + word);
 });
 
+test('account (0.7): the policy, the deletion page and the declarations say what the server stores', () => {
+  const { cs, en } = siteParts();
+  const need = {
+    cs: ['e-mail jako přihlašovací jméno', 'Nic se na něj neposílá a neověřuje se', 'hash klíče odvozeného z hesla', 'dvakrát zamčený', 'hash přihlašovacího tokenu, název zařízení', 'poslední 3 verze a poslední verzi z každého z posledních 14 dnů, kdy se zálohovalo', 'záznam o tvém výslovném souhlasu', 'přímém přenosu ze starého telefonu', 'před sloučením se zálohou z jiného zařízení',
+      'verzi těchto zásad', 'jen v paměti k omezení počtu pokusů', 'druhou kopii', 'Cloudflare spojení dešifruje', 'Zálohu přečíst neumí', 'výslovným souhlasem', 'čl. 9 odst. 2 písm. a', 'Odvoláš ho kdykoli smazáním účtu',
+      'přibližně do 8 dnů', '30 dní nikdo nepoužil', 'Nikdy se nepoužívají k reklamě', '18+', 'uhodnout slabé heslo'],
+    en: ['your email as a sign-in name', 'Nothing is sent to it and it is not verified', 'a hash of a key derived from your password', 'locked twice', 'a hash of the sign-in token, the device name', 'the newest 3 versions and the newest version of each of the last 14 days on which a backup was made', 'a record of your explicit consent', 'direct transfer from an old phone', "before another device's backup is merged in",
+      'the version of this policy', 'only in memory, to limit the number of attempts', 'second copy', 'Cloudflare decrypts the connection', 'It cannot read the backup', 'explicit consent', 'Article 9(2)(a)', 'You withdraw it at any time by deleting the account',
+      'within about 8 days', 'nobody used for 30 days', 'never used for advertising', '18+', 'guess a weak password']
+  };
+  for (const [lang, part] of [['cs', cs], ['en', en]]) for (const word of need[lang]) assert.ok(part.includes(word), lang + ': ' + word);
+  const page = fs.readFileSync(path.join(SITE, 'account-deletion', 'index.html'), 'utf8');
+  assert.doesNotMatch(plain(page), /nejpozději po 14 dnech|after 14 days at the latest/, 'versions have no time limit');
+  for (const word of ['id="cs"', 'id="en"', 'Smazat účet', 'Delete account', 'SMAZAT', 'DELETE', 'mailto:' + CONTACT, 'VEYVO', 'Josef Kožíšek', '8 dnů', '8 days']) assert.ok(page.includes(word), 'deletion page: ' + word);
+  const decl = read('docs/store/declarations.md');
+  for (const word of ['account-deletion/', 'Email Address', 'Username and password', 'Email address', 'never into the repository', 'end-to-end encrypted']) assert.ok(decl.includes(word), 'declarations: ' + word);
+  // nothing still says that there is no account, no cloud or no server
+  const texts = PAGES.map(p => ['site/' + p, plain(fs.readFileSync(path.join(SITE, p), 'utf8'))]).concat([['declarations', decl], ['README', read('README.md')], ['ios-release', read('docs/ios-release.md')]]);
+  for (const rel of PLAY.concat(APPSTORE)) for (const [id, text] of Object.entries(fields(rel))) texts.push([rel + ' ' + id, text]);
+  const banned = [/nemá (registraci|účet|cloud|žádný (cloud|server|účet))/i, /vývojář nemá server/i, /bez účtu a bez (reklam|cloudu)/i, /has no (account|server|cloud|sign-up)/i, /no account and no (cloud|ads|sign-in)/i, /runs no server/i, /Data Not Collected/i, /^no account,/im, /nikam neposílá\.(?! )/i];
+  for (const [where, text] of texts) for (const re of banned) assert.doesNotMatch(text, re, where);
+});
+
 test('the public contact email appears only in the privacy policy, the support page, the store listings and the iOS release guide', () => {
   const allowed = new Set([
-    'site/privacy/index.html', 'site/support/index.html',
+    'site/privacy/index.html', 'site/support/index.html', 'site/account-deletion/index.html',
     'docs/store/play-listing.cs.md', 'docs/store/play-listing.en.md',
     'docs/store/appstore-listing.cs.md', 'docs/store/appstore-listing.en.md',
     'docs/ios-release.md' // App Review contact and TestFlight feedback address

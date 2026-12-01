@@ -89,7 +89,9 @@ test('iOS Info.plist, privacy manifest and entitlements carry the App Store sett
   const privacy = readText(path.join(IOS_APP, 'PrivacyInfo.xcprivacy'));
   assert.match(privacy, /<key>NSPrivacyTracking<\/key>\s*<false\/>/);
   assert.match(privacy, /<key>NSPrivacyTrackingDomains<\/key>\s*<array\/>/);
-  assert.match(privacy, /<key>NSPrivacyCollectedDataTypes<\/key>\s*<array\/>/);
+  // the optional account (docs/store/declarations.md): nothing of it is used for tracking
+  assert.deepEqual([...privacy.matchAll(/<string>NSPrivacyCollectedDataType(EmailAddress|Health|Fitness|OtherDataTypes)<\/string>/g)].map(m => m[1]), ['EmailAddress', 'Health', 'Fitness', 'OtherDataTypes']);
+  assert.equal((privacy.match(/<key>NSPrivacyCollectedDataTypeTracking<\/key>\s*<false\/>/g) || []).length, 4);
   assert.match(privacy, /NSPrivacyAccessedAPICategoryUserDefaults<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>\s*<string>CA92\.1<\/string>/);
   assert.match(privacy, /NSPrivacyAccessedAPICategoryFileTimestamp<\/string>\s*<key>NSPrivacyAccessedAPITypeReasons<\/key>\s*<array>\s*<string>C617\.1<\/string>/);
 

@@ -276,7 +276,8 @@ async function httpRequest(request) {
   catch (error) { throw fail(error.code || 'invalid_request', error.message); }
   const headers = { ...r.headers };
   if (!Object.keys(headers).some(name => name.toLowerCase() === 'user-agent')) headers['User-Agent'] = `VEYVO/${app.getVersion()}`;
-  const signal = AbortSignal.timeout(U.HTTP_TIMEOUT_MS);
+  const limitMs = U.httpTimeoutFor(r.url);
+  const signal = AbortSignal.timeout(limitMs);
   try {
     // redirect: 'manual' so a redirect can never leave the allowlisted host.
     const response = await fetch(r.url, { method: r.method, headers, body: r.body, redirect: 'manual', signal });
@@ -284,7 +285,7 @@ async function httpRequest(request) {
     return { status: response.status, ok: response.ok, text, headers: Object.fromEntries(response.headers) };
   } catch (error) {
     if (error?.code === 'too_large') throw error;
-    if (isTimeout(error) || signal.aborted) throw fail('timeout', `no answer within ${U.HTTP_TIMEOUT_MS / 1000} s`);
+    if (isTimeout(error) || signal.aborted) throw fail('timeout', `no answer within ${limitMs / 1000} s`);
     throw fail('network', error?.cause?.code || error?.message || 'request failed');
   }
 }
@@ -341,7 +342,7 @@ function secretRemove(name) {
 function backupDir() { return path.join(app.getPath('userData'), 'backups'); }
 /**
  * backupSnapshot(json, { kind? }): the daily backup 'veyvo-YYYY-MM-DD.json', or with kind 'replace' |
- * 'wipe' a safety copy 'veyvo-YYYY-MM-DD-HHMMSS-before-<kind>.json' that is never overwritten.
+ * 'wipe' | 'merge' a safety copy 'veyvo-YYYY-MM-DD-HHMMSS-before-<kind>.json' that is never overwritten.
  */
 function backupSnapshot(json, options) {
   if (typeof json !== 'string' || !json.trim()) throw fail('invalid_data', 'backup must be a JSON string');

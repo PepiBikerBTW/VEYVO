@@ -22,13 +22,13 @@ Plan, goal and watch workouts
 Can be changed at any time without a new version.
 <!-- field: promo | max: 170 -->
 ```text
-A plan for 5 km to a marathon, or general fitness, built from how much you run now. Log runs and follow your pace and goal. No account, no ads, data on your iPhone.
+A plan for 5 km to a marathon, or general fitness, built from how much you run now. Log runs and follow your pace and goal. No ads, the account is optional.
 ```
 
 ## Description (max 4000 characters)
 <!-- field: description | max: 4000 -->
 ```text
-VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and builds a plan for the days you can run. Then add the workout to your watch. No account needed: your data is on your iPhone and VEYVO does not send it anywhere on its own.
+VEYVO is a running journal and training plan. Log a run and VEYVO works out your pace from your own runs, shows how far you are from your goal and builds a plan for the days you can run. Then add the workout to your watch. No account needed: your data is on your iPhone. If you like, turn on an encrypted backup.
 
 Overview
 • Today's suggestion: run or rest, and when your next session is
@@ -37,7 +37,7 @@ Overview
 • Recovery: sleep, fatigue and muscle soreness. Before a key session also illness, pain and an optional morning heart rate. From your answers VEYVO suggests training as planned, shortening, moving, an easy run or rest.
 
 Runs from Apple Health
-If you allow it, VEYVO imports your runs from Apple Health. Access is read-only: VEYVO writes nothing to Apple Health and does not send the imported runs anywhere. It uses them in your journal and plan, for example for an easy-run heart-rate limit. You can also log runs by hand.
+If you allow it, VEYVO imports your runs from Apple Health. Access is read-only: VEYVO writes nothing to Apple Health. The imported runs leave the iPhone only encrypted in the backup, if you turn it on with an account. It uses them in your journal and plan, for example for an easy-run heart-rate limit. You can also log runs by hand.
 
 My plan
 • A plan built from your goal, race date, running days and how much you run now: 5 km, 10 km, half marathon, marathon, or general fitness without a race
@@ -65,9 +65,10 @@ Before the run
 A timeline for food and drink before you run, a fuel estimate for runs longer than 75 minutes and a checklist before you head out. General guidance for healthy adults with links to its sources (NSW Institute of Sport, Australian Institute of Sport, Cleveland Clinic).
 
 Your data
-• No account, no ads, no analytics, no tracking
+• No ads, no analytics, no tracking
 • Your data is on your iPhone and the app works offline
 • A backup file you can restore on another device
+• An optional account with a backup for your next phone: your device encrypts the backup and the server cannot read it. The server is usually off at night (Central European Time); the backup then waits
 • The intervals.icu link is optional and uses your own API key
 • Czech and English, dark and light theme
 
@@ -89,7 +90,7 @@ run,runner,pace,5k,10k,half marathon,marathon,intervals,tracker,training,recover
 App Store Connect does not show this field for an app's first version; keep it for the next version or use it for TestFlight (*What to Test*).
 <!-- field: whats-new | max: 4000 -->
 ```text
-First release for iPhone. A run journal, a training plan for 5 km to a marathon or general fitness, time estimates shown as a range, progress from your own runs, workouts for Apple Watch and other watches, run import from Apple Health and tips before you run. In Czech and English, with no account and no ads.
+First release for iPhone. A run journal, a training plan for 5 km to a marathon or general fitness, time estimates shown as a range, progress from your own runs, workouts for Apple Watch and other watches, run import from Apple Health and tips before you run. In Czech and English, with no ads; the account with a backup is optional.
 ```
 
 ## Other fields

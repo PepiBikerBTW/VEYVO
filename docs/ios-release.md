@@ -17,8 +17,8 @@ Publisher (the legal name shown as the seller and in the copyright line): Josef 
 | Capabilities | HealthKit (read only), no background modes | `App/App.entitlements` |
 | Native plugins | `VeyvoWorkoutKit` (Apple Watch via WorkoutKit, iOS 17+) and `VeyvoHealth` (Apple Health import, read only), registered by `VeyvoBridgeViewController` | `App/Veyvo*.swift`, see [Native features](#native-features) |
 | Weak linking | `OTHER_LDFLAGS = -weak_framework WorkoutKit`, so iOS 15 and 16 still launch (CI checks it with `otool`) | `project.pbxproj` |
-| Export compliance | `ITSAppUsesNonExemptEncryption = NO` (only the HTTPS built into iOS) | `Info.plist` |
-| Privacy manifest | no tracking, no collected data; required-reason APIs: UserDefaults `CA92.1` (Preferences plugin), file timestamps `C617.1` (Filesystem plugin) | `App/PrivacyInfo.xcprivacy` |
+| Export compliance | `ITSAppUsesNonExemptEncryption = NO` (HTTPS and WebCrypto built into iOS; see [declarations.md](store/declarations.md#export-compliance)) | `Info.plist` |
+| Privacy manifest | no tracking; email, health, fitness and other data of the optional account; required-reason APIs: UserDefaults `CA92.1` (Preferences plugin), file timestamps `C617.1` (Filesystem plugin) | `App/PrivacyInfo.xcprivacy` |
 | Icon / launch | 1024 × 1024 opaque app icon; launch screen is graphite `#0D0E11` with the icon at 120 pt | `Assets.xcassets`, `LaunchScreen.storyboard` |
 
 Why iPhone only: an iPad app must support every orientation for multitasking, needs 13-inch screenshots and its own layout testing. VEYVO still runs on iPads in iPhone compatibility mode. Adding iPad later means `TARGETED_DEVICE_FAMILY = "1,2"`, all four orientations under `UISupportedInterfaceOrientations~ipad`, and iPad screenshots.
@@ -45,7 +45,7 @@ Why iPhone only: an iPad app must support every orientation for multitasking, ne
 6. Pokud už tahle verze jednou nahraná byla, zvyš patch verzi v kořenovém `package.json` (doporučeno), nebo spusť `npm run ios:version -- --upload 2` (build 400.2).
 7. Cíl *Any iOS Device (arm64)*, pak **Product › Archive**. V Organizeru dej *Validate App* a potom **Distribute App › App Store Connect › Upload**.
 8. **TestFlight**: po zpracování (obvykle 15–30 minut) se přidej jako interního testera a nainstaluj build přes aplikaci TestFlight. Externí testeři potřebují Beta App Review, popis bety a e-mail pro zpětnou vazbu `pepik.kozisek@seznam.cz`.
-9. **Odeslání ke schválení**: v App Store Connect vyplň screenshoty (6,9″ 1320 × 2868 a 6,3″ 1206 × 2622), popis cs + en, Support URL, Privacy Policy URL, copyright `2026 Josef Kožíšek`, App Privacy *Data Not Collected*, věkové hodnocení, kategorii Health & Fitness a cenu Zdarma. V *App Review Information* zaškrtni, že přihlášení není potřeba, kontakt `pepik.kozisek@seznam.cz`, a vlož poznámku pro App Review (níže, anglicky). Pak *Submit for Review*.
+9. **Odeslání ke schválení**: v App Store Connect vyplň screenshoty (6,9″ 1320 × 2868 a 6,3″ 1206 × 2622), popis cs + en, Support URL, Privacy Policy URL, copyright `2026 Josef Kožíšek`, App Privacy (viz / see [declarations.md](store/declarations.md#app-privacy-nutrition-label)), věkové hodnocení, kategorii Health & Fitness a cenu Zdarma. V *App Review Information* zaškrtni, že přihlášení není potřeba, kontakt `pepik.kozisek@seznam.cz`, a vlož poznámku pro App Review (níže, anglicky). Pak *Submit for Review*.
 
 ---
 
@@ -69,7 +69,7 @@ Why iPhone only: an iPad app must support every orientation for multitasking, ne
 6. If this version was uploaded before, raise the patch version in the root `package.json` (preferred), or run `npm run ios:version -- --upload 2` (build 400.2).
 7. Choose *Any iOS Device (arm64)*, then **Product › Archive**. In the Organizer use *Validate App*, then **Distribute App › App Store Connect › Upload**.
 8. **TestFlight**: once processed (usually 15–30 minutes), add yourself as an internal tester and install the build with the TestFlight app. External testers need Beta App Review, a beta description and the feedback email `pepik.kozisek@seznam.cz`.
-9. **Submit for review**: in App Store Connect add the screenshots (6.9-inch 1320 × 2868 and 6.3-inch 1206 × 2622), cs + en descriptions, Support URL, Privacy Policy URL, copyright `2026 Josef Kožíšek`, App Privacy *Data Not Collected*, the age rating questionnaire, category Health & Fitness and price Free. Under *App Review Information* mark that no sign-in is required, give the contact `pepik.kozisek@seznam.cz` and paste the App Review note below. Then *Submit for Review*.
+9. **Submit for review**: in App Store Connect add the screenshots (6.9-inch 1320 × 2868 and 6.3-inch 1206 × 2622), cs + en descriptions, Support URL, Privacy Policy URL, copyright `2026 Josef Kožíšek`, App Privacy (viz / see [declarations.md](store/declarations.md#app-privacy-nutrition-label)), the age rating questionnaire, category Health & Fitness and price Free. Under *App Review Information* mark that no sign-in is required, give the contact `pepik.kozisek@seznam.cz` and paste the App Review note below. Then *Submit for Review*.
    App Information › **Regulated medical device status**: answer *No* (VEYVO is not a medical device; the reasoning is in [`store/declarations.md`](store/declarations.md)). Apple asks for it in every region before a health or fitness app can be submitted.
 
 ---

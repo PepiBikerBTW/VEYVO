@@ -37,6 +37,7 @@ Rules for `src/core/**`: pure functions, no DOM access, no `Date.now()` hidden i
 | `src/core/export/zwo.js` | `VeyvoZwo` | Workout → Zwift/TrainingPeaks `.zwo` XML (run) |
 | `src/core/export/intervals.js` | `VeyvoIntervals` | Workout → intervals.icu workout text + `events/bulk` payload; API calls go through `VeyvoPlatform.http` |
 | `src/platform.js` | `VeyvoPlatform` | Desktop/Android/iOS/web adapter (files, sharing, http, secrets, backups, updates, Strava, Garmin drive copy, Apple Watch, Apple Health). Updates: the Windows updater over IPC, and on Android the GitHub release check plus the bridge to the native `VeyvoUpdater` plugin; `util` holds the check schedule (`UPDATE_TIMING`, `nextUpdateDelay`, `updateDue`) |
+| `src/core/account.js` | `VeyvoAccount` | 0.7: the optional account – key derivation, end-to-end encryption of backups and the API client, pure (WebCrypto and http are injected). `VeyvoAccount.SERVER` is the server's only address. Contract: [`accounts.md`](accounts.md) |
 | `src/training-context.js` | `VeyvoTraining` | Existing next-run rule engine (keep API; accept new run type codes) |
 | `src/nutrition-context.js` | `VeyvoNutrition` | Před během content (cs + en), timeline and fuel rules; storage key `veyvo-pre-run-v1` |
 | `src/ui/**` | `VeyvoUI.*` | UI runtime (`dom`, `fmt`, `icons`, `motion`, `charts`, `app`) and page modules — contract in [`docs/ui-architecture.md`](ui-architecture.md). 0.6 adds `app.plan.*` and the dialog `planSetup` (`src/ui/plan-setup.js`, helpers on `VeyvoUI.planSetup`; [`plan-engine.md`](plan-engine.md) §7.5–§7.6) |
@@ -159,9 +160,9 @@ VeyvoPlatform = {
   version(): Promise<string>,
   saveFile({ name, mime, data /* Uint8Array | string */ }): Promise<{ saved, path?, shared? }>,
   openExternal(url): Promise<void>,
-  http({ url, method, headers, body }): Promise<{ status, ok, text, json }>,  // intervals.icu; + api.github.com in 'github' only
+  http({ url, method, headers, body }): Promise<{ status, ok, text, json }>,  // intervals.icu, api.veyvo.app (account); + api.github.com in 'github' only; 15 s, an account backup 60 s
   secrets: { get(name), set(name, value), remove(name) },                      // desktop: safeStorage
-  backup: { snapshot(json, { kind? }): Promise<{ path }>, list(), read(name) }, // daily 'veyvo-YYYY-MM-DD.json' (keep 14); kind 'replace' | 'wipe': safety copy 'veyvo-YYYY-MM-DD-HHMMSS-before-<kind>.json' (keep 10)
+  backup: { snapshot(json, { kind? }): Promise<{ path }>, list(), read(name) }, // daily 'veyvo-YYYY-MM-DD.json' (keep 14); kind 'replace' | 'wipe' | 'merge': safety copy 'veyvo-YYYY-MM-DD-HHMMSS-before-<kind>.json' (keep 10, of 'merge' 3)
   updates: {                                                                   // see Self-update below
     supported,
     check({ manual }?): Promise<CheckInfo>,         // never rejects; Android: the release info (+ error), desktop: { pending: true }
@@ -184,7 +185,7 @@ VeyvoPlatform = {
 
 Desktop implements it over `window.veyvo` (preload IPC). Android and iOS use `window.Capacitor.Plugins` (Filesystem, Share, Preferences, Browser, App, CapacitorHttp). The Android `github` flavor adds `VeyvoUpdater` (the app's own updater, see [Self-update](#self-update-github-channel)); the `play` flavor does not have it. iOS adds `VeyvoWorkoutKit` and `VeyvoHealth` and never has an updater. `watch` and `health` exist on every adapter with `supported: false` outside iOS. Web (tests/screenshots) uses safe fallbacks (download via `<a download>`, no secrets).
 
-On Android, `secrets` are Capacitor Preferences (SharedPreferences `CapacitorStorage.xml`, not encrypted). Auto Backup stays on for app data, but `res/xml/backup_rules.xml` (Android 6–11) and `res/xml/data_extraction_rules.xml` (Android 12+, cloud backup) exclude that file, so the intervals.icu API key never reaches the user's Google backup (`tests/mobile-sync.test.js`).
+On Android, `secrets` are Capacitor Preferences (SharedPreferences `CapacitorStorage.xml`, not encrypted). Auto Backup stays on for app data, but `res/xml/backup_rules.xml` (Android 6–11) and `res/xml/data_extraction_rules.xml` (Android 12+, cloud backup) exclude that file, so the intervals.icu API key and the account's session never reach the user's Google backup (`tests/mobile-sync.test.js`).
 
 ## Build channels
 
@@ -215,7 +216,7 @@ CI (`.github/workflows/ci.yml`, job `android-build`) builds `assembleGithubDebug
 
 What a store build (`store: true`) changes, all covered by `tests/build-channel.test.js`:
 - **Updates:** `VeyvoPlatform.updates.supported === false` on every adapter, and Settings has no Aktualizace section (`VeyvoUI.settings.sectionsFor`). Google Play's Device and Network Abuse policy allows updates only through Play.
-- **Network:** the http allowlist is `intervals.icu` only (`util.httpHostsFor`).
+- **Network:** the http allowlist is `intervals.icu` and the account server `api.veyvo.app` (`util.httpHostsFor`); `github` adds `api.github.com`.
 - **Strava:** not shown anywhere, not even the "Strava zatím jen ve Windows verzi" note (`VeyvoUI.settings.connectionsFor`).
 - **Wording:** no text about the Windows app, APK files or GitHub. Texts that name them have a `…Store` variant or sit in a part a store build does not render; the test lists each one (`NOT_IN_STORE`), so a new one fails until it is handled.
 - **Garmin on Android:** the workout sheet's Garmin card steers to intervals.icu ("Garmin bez kabelu"), because Garmin Connect cannot import workout files; the `.fit` file stays behind "Pro pokročilé: USB z počítače" (`VeyvoUI.workoutSheet.garminViaIntervals`).
@@ -223,6 +224,10 @@ What a store build (`store: true`) changes, all covered by `tests/build-channel.
 Every channel shows the health notice ("VEYVO není zdravotnický prostředek…") in Settings › O aplikaci and on the first onboarding step, plus the privacy policy link `https://pepibikerbtw.github.io/VEYVO/privacy/` (`VeyvoUI.settings.PRIVACY_URL`, opened with `VeyvoPlatform.openExternal`).
 
 **Android versionCode** (`mobile/android/app/build.gradle`): `major × 1000000 + minor × 10000 + patch × 100 + VEYVO_BUILD_NUMBER` (0–99, default 0), so 0.4.1 is 40100. Play burns a versionCode on every upload, test tracks included: a second upload of the same version is built with `VEYVO_BUILD_NUMBER=1`, `2`, …. The old scheme gave 0.4.0 the code 400, so APKs installed from GitHub still update. The tag workflow (`.github/workflows/release.yml`, job `play-bundle`) builds the signed `play` AAB when the keystore secrets exist and keeps it as a workflow artifact, never on the public release. The release steps are in [`releasing.md`](releasing.md).
+
+## Accounts (0.7)
+
+An optional account keeps an end-to-end encrypted backup on the publisher's own server (`server/`, Node and SQLite, not part of the app). The state schema and the backup format are unchanged: the content is `VeyvoStore.exportBackup`. Other devices' changes come in through `VeyvoStore.mergeThreeWay` (with `mergeDigest` of the common content). Nothing about the account is in the state; the session is in `VeyvoPlatform.secrets['veyvo-account']`, the bookkeeping in `localStorage['veyvo-account-meta']`. Protocol, engine rules, what the server stores, operations and restore: [`accounts.md`](accounts.md).
 
 ## Self-update (`github` channel)
 

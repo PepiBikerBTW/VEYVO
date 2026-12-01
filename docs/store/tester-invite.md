@@ -18,7 +18,7 @@ Requirements for testers: an Android phone with Android 7.0 or newer and Google 
 
 Ahoj,
 
-dělám běžeckou aplikaci **VEYVO**: běžecký deník a plán tréninku. Zapíšeš běh a VEYVO spočítá tempo, ukáže, kolik ti chybí do cíle, sestaví tréninkový plán a pošle trénink do hodinek. Je zdarma, bez účtu a bez reklam a data jsou v telefonu.
+dělám běžeckou aplikaci **VEYVO**: běžecký deník a plán tréninku. Zapíšeš běh a VEYVO spočítá tempo, ukáže, kolik ti chybí do cíle, sestaví tréninkový plán a pošle trénink do hodinek. Je zdarma a bez reklam, účet nepotřebuješ a data jsou v telefonu.
 
 Než ji Google pustí do obchodu Google Play, musí ji **aspoň 12 lidí testovat 14 dní v kuse**. Budu moc rád, když mezi nimi budeš.
 
@@ -38,7 +38,7 @@ Než ji Google pustí do obchodu Google Play, musí ji **aspoň 12 lidí testova
 
 **Zpětná vazba:** odpověz na tenhle e-mail, nebo napiš soukromou zpětnou vazbu přímo v Google Play u VEYVO. Pomůže, když přidáš model telefonu a co jsi zrovna dělal. Každý postřeh se počítá, i „tohle mi nedává smysl“.
 
-Aplikace po tobě nechce žádný účet ani platbu a nic neodesílá mně: běhy, plán i zdravotní odpovědi jsou v tvém telefonu. Zálohu dat, snímky zdravotních odpovědí ani jiné zdravotní údaje mi prosím neposílej. Zásady ochrany osobních údajů: https://pepibikerbtw.github.io/VEYVO/privacy/
+Aplikace po tobě nechce platbu ani účet: běhy, plán i zdravotní odpovědi jsou v tvém telefonu. Když si nepovinný účet založíš, na můj server odejde jen záloha zašifrovaná tvým telefonem, kterou neumím přečíst, a k ní tvůj e-mail. Zálohu dat, snímky zdravotních odpovědí ani jiné zdravotní údaje mi prosím neposílej. Zásady ochrany osobních údajů: https://pepibikerbtw.github.io/VEYVO/privacy/
 
 VEYVO není zdravotnický prostředek; plán a rady k tréninku a jídlu jsou obecné. Před náročnějším tréninkem nebo při zdravotních potížích se poraď s lékařem.
 
@@ -53,7 +53,7 @@ Pepa (Josef Kožíšek)
 
 Hi,
 
-I am building **VEYVO**, a running journal and training plan. Log a run and VEYVO works out your pace, shows how far you are from your goal, builds a training plan and sends workouts to your watch. It is free, with no account and no ads, and your data is on your phone.
+I am building **VEYVO**, a running journal and training plan. Log a run and VEYVO works out your pace, shows how far you are from your goal, builds a training plan and sends workouts to your watch. It is free with no ads, needs no account, and your data is on your phone.
 
 Before Google lets it into the Google Play store, **at least 12 people have to test it for 14 days in a row**. I would be very grateful if you were one of them.
 
@@ -73,7 +73,7 @@ Before Google lets it into the Google Play store, **at least 12 people have to t
 
 **Feedback:** reply to this email, or send private feedback on the VEYVO page in Google Play. It helps to add your phone model and what you were doing. Every note counts, even "this makes no sense to me".
 
-The app asks for no account and no payment and sends nothing to me: your runs, plan and health answers are on your phone. Please do not send me a data backup, screenshots of your health answers or other health details. Privacy policy: https://pepibikerbtw.github.io/VEYVO/privacy/
+The app asks for no payment and needs no account: your runs, plan and health answers are on your phone. If you create the optional account, only a backup encrypted by your phone, which I cannot read, goes to my server, together with your email. Please do not send me a data backup, screenshots of your health answers or other health details. Privacy policy: https://pepibikerbtw.github.io/VEYVO/privacy/
 
 VEYVO is not a medical device; its plan and its training and food tips are general guidance. Talk to a doctor before harder training or if you have health concerns.
 

@@ -1,0 +1,9 @@
+[Unit]
+Description=Second copy of the VEYVO accounts every 6 hours
+
+[Timer]
+OnStartupSec=10min
+OnUnitActiveSec=6h
+
+[Install]
+WantedBy=timers.target
