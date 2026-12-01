@@ -6,6 +6,9 @@ const os = require('node:os');
 const path = require('node:path');
 const { webcrypto, randomBytes } = require('node:crypto');
 
+// the server runs on Linux; these two tests depend on its sockets and signals
+const LINUX_ONLY = { skip: process.platform === 'win32' && 'the accounts server runs on Linux' };
+
 const A = require('../src/core/account.js');
 // node:sqlite needs Node 22.13+; CI and the server have it
 const { openStore, keepRevisions } = require('../server/store.js');
@@ -350,7 +353,7 @@ test('account: a few slow accounts do not stop the backups of others', async t =
   for (const k of socks) k.destroy();
 });
 
-test('account: one IPv6 /48 gets three transfers; a slow small upload is no stall; a download nobody reads ends', async t => {
+test('account: one IPv6 /48 gets three transfers; a slow small upload is no stall; a download nobody reads ends', LINUX_ONLY, async t => {
   const net = require('node:net');
   const x = await setup(t, { deadlines: { stallMs: 400 } });
   const people = [];
@@ -529,7 +532,7 @@ test('account: kept versions: the newest three and one a day for 14 days', () =>
   assert.equal(keep.has(1), false);
 });
 
-test('account: the server runs as a process and closes cleanly', async t => {
+test('account: the server runs as a process and closes cleanly', LINUX_ONLY, async t => {
   const { spawn } = require('node:child_process');
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'veyvo-acc-')), port = 20000 + Math.floor(Math.random() * 20000);
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));

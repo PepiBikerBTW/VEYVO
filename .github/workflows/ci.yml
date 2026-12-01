@@ -26,7 +26,11 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # (the release build runs both on Windows too: a failure here is found before the tag)
+      - run: npm test
+        timeout-minutes: 10
       - run: npm run test:ui
+        timeout-minutes: 20
 
   android-build:
     runs-on: ubuntu-latest
