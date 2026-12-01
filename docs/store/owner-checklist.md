@@ -16,7 +16,7 @@ Texts to paste are in this folder: [play-listing.cs.md](play-listing.cs.md), [pl
   - a "yes" in the health questions, also when answered later in Settings › Plan and health, leaves no all-out test in the plan and shows the doctor note on the plan;
   - Delete all data also removes the plan and the health answers;
   - with a plan, the target time does not change the paces.
-- [ ] **Screenshots and site images predate 0.6.** Render the store graphics again (`tests/visual/store-graphics.cjs`) and replace `site/img/*` so they show the plan.
+- [x] **Screenshots and site images** were rendered again from 0.7.1 (1 December 2026, `tests/visual/store-graphics.cjs`); the plan screen is the sample half-marathon plan. Upload `graphics/` again if an older set is already in a store.
 - [ ] Decide on **Data safety**: the drafted answer adds *Health info* to *Fitness info* because a sent workout can contain a heart-rate limit ([declarations.md](declarations.md#data-safety)).
 - [ ] App Store Connect: **Regulated medical device status: No** for every region (required for new Health & Fitness apps, [declarations.md](declarations.md#regulated-medical-device-status)).
 - [ ] If forms were already filled in for an older version, paste again: both listings, Data safety, Health apps declaration, content rating notes, age rating, App Review note.

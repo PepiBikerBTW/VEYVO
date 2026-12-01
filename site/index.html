@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
   <title>VEYVO – běžecký deník a plán tréninku</title>
-  <meta name="description" content="VEYVO je běžecký deník a tréninkový plán bez účtu: plán na tvůj cíl, výkonnost, trénink do hodinek a rady před během. VEYVO is a running journal and training plan with no account.">
+  <meta name="description" content="VEYVO je běžecký deník a tréninkový plán pro Android a Windows: plán na tvůj cíl, výkonnost, trénink do hodinek a nepovinná zašifrovaná záloha. VEYVO is a running journal and training plan with an optional encrypted backup.">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#0D0E11" media="(prefers-color-scheme: dark)">
   <meta name="theme-color" content="#F2F3F5" media="(prefers-color-scheme: light)">
@@ -56,12 +56,13 @@
           <p class="lead rise" style="--i:2">Log a run and VEYVO works out your pace, shows how far you are from your goal and builds a plan for the days you can run. Then send the workout to your watch. No account needed: your data is on your device. If you like, turn on an encrypted backup.</p>
         </div>
         <div class="actions rise" style="--i:3">
+          <a class="btn btn-primary" href="https://github.com/PepiBikerBTW/VEYVO/releases/latest"><svg class="ic"><use href="#i-download"/></svg><span class="l-cs">Stáhnout pro Android a&nbsp;Windows</span><span class="l-en" lang="en">Download for Android and Windows</span></a>
           <span class="store"><svg class="ic"><use href="#i-phone"/></svg>Google Play <span class="chip"><span class="l-cs">Brzy</span><span class="l-en" lang="en">Soon</span></span></span>
           <span class="store"><svg class="ic"><use href="#i-phone"/></svg>App Store <span class="chip"><span class="l-cs">Brzy</span><span class="l-en" lang="en">Soon</span></span></span>
         </div>
         <p class="hero-note rise" style="--i:4">
-          <span class="l-cs">Zdarma, bez reklam. Česky i&nbsp;anglicky. Pro Windows je VEYVO <a href="https://github.com/PepiBikerBTW/VEYVO/releases/latest">ke stažení na GitHubu</a>.</span>
-          <span class="l-en" lang="en">Free, no ads. In Czech and English. The Windows app is <a href="https://github.com/PepiBikerBTW/VEYVO/releases/latest">available on GitHub</a>.</span>
+          <span class="l-cs">Zdarma, bez reklam. Česky i&nbsp;anglicky. Android a&nbsp;instalovaná verze pro Windows se aktualizují samy.</span>
+          <span class="l-en" lang="en">Free, no ads. In Czech and English. The Android and installed Windows versions update themselves.</span>
         </p>
       </div>
       <div class="hero-art">
@@ -121,14 +122,14 @@
   <section class="section">
     <div class="wrap">
       <div class="section-head">
-        <div class="l-cs"><p class="eyebrow">Ukázky</p><h2>Skutečné obrazovky, skutečné běhy</h2><p>Snímky jsou z&nbsp;aplikace s&nbsp;devíti běhy autora z&nbsp;listopadu 2026.</p></div>
-        <div class="l-en" lang="en"><p class="eyebrow">Screens</p><h2>Real screens, real runs</h2><p>The screenshots come from the app with nine of the developer's own runs from November 2026.</p></div>
+        <div class="l-cs"><p class="eyebrow">Ukázky</p><h2>Skutečné obrazovky</h2><p>Snímky jsou přímo z&nbsp;aplikace: devět běhů autora z&nbsp;podzimu 2026, plán je ukázkový půlmaraton.</p></div>
+        <div class="l-en" lang="en"><p class="eyebrow">Screens</p><h2>Real screens</h2><p>The screenshots come straight from the app: nine of the developer's own runs from autumn 2026, and a sample half-marathon plan.</p></div>
       </div>
       <div class="shots">
         <figure>
-          <span class="l-cs"><img class="shot" src="img/plan-cs.webp" width="560" height="1120" loading="lazy" alt="Obrazovka Můj plán: týden s&nbsp;během v&nbsp;úterý a&nbsp;lehkým během naplánovaným na neděli."></span>
-          <span class="l-en" lang="en"><img class="shot" src="img/plan-en.webp" width="560" height="1120" loading="lazy" alt="The My plan screen: the week with a run on Tuesday and an easy run planned for Sunday."></span>
-          <figcaption><span class="l-cs"><b>Můj plán</b>Týden podle dnů, kdy můžeš běhat.</span><span class="l-en" lang="en"><b>My plan</b>A week built around the days you can run.</span></figcaption>
+          <span class="l-cs"><img class="shot" src="img/plan-cs.webp" width="560" height="1120" loading="lazy" alt="Obrazovka Můj plán: ukázkový plán na půlmaraton, fáze přípravy po týdnech a&nbsp;odhad času jako rozpětí."></span>
+          <span class="l-en" lang="en"><img class="shot" src="img/plan-en.webp" width="560" height="1120" loading="lazy" alt="The My plan screen: a sample half-marathon plan, the training phases by week and the time estimate as a range."></span>
+          <figcaption><span class="l-cs"><b>Můj plán</b>Příprava k&nbsp;cíli a&nbsp;odhad jako rozpětí.</span><span class="l-en" lang="en"><b>My plan</b>Training to your goal, with a time range.</span></figcaption>
         </figure>
         <figure>
           <span class="l-cs"><img class="shot" src="img/progress-cs.webp" width="560" height="1120" loading="lazy" alt="Obrazovka Výkonnost: graf tempa každého běhu s&nbsp;cílem 4:00 na kilometr a&nbsp;objem po týdnech."></span>
@@ -157,8 +158,9 @@
       </div>
       <div class="platforms">
         <article class="card platform">
-          <h3><svg class="ic"><use href="#i-phone"/></svg>Android <span class="chip chip-accent"><span class="l-cs">Brzy</span><span class="l-en" lang="en">Soon</span></span></h3>
-          <p><span class="l-cs">Google Play. Funguje offline, data jsou v&nbsp;telefonu.</span><span class="l-en" lang="en">Google Play. Works offline, your data is on the phone.</span></p>
+          <h3><svg class="ic"><use href="#i-phone"/></svg>Android</h3>
+          <p><span class="l-cs">Na GitHubu stáhni soubor <b>VEYVO-Android</b> (.apk), otevři ho a&nbsp;povol instalaci z&nbsp;tohoto zdroje. Google Play připravujeme.</span><span class="l-en" lang="en">On GitHub, download the <b>VEYVO-Android</b> file (.apk), open it and allow installing from that source. Google Play is on the way.</span></p>
+          <div><a class="btn" href="https://github.com/PepiBikerBTW/VEYVO/releases/latest"><svg class="ic"><use href="#i-download"/></svg><span class="l-cs">Stáhnout z&nbsp;GitHubu</span><span class="l-en" lang="en">Download from GitHub</span></a></div>
         </article>
         <article class="card platform">
           <h3><svg class="ic"><use href="#i-phone"/></svg>iPhone <span class="chip chip-accent"><span class="l-cs">Brzy</span><span class="l-en" lang="en">Soon</span></span></h3>
@@ -166,7 +168,7 @@
         </article>
         <article class="card platform">
           <h3><svg class="ic"><use href="#i-monitor"/></svg>Windows</h3>
-          <p><span class="l-cs">Instalátor i&nbsp;přenosná verze na GitHubu.</span><span class="l-en" lang="en">Installer and portable version on GitHub.</span></p>
+          <p><span class="l-cs">Na GitHubu stáhni <b>VEYVO-Setup</b> (instalátor), nebo <b>VEYVO-Portable</b> (bez instalace).</span><span class="l-en" lang="en">On GitHub, download <b>VEYVO-Setup</b> (installer) or <b>VEYVO-Portable</b> (no installation).</span></p>
           <div><a class="btn" href="https://github.com/PepiBikerBTW/VEYVO/releases/latest"><svg class="ic"><use href="#i-download"/></svg><span class="l-cs">Stáhnout z&nbsp;GitHubu</span><span class="l-en" lang="en">Download from GitHub</span></a></div>
         </article>
       </div>

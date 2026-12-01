@@ -18,7 +18,7 @@
 // Every screenshot is the app rendered at a phone viewport (Play 390 x 780 CSS px at 2.4x, iPhone 6.9" 440 x 870
 // and 6.3" 400 x 795 at 2.6x, so the app is drawn at the final pixel size, never upscaled) from the demo
 // seed (the owner's 9 real runs, 27. 10. - 24. 11. 2026, today pinned to 2026-11-27). Nothing is drawn
-// over the app: the caption band sits above it. The result screen logs the real 24. 11. run (5,0 km in
+// over the app: the caption band sits above it. Only the plan screen uses the invented half-marathon plan. The result screen logs the real 24. 11. run (5,0 km in
 // 21:02) on that day, so the app itself shows the 5 km personal best against the 10. 11. run (21:30).
 'use strict';
 const { app, BrowserWindow } = require('electron');
@@ -103,9 +103,10 @@ const SCREENS = [
     title: { cs: 'Další běh a cíl na jednom místě', en: 'Your next run and your goal at a glance' }
   },
   {
-    id: 'plan', page: 'plan', run: () => '',
+    // The plan screen shows the invented half-marathon runner of tests/fixtures/plan-states.js (plan week 1).
+    id: 'plan', page: 'plan', seed: 'plan', today: '2026-12-01', run: () => '',
     eyebrow: { cs: 'Můj plán', en: 'My plan' },
-    title: { cs: 'Týden podle dnů, kdy můžeš běhat', en: 'A week built around the days you can run' }
+    title: { cs: 'Plán k cíli a odhad času jako rozpětí', en: 'A plan to your goal, with a time range' }
   },
   {
     id: 'progress', page: 'progress', run: () => scrollTo('.prog-pace', 12),
@@ -138,8 +139,8 @@ const SCREENS = [
 
 // Feature graphic: wordmark + one line (no numbers, no device frame).
 const FEATURE = {
-  cs: { line: 'Běžecký deník, plán a trénink do hodinek', sub: 'Bez účtu. Data zůstávají v telefonu.' },
-  en: { line: 'Running journal, plan and watch workouts', sub: 'No account. Your data stays on your phone.' }
+  cs: { line: 'Běžecký deník, plán a trénink do hodinek', sub: 'Funguje i bez účtu. Bez reklam.' },
+  en: { line: 'Running journal, plan and watch workouts', sub: 'Works without an account. No ads.' }
 };
 
 // ---------------------------------------------------------------- helpers
@@ -163,7 +164,7 @@ function capture(targetId, target, screen, index) {
   const name = targetId + '-' + screen.id;
   const argv = CHROMIUM_FLAGS.concat([SHOTS, '--out', rawDir, '--index', index, '--platform', target.platform, '--strava', 'off',
     '--page', screen.page, '--theme', 'dark', '--lang', LANGS.join(','), '--size', w + 'x' + h, '--scale', String(target.scale || SCALE),
-    '--today', screen.today || TODAY, '--seed', 'demo', '--name', name, '--wait', '900', '--settle', String(screen.settle || 500),
+    '--today', screen.today || TODAY, '--seed', screen.seed || 'demo', '--name', name, '--wait', '900', '--settle', String(screen.settle || 500),
     '--css', PHONE_CSS, '--eval', screen.run(target) || ';']);
   const out = run(process.execPath, argv);
   const warnings = out.split('\n').filter(l => /^\s+console /.test(l));
