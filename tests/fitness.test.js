@@ -9,7 +9,9 @@ const path = require('node:path');
 const vm = require('node:vm');
 
 const V = require('../src/core/fitness.js');
-const Ref = require('../research_notes/Přesnost generovaných plánů/backtest/veyvo_predict.js');
+// the reference is local research material (not published): without it the frozen sums of its output are compared
+let Ref = null;
+try { Ref = require('../research_notes/Přesnost generovaných plánů/backtest/veyvo_predict.js'); } catch (e) { if (e.code !== 'MODULE_NOT_FOUND') throw e; }
 const F = require('./fixtures/plan-states.js');
 
 // ---------------------------------------------------------------- helpers
@@ -56,7 +58,7 @@ test('constants match the contract and the reference model', () => {
   assert.ok(Object.isFrozen(V) && Object.isFrozen(V.COEF.UP) && Object.isFrozen(V.BANDS['5K'][0]), 'constants are frozen');
 });
 
-test('predictTime, predictTwo, band and dgScore reproduce veyvo_predict.js exactly', () => {
+test('predictTime, predictTwo, band and dgScore reproduce veyvo_predict.js exactly', { skip: !Ref && 'the reference model is not published' }, () => {
   const D = [5000, 8045, 10000, 15000, 16090, 21097.5, 30000, 42195];
   for (const d1 of D) for (const d2 of D) for (const km of [0, 16, 31.9, 32, 48, 105, 200]) for (const pace of [190, 300, 420]) {
     const t1 = pace * d1 / 1000;
@@ -72,6 +74,26 @@ test('predictTime, predictTwo, band and dgScore reproduce veyvo_predict.js exact
       Ref.predictTwo({ t: 3150, d: 10000 }, { t: 7080, d: 21097.5 }, 42195, km));
   }
   for (const t of [900, 1262, 1500, 2400]) assert.equal(V.dgScore(t, 5000), Ref.dgScore(t, 5000));
+});
+
+/** The sums of everything a model returns on the grid of the test above. */
+function modelSums(M) {
+  const D = [5000, 8045, 10000, 15000, 16090, 21097.5, 30000, 42195], out = { time: 0, p50: 0, p80: 0, two: 0, score: 0 };
+  for (const d1 of D) for (const d2 of D) for (const km of [0, 16, 31.9, 32, 48, 105, 200]) for (const pace of [190, 300, 420]) {
+    const t = M.predictTime(pace * d1 / 1000, d1, d2, km), b = M.band(t, d2, km);
+    out.time += t; out.p50 += b.p50[0] + 2 * b.p50[1]; out.p80 += b.p80[0] + 2 * b.p80[1];
+  }
+  for (const km of [20, 40, 80]) out.two += M.predictTwo({ t: 3150, d: 10000 }, { t: 7080, d: 21097.5 }, 42195, km);
+  for (const t of [900, 1262, 1500, 2400]) out.score += M.dgScore(t, 5000);
+  return out;
+}
+test('the same model gives the sums frozen from veyvo_predict.js', () => {
+  const FROZEN = { time: 7818351.768725331, p50: 24006713.920465697, p80: 24621770.81894929, two: 46752.62895346826, score: 176.53700221408815 };
+  const sums = modelSums(V);
+  for (const k of Object.keys(FROZEN)) {
+    assert.ok(Math.abs(sums[k] - FROZEN[k]) <= 1e-9 * Math.abs(FROZEN[k]), k + ' ' + sums[k]);
+    if (Ref) assert.ok(Math.abs(modelSums(Ref)[k] - FROZEN[k]) <= 1e-9 * Math.abs(FROZEN[k]), 'reference ' + k);
+  }
 });
 
 // ---------------------------------------------------------------- scores and formulas

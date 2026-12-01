@@ -9,7 +9,7 @@ const path = require('node:path');
 
 const F = require('./fixtures/plan-states.js');
 const Store = require('../src/core/store.js');
-const Ref = require('../research_notes/Přesnost generovaných plánů/backtest/veyvo_predict.js');
+const Ref = require('../src/core/fitness.js');      // checked against the reference model in fitness.test.js
 
 const DOC = fs.readFileSync(path.join(__dirname, '..', 'docs', 'plan-engine.md'), 'utf8');
 
@@ -340,7 +340,7 @@ test('ownerV2 mirrors the owner profile shape (synthetic runs)', () => {
   // flags from §3.5: lowVolume (< 32 km) and outOfRange (< 16 km)
   const km = F.EXPECT.ownerV2.weeklyKm.km;
   assert.ok(km < 32 && km < 16);
-  // the reference model gives the spec's owner numbers at this volume: 10 km 45:50, 50 % 43:32–47:54
+  // the model gives the spec's owner numbers at this volume: 10 km 45:50, 50 % 43:32–47:54
   const pred = Ref.predictTime(1262, 5000, 10000, km);
   const band = Ref.band(pred, 10000, km);
   assert.deepEqual([pred, band.p50[0], band.p50[1]].map(Math.round), [2750, 2612, 2874]);
