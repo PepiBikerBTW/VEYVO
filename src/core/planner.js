@@ -275,6 +275,20 @@
       easyOnly: ['heart', 'chestPain', 'faintDizzy', 'doctorLimit', 'pregnancy', 'recentIllness'],
       moderateTypes: ['tempo', 'cruise', 'subThreshold', 'halfPace', 'marathonPace']
     },
+    // 0.9 (owner): the plan follows how hard the runs really were (effort 1-10, heart rate, feel). runStrain: 'veryHard'
+    // at expected RPE + veryHardOver, or veryHardEffort on an easy / long run, or the average heart rate over the easy cap
+    // by hrVeryHardOver; 'hard' at + hardOver (or + hrHardOver bpm, "harder", stopped, pain); 'light' at most - lightUnder
+    // or "easier"; 'easy' at most + easyOver (or heart rate at the cap or under it). Races and tests (RPE >= ignoreFromRpe) say nothing. Inference (RPE
+    // monitoring, Foster; heart rate drift), verify.
+    strain: { lightUnder: 1, hardOver: 3, veryHardOver: 4, veryHardEffort: 9, easyOver: 1, hrHardOver: 5, hrVeryHardOver: 12, hrFromRpe: 4, ignoreFromRpe: 9,
+      // the week after: 'hard' holds the volume (no growth), 'veryHard' takes holdFactor x it; a week of easy runs over
+      // what was asked (or light runs of all of it) lifts the plan up to the growth cap (1.10 x what was really run),
+      // never over maxLift x the stored volume
+      veryHardRuns: 2, holdFactor: 0.90, readinessDays: 2, maxLift: 2 },
+    // 0.9 (owner): a short log still shows what the runner does. An easy run of the last `days` days shows what one run
+    // can hold: the week counts at least that run x (1 + perDay x the other running days) (at most maxDays days).
+    // Inference (a runner who runs 8 km at ease can run 8 km again), verify.
+    fromRuns: { days: 14, perDay: 0.6, maxDays: 5, maxEffort: 6, longShare: 0.35, longShareFew: 0.5 },
     // estimates for sessions without paces (effort-based plans), inference: fractions of the easy pace
     effortPace: { fallback: 420, beginner: 480, walk: 660, T: 0.86, I: 0.80, R: 0.76, tenK: 0.85, HM: 0.89, MP: 0.94 }
   });
@@ -399,6 +413,9 @@
         volumeFollows: 'Cíl {target} km: k naposledy odběhaným {done} km přidáváme nejvýš desetinu.',
         fitsDays: 'Cíl {target} km: víc se do těchto běžeckých dnů bezpečně nevejde.',
         volumeHold: 'Cíl {target} km zůstává stejný: minule odběháno {done} km z {asked} km.',
+        effortLift: 'Cíl {target} km: minulý týden {done} km a lehce, proto přidáváme.',
+        effortHold: 'Cíl {target} km bez přidání: běhy minulý týden byly těžší, než měly být (úsilí nebo tep).',
+        effortEase: 'Cíl {target} km, o kus méně: běhy minulý týden byly na tebe moc těžké (úsilí nebo tep).',
         lightWeek: 'Cíl {target} km: poslední týden byl lehčí ({done} km), vracíme se postupně.',
         rebuild: 'Cíl {target} km: po pauze přidáváme postupně, minule {done} km.',
         novice: 'Cíl {target} km: na začátku přidáváme nejvýš 30 % za dva týdny ({done} km).',
@@ -473,7 +490,8 @@
         reason: {
           ill: 'Dnes se necítíš zdravě.', pain: 'Něco tě bolí.', runPain: 'Při běhu v posledních dnech se ozvala bolest.', runPainMild: 'Při běhu v posledních dnech se ozvala mírná bolest.',
           recentIll: 'V posledních dnech tu byla nemoc.', recentPain: 'V posledních dnech tě něco bolelo.', fatigue: 'Vysoká únava.', soreness: 'Silně bolavé svaly.',
-          persistentPain: 'Bolest se vrací nebo trvá.', restingHr: 'Ranní tep je zvýšený.', lowReadiness: 'Nízké zotavení.', efficiency: 'Tep při lehkém běhu je vyšší než obvykle.'
+          persistentPain: 'Bolest se vrací nebo trvá.', restingHr: 'Ranní tep je zvýšený.', lowReadiness: 'Nízké zotavení.', efficiency: 'Tep při lehkém běhu je vyšší než obvykle.',
+          hardRun: 'Poslední běh byl na tvoje poměry hodně těžký (úsilí nebo tep).'
         }
       },
       health: {
@@ -511,6 +529,7 @@
         testAfterBreak: 'Test 5 km naplno je až {date}, po návratu z pauzy nebo závodu.',
         breakStart: { one: 'Po {n} dni bez běhu plán začne zlehka, asi na {pct} % dřívějšího objemu.', few: 'Po {n} dnech bez běhu plán začne zlehka, asi na {pct} % dřívějšího objemu.', many: 'Po {n} dne bez běhu plán začne zlehka, asi na {pct} % dřívějšího objemu.', other: 'Po {n} dnech bez běhu plán začne zlehka, asi na {pct} % dřívějšího objemu.' },
         startDelayed: 'Kvůli nemoci plán začne až {date}. Před startem si znovu projdi zdravotní otázky.',
+        fromRuns: 'Poslední běhy ukazují víc než zadané kilometry: plán začne zhruba na {km} km týdně.',
         volumeCapped: 'Podle odpovědí na zdravotní otázky má plán nejvýš {km} km týdně a nepřidává. Poraď se s lékařem.',
         adjacentDays: 'Běžecké dny jsou hned po sobě. Když to půjde, nech mezi nimi aspoň den volna.',
         testTooLong: 'Na test 5 km naplno je zatím naběháno málo. Plán začne konverzačním testem a podle pocitu.',
@@ -635,6 +654,9 @@
         volumeFollows: 'Target {target} km: at most a tenth more than the {done} km you last ran.',
         fitsDays: 'Target {target} km: these running days cannot safely hold more.',
         volumeHold: 'Target {target} km stays the same: last time you ran {done} of {asked} km.',
+        effortLift: 'Target {target} km: last week you ran {done} km and it was easy, so we add more.',
+        effortHold: 'Target {target} km, no increase: last week\'s runs were harder than they should have been (effort or heart rate).',
+        effortEase: 'Target {target} km, a little less: last week\'s runs were too hard for you (effort or heart rate).',
         lightWeek: 'Target {target} km: your last week was lighter ({done} km), so we build back step by step.',
         rebuild: 'Target {target} km: after the break we add a little each week, last time {done} km.',
         novice: 'Target {target} km: new runners add at most 30% over two weeks ({done} km).',
@@ -709,7 +731,8 @@
         reason: {
           ill: 'You do not feel well.', pain: 'Something hurts.', runPain: 'You had pain on a run in the last few days.', runPainMild: 'You had mild pain on a run in the last few days.',
           recentIll: 'You were ill in the last few days.', recentPain: 'Something hurt in the last few days.', fatigue: 'High fatigue.', soreness: 'Very sore muscles.',
-          persistentPain: 'The pain keeps coming back or does not go away.', restingHr: 'Your morning heart rate is raised.', lowReadiness: 'Low recovery.', efficiency: 'Your heart rate on easy runs is higher than usual.'
+          persistentPain: 'The pain keeps coming back or does not go away.', restingHr: 'Your morning heart rate is raised.', lowReadiness: 'Low recovery.', efficiency: 'Your heart rate on easy runs is higher than usual.',
+          hardRun: 'Your last run was very hard for you (effort or heart rate).'
         }
       },
       health: {
@@ -747,6 +770,7 @@
         testAfterBreak: 'The 5 km all-out test comes on {date}, after the return from the break or race.',
         breakStart: { one: 'After {n} day without running the plan starts gently, at about {pct}% of your earlier volume.', other: 'After {n} days without running the plan starts gently, at about {pct}% of your earlier volume.' },
         startDelayed: 'Because of illness the plan starts on {date}. Go through the health questions again before it starts.',
+        fromRuns: 'Your latest runs show more than you entered: the plan starts at about {km} km a week.',
         volumeCapped: 'Because of your health answers the plan has at most {km} km a week and does not grow. Talk to a doctor.',
         adjacentDays: 'Your running days are back to back. Leave at least one rest day between them when you can.',
         testTooLong: 'You do not run enough yet for a 5 km all-out test. The plan starts with a conversation test and by feel.',
@@ -874,6 +898,30 @@
   /** A run that was really hard, whatever the plan said (B4): its type, effort >= 8, all-out, a race. */
   function isHardRun(r) {
     return ['tempo', 'intervals', 'race', 'test5k'].includes(r.type) || (isNum(r.effort) && r.effort >= PARAMS.test.hardEffort) || r.allOut === true;
+  }
+  /** The effort (RPE) a run of this logged type normally costs, when no planned session says it. */
+  const TYPE_RPE = Object.freeze({ run: 4, easy: 3, long: 4, tempo: 7, intervals: 8, test5k: 10, race: 10 });
+  /**
+   * 0.9 (owner): how hard a run really was for the runner, from the effort 1-10, the average heart rate and the feel,
+   * against what the session (or the run's type) should cost. 'veryHard' | 'hard' | 'easy' | 'light' (easier than it
+   * should be) | null (nothing to tell from: no effort, no heart rate cap, no feel; races and tests say nothing).
+   */
+  function runStrain(run, expectedRpe, hrCap) {
+    if (!isObject(run)) return null;
+    const S = PARAMS.strain;
+    const expected = isNum(expectedRpe) ? expectedRpe : TYPE_RPE[run.type] || TYPE_RPE.run;
+    if (expected >= S.ignoreFromRpe || run.allOut === true) return null;
+    const effort = isNum(run.effort) && run.effort >= 1 && run.effort <= 10 ? run.effort : null;
+    const hr = Number(run.averageHeartrate);
+    const hrOver = isNum(hrCap) && isNum(hr) && hr > 0 && expected <= S.hrFromRpe ? hr - hrCap : null;
+    const pain = painOf(run);
+    if (effort !== null && (effort >= expected + S.veryHardOver || effort >= S.veryHardEffort && expected <= S.hrFromRpe)) return 'veryHard';
+    if (hrOver !== null && hrOver > S.hrVeryHardOver) return 'veryHard';
+    if (effort !== null && effort >= expected + S.hardOver || run.feel === 'harder' || hrOver !== null && hrOver > S.hrHardOver
+      || run.completion === 'stopped' || pain && (pain.level === null || pain.level > 0)) return 'hard';
+    if (effort !== null && effort <= expected - S.lightUnder || run.feel === 'easier') return 'light';
+    if (effort !== null && effort <= expected + S.easyOver || hrOver !== null && hrOver <= 0) return 'easy';
+    return null;
   }
   /** A real all-out effort: a race, a 5 km test or a confirmed all-out run of 3+ km. */
   function isAllOutRun(r) { return (r.type === 'test5k' || r.type === 'race' || r.allOut === true) && r.allOut !== false && runKm(r) >= 2.5; }
@@ -1878,6 +1926,24 @@
       const four = addDays(mondayOf(today), -28);
       weeklyKm = sum(runs.filter(r => runDate(r) >= four && runDate(r) < mondayOf(today)).map(runKm)) / 4;
     }
+    // 0.9 (owner): while the log is shorter than four weeks, what the last runs show counts at least: the km of the
+    // last 7 days, and the longest easy run of 14 days (effort, heart rate, feel) x the running days (PARAMS.fromRuns).
+    // One logged 8 km run at ease must not leave a declared 0 or 10 km a week.
+    let fromRunsKm = 0, easyRunKm = 0;
+    if (weekly.source !== 'log' && level === 'runner' && !currentBreak(runs, today)) {
+      const F = PARAMS.fromRuns;
+      const hrCap = isObject(assessment.zones) && isObject(assessment.zones.hr) ? assessment.zones.hr.easyMax
+        : isObject(assessment.hr) && isObject(assessment.hr.caps) ? assessment.hr.caps.easyMax : null;
+      const last7 = sum(runs.filter(r => runDate(r) >= addDays(today, -7)).map(runKm));
+      const easy = runs.filter(r => runDate(r) >= addDays(today, -F.days) && !Fit().isLongRace(r) && r.completion !== 'partial'
+        && !(isNum(r.effort) && r.effort > F.maxEffort) && ['light', 'easy', null].includes(runStrain(r, null, isNum(hrCap) ? hrCap : null)));
+      easyRunKm = longestOf(easy);
+      fromRunsKm = Math.max(last7, easyRunKm * (1 + F.perDay * (Math.min(days.length, F.maxDays) - 1)));
+      if (fromRunsKm > weeklyKm + 0.05) {
+        warn('fromRuns', { km: round1(fromRunsKm), declared: round1(weeklyKm) });
+        weeklyKm = fromRunsKm;
+      } else fromRunsKm = 0;
+    }
     // While the log is too short to give the weekly km (declared source), the declared longest run of the
     // last month counts like the declared km: one logged 5 km test must not turn a 14 km runner into a 5 km one.
     const loggedLongest = isObject(assessment.longest30) && isNum(assessment.longest30.km) ? assessment.longest30 : null;
@@ -1885,6 +1951,15 @@
     const declaredFresh = isNum(intake.longestKm) && freshDeclared('longestKm') && !openBreak;
     const declaredCounts = declaredFresh && (!loggedLongest || weekly.source === 'declared' && intake.longestKm > loggedLongest.km);
     let longest30 = declaredCounts ? { km: intake.longestKm, seconds: null } : loggedLongest;
+    // 0.9 (owner): km a week but no longest run (none logged in 30 days, none declared): the long run of such a week, not
+    // the 3 km of an empty history - 25 km a week must not become an 8 km plan
+    let longestEstimated = false;
+    if (!longest30 && level === 'runner' && weeklyKm > 0 && !openBreak && !currentBreak(runs, today)) {
+      const F = PARAMS.fromRuns;
+      const km = Math.min(weeklyKm, Math.max(PARAMS.longRun.minKm, weeklyKm * (days.length <= 2 ? F.longShareFew : F.longShare)));
+      longest30 = { km: Math.floor(km * 2 + 1e-9) / 2, seconds: null };
+      longestEstimated = true;
+    }
     // B1 / M3: after a break the long run starts from the ladder, and grows from what was run since the return
     let breakLongKm = null, breakBaseKm = 0;
     if (brk && (openBreak || !declaredCounts) && brk.days <= 365) {
@@ -1969,7 +2044,8 @@
         days, weeklyHours: HOURS_FAMILIES.includes(intake.weeklyHours) ? intake.weeklyHours : null, singles: intake.singles
       };
       if (habit) inputs.habit = habit;                           // M10: what the log says the runner already does
-      inputs.longestSource = declaredCounts ? 'declared' : 'log';
+      inputs.longestSource = declaredCounts ? 'declared' : longestEstimated ? 'estimate' : 'log';
+      if (fromRunsKm > 0) inputs.weeklySource = 'runs';               // 0.9: the last runs showed more than was declared
       if (raced && !runs.some(r => Math.abs(daysBetween(runDate(r), raced.date)) <= 3 && runKm(r) >= 0.9 * raced.km)) inputs.raced = raced;
       if (attempted) inputs.attempted = attempted;
       if (lowBase) inputs.lowBase = true;                        // keeps the novice rules when the plan is too short for bridge weeks
@@ -2792,6 +2868,7 @@
     const tuned = [];          // whether the tune-up race of the week is really planned
     const asked = [];          // km of the sessions each week asked for (races included; from the return date after a break)
     let peakTarget = 0;
+    let lift = 1;              // 0.9: how far easy runs over what was asked lifted the stored volume (>= 1)
     const pendingMoves = new Map();
     const movedTo = new Map();
     let retestNext = null;     // fitness plans: next re-test due date
@@ -2876,6 +2953,51 @@
         if (cap2 < out.cap) out = { cap: cap2, code: 'novice', params: { done: round1(ref2) } };
       }
       return out;
+    };
+
+    // 0.9 (owner): how the runs of the week from `monday` went (effort 1-10, heart rate, feel) against what each day
+    // asked for: { verdict: 'veryHard' | 'hard' | 'mixed' | 'easy' | 'light' | null, rated }. Only days before today count.
+    const strainCap = hrCaps && isNum(hrCaps.easyMax) ? hrCaps.easyMax : null;
+    const weekStrain = monday => {
+      const S = PARAMS.strain;
+      const n = { light: 0, easy: 0, hard: 0, veryHard: 0, rated: 0 };
+      for (let i = 0; i < 7; i++) {
+        const d = addDays(monday, i);
+        if (d >= today) break;
+        const s = sessionByDate.get(d);
+        const rpe = s && SESSION_TYPES[s.type] ? SESSION_TYPES[s.type].rpe : null;
+        for (const r of allByDate.get(d) || []) {
+          const v = runStrain(r, rpe, strainCap);
+          if (v) { n.rated += 1; n[v] += 1; }
+        }
+      }
+      const tough = n.hard + n.veryHard;
+      const verdict = !n.rated ? null
+        : n.veryHard >= S.veryHardRuns || n.veryHard > 0 && 2 * tough >= n.rated ? 'veryHard'
+          : tough > 0 && 2 * tough >= n.rated ? 'hard' : tough > 0 ? 'mixed' : n.light === n.rated ? 'light' : 'easy';
+      return { verdict, rated: n.rated };
+    };
+    /**
+     * 0.9: the effort of the week before week k on top of the volume cap. Hard runs hold the volume (no growth over the
+     * last target), very hard ones take it down to holdFactor x it; easy runs over what was asked lift the stored
+     * volume up to the cap of what was really run (1.10 x it). -> { cap, code, params } | { lift, code, params } | null
+     */
+    const effortRule = (k, v) => {
+      if (k <= 0 || v.ladder || v.rebuild || !isFinite(v.cap)) return null;
+      const last = comparables(k, -Infinity, 1)[0];
+      if (!last || last.j !== k - 1) return null;
+      const st = weekStrain(weeks[k - 1].start);
+      const prev = isNum(last.target) ? last.target : last.asked;
+      if (!(prev > 0)) return null;
+      const params = { done: round1(last.km), asked: round1(last.asked) };
+      if (st.verdict === 'veryHard') return { cap: Math.min(v.cap, PARAMS.strain.holdFactor * prev), code: 'effortEase', params };
+      if (st.verdict === 'hard') return { cap: Math.min(v.cap, prev), code: 'effortHold', params };
+      if (last.km < last.asked - 0.05 || ['recovery', 'taper', 'race'].includes(weeks[k - 1].kind)) return null;
+      // all of what was asked: light runs, or easy ones over it, lift to the cap; unrated runs over it keep what was run
+      const more = last.km > Math.max(prev, last.asked) + 0.05;
+      if (st.verdict === 'light' || st.verdict === 'easy' && more) return { lift: v.cap, code: 'effortLift', params };
+      if (st.verdict === null && more) return { lift: Math.min(v.cap, last.km), code: 'volumeFollows', params };
+      return null;
     };
 
     const readinessToday = readiness({ recoveryLogs, runs: allRuns, today, session: null, assessment, safety });
@@ -3046,26 +3168,34 @@
       raceLight[k] = false;
       if (!isW2R && stored !== null) {
         const v = volumeCap(k);
+        // 0.9: the stored volume as lifted by easy weeks before; the effort of last week holds, eases or lifts it
+        const storedL = stored * lift;
+        const er = kind === 'build' && !tuned[k] && !(b && k - b.weekIndex <= 12) ? effortRule(k, v) : null;
+        if (er && isNum(er.cap) && er.cap < v.cap - 0.05) { v.cap = er.cap; v.code = er.code; v.params = er.params; }
         if (v.ladder) ladder = v.ladder;
         if (ladder === 'restartBase' && !['taper', 'race'].includes(kind)) phase = 'base';
         if (kind === 'recovery') {
           const prevBuild = lastBuildTarget(k, weeks, targets, tuned, raceLight);
-          target = Math.min(stored, PARAMS.recoveryWeek.factor * (prevBuild !== null ? prevBuild : stored / PARAMS.recoveryWeek.factor));
+          target = Math.min(storedL, PARAMS.recoveryWeek.factor * (prevBuild !== null ? prevBuild : stored / PARAMS.recoveryWeek.factor));
           weekReason.push({ code: 'recoveryWeek', params: {} });
           if (v.cap < target) { target = v.cap; if (v.ladder || v.code === 'lightWeek') weekReason[0] = { code: v.code, params: v.params }; }
         } else if (kind === 'taper' || kind === 'race') {
           // M4: the taper follows the volume that was really run in the last weeks, not the planned peak
           const recent = comparables(k, b ? b.weekIndex : -Infinity, 6).map(x => x.km);
-          const peak = Math.min(peakTarget || stored, recent.length ? Math.max.apply(null, recent) : Infinity);
+          const peak = Math.min(peakTarget || storedL, recent.length ? Math.max.apply(null, recent) : Infinity);
           const f = taperFactorFor(goalKey, weeks, k, raceDate);
-          target = Math.min(stored, f * peak, recent.length ? grow(Math.max.apply(null, recent.slice(0, 3))) : Infinity, v.ladder || v.rebuild ? v.cap : Infinity);
+          target = Math.min(storedL, f * peak, recent.length ? grow(Math.max.apply(null, recent.slice(0, 3))) : Infinity, v.ladder || v.rebuild ? v.cap : Infinity);
           weekReason.push({ code: kind === 'race' ? 'raceWeek' : 'taper', params: { pct: peakTarget ? Math.round(target / peakTarget * 100) : Math.round(f * 100) } });
           if (v.ladder) { target = Math.min(target, f * v.cap); weekReason[0] = { code: v.code, params: v.params }; }
         } else {
-          target = stored;
+          target = storedL;
           // a tune-up week leaves room for its race also when the runner is below the stored volume
           if (tuned[k] && isNum(v.cap) && v.cap < stored + tuneMeters / 1000) target = Math.min(stored, Math.max(0.5 * v.cap, v.cap - tuneMeters / 1000));
           if (v.cap < target - 0.05) { target = v.cap; weekReason.push({ code: v.code, params: v.params }); }
+          else if (er && isNum(er.lift) && Math.min(er.lift, stored * PARAMS.strain.maxLift) > target + 0.05) {
+            target = Math.min(er.lift, stored * PARAMS.strain.maxLift);
+            weekReason.push({ code: er.code, params: er.params });
+          }
         }
         // M2: the weeks after a race come back step by step; M6: a serious health "yes" caps the volume and stops its growth
         const raceCap = raceWeekCap(start);
@@ -3075,6 +3205,7 @@
         }
         if (doctorCap && doctorCap.km < target - 0.05) { target = doctorCap.km; weekReason.splice(0, 9, { code: 'healthCap', params: {} }); }
         target = Math.max(Math.min(stored, 1), target >= 10 ? floor05(target) : Math.floor(target * 10 + 1e-9) / 10);
+        if (kind === 'build' && !tuned[k]) lift = Math.max(1, Math.min(PARAMS.strain.maxLift, target / stored));
         if (weekReason.length && weekReason[0].params) weekReason[0] = { code: weekReason[0].code, params: Object.assign({}, weekReason[0].params, { target, planned: stored }) };
       }
       if (ladder !== 'continue' && b && b.weekIndex === k && (start === mondayOf(today) || addDays(start, 7) === mondayOf(today))) events.push(ladder);
@@ -3082,8 +3213,10 @@
 
       // sessions of the week
       const longTarget = target;            // the long run is sized from the week's first target: refitting the days never shrinks it in a spiral
+      // 0.9: a lifted week lifts its long run the same way (the caps of the recent longest run still hold)
+      const longW = lift > 1.001 && isNum(w.plannedLongKm) ? Object.assign({}, w, { plannedLongKm: round1(w.plannedLongKm * lift) }) : w;
       const planSessions = () => (isW2R ? { byDate: walkWeekSpecs(start), weekReasons: [], longKm: null, retestPlaced: null, tuneUp: null } : planWeekSessions({
-        longTarget, w, k, phase, kind, target, ladder, start, goalKey, level, days, ctx, caps, inputs, weeks, raceDate, allOut, intensity, habit,
+        longTarget, w: longW, k, phase, kind, target, ladder, start, goalKey, level, days, ctx, caps, inputs, weeks, raceDate, allOut, intensity, habit,
         longestBefore, longestIn, cadence, retestNext, testDate, test, testKind, testReasons, testParams, status, events, today,
         autoRetests, qualityBlock, maxQuality: maxQuality(start), maxQualityWhy: [0, 2, 4, 6].some(i => easeFrom(addDays(start, i)) !== null) ? 'recentPain' : 'afterBreak', testBlocked, shownTestNear, tuneMeters, tuneWhy, easyMaxMin, keyDates, limits: hardLimits(k, start, target),
         rebreak: b && k - b.weekIndex <= 12 && (b.weekIndex === k || !isNum(targets[k]) || targets[k] < PARAMS.breakLadder.rebuildTo * b.preLevel) ? b : null
@@ -4231,11 +4364,15 @@
         if (l.ill === true && !yellow.includes('recentIll')) yellow.push('recentIll');
         if (l.pain === true && !yellow.includes('recentPain')) yellow.push('recentPain');
       }
+      const a = isObject(inp.assessment) ? inp.assessment : {};
+      const cap = a.zones && a.zones.hr ? a.zones.hr.easyMax : a.hr && a.hr.caps ? a.hr.caps.easyMax : undefined;
+      // 0.9 (owner): a very hard run of the last days (effort 9-10 on an easy run, heart rate far over the easy cap):
+      // the next key session or long run is shortened, the body is still on it
+      const hardSince = addDays(today, -PARAMS.strain.readinessDays);
+      if (runList.some(r => runDate(r) >= hardSince && runStrain(r, null, isNum(cap) ? cap : null) === 'veryHard')) yellow.push('hardRun');
       try {
         const F = Fit();
         if (F.restingHrSignal(logs, today).level === 'red') red.push('restingHr');
-        const a = isObject(inp.assessment) ? inp.assessment : {};
-        const cap = a.zones && a.zones.hr ? a.zones.hr.easyMax : a.hr && a.hr.caps ? a.hr.caps.easyMax : undefined;
         if (!inp.dateOnly && Array.isArray(inp.runs) && F.easyEfficiency(inp.runs, today, isNum(cap) ? { hrCap: cap } : {}).elevated) yellow.push('efficiency');
       } catch (e) { /* signals are optional */ }
     }

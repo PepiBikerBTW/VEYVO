@@ -61,11 +61,14 @@ test('B1: a plan made in or after a layoff has no all-out test on day 1; the lad
     assert.ok(!(m.weeks[0].longKm > step[1] * 17.5 + 0.6), gap + ': long ' + m.weeks[0].longKm);
   }
   // a declared longest run: only with a date, at most 30 days old, and never against an open break in the log
-  for (const [intake, km] of [[{ longestKm: 18, at: CREATED }, 18], [{ longestKm: 18, longestKmAt: addDays(CREATED, -40), at: CREATED }, null], [{ longestKm: 18, at: null }, null]]) {
+  // (0.9: without one, the fresh 50 km a week give an estimated longest run of 0.35 x 50, never the stale 18 km)
+  for (const [intake, km, source] of [[{ longestKm: 18, at: CREATED }, 18, 'declared'], [{ longestKm: 18, longestKmAt: addDays(CREATED, -40), at: CREATED }, 17.5, 'estimate'], [{ longestKm: 18, at: null }, null, 'log']]) {
     const st = makeState(Object.assign({}, BASE, { noLog: true, goal: 'fitness', raceDate: null }));
     st.training.intake = Object.assign({}, st.training.intake, intake);
     st.runs = [];
-    assert.equal(gen(st).plan.inputs.longestKm, km, JSON.stringify(intake));
+    const inputs = gen(st).plan.inputs;
+    assert.equal(inputs.longestKm, km, JSON.stringify(intake));
+    assert.equal(inputs.longestSource, source, JSON.stringify(intake));
   }
   const open = afterGap(38, 0);
   open.training.intake = Object.assign({}, open.training.intake, { longestKm: 18, at: CREATED });

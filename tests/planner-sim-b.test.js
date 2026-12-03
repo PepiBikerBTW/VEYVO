@@ -27,9 +27,15 @@ test('sim: persistent 15 % under-running, skipping one easy run a week, skipping
   assert.ok(w.filter(x => x.kind === 'build').every(x => x.target >= 14), 'random skips: ' + w.map(x => x.target));
 });
 
-test('sim: over-running never ratchets the plan above its skeleton', () => {
-  const r = weekly(live('over', STD, ctx => (ctx.s && ctx.s.type !== 'race' && ctx.s.type !== 'tuneUp' ? runOf(ctx.s, ctx.today, STD, 1.3) : follow(ctx))).trace);
-  assert.ok(r.every(w => w.target === null || w.target <= w.stored + 0.01), r.map(w => w.target + '/' + w.stored));
+test('sim: over-running at the planned effort lifts the plan within the growth caps; at a hard effort it never does', () => {
+  // 0.9 (owner): the plan follows easy runs over what was asked (the growth caps of every week are checked by live())
+  const over = ctx => (ctx.s && ctx.s.type !== 'race' && ctx.s.type !== 'tuneUp' ? runOf(ctx.s, ctx.today, STD, 1.3) : follow(ctx));
+  const r = weekly(live('over', STD, over).trace);
+  assert.ok(r.every(w => w.target === null || w.target <= P.PARAMS.strain.maxLift * w.stored + 0.01), r.map(w => w.target + '/' + w.stored));
+  assert.ok(r.some(w => w.kind === 'build' && w.target > w.stored + 0.5), 'easy over-running lifts: ' + r.map(w => w.target + '/' + w.stored));
+  const hard = ctx => { const runs = over(ctx); return runs && runs.map(x => (x.allOut ? x : Object.assign({}, x, { effort: Math.min(10, x.effort + 3) }))); };
+  const h = weekly(live('over hard', STD, hard).trace);
+  assert.ok(h.every(w => w.target === null || w.target <= w.stored + 0.01), h.map(w => w.target + '/' + w.stored));
 });
 
 test('sim: the first test never done, done early, logged without its session id, done late', () => {
