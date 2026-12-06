@@ -17,7 +17,7 @@ function setup(o) {
   const intake = { level: opt.level, weeklyKm: opt.weeklyKm, weeklyKmAt: TODAY, longestKm: null, longestKmAt: TODAY, at: TODAY };
   const training = { intake, safety: { screening: { version: 1, at: TODAY, answers: CLEARED.slice(), cleared: true }, firstMarathonAdvice: null }, fitness: [] };
   const runs = (opt.runs || []).slice();
-  const input = today => ({ profile, intake, safety: training.safety, runs, today, assessment: Fit.assess({ runs, profile, training, today }) });
+  const input = today => ({ profile, intake, safety: training.safety, runs, today, training, assessment: Fit.assess({ runs, profile, training, today }) });
   const g = P.generate(input(TODAY));
   assert.equal(g.ok, true, JSON.stringify(g.errors));
   training.plan = g.plan;
@@ -29,24 +29,73 @@ const ownerRun = (effort, date) => ({ id: 'own', source: 'manual', date: date ||
 test('owner case: 4 km a week declared, then an easy 8 km run logged: the coming weeks start from the run', () => {
   const s = setup();
   assert.ok(s.mat(TODAY).weeks[0].targetKm <= 5);
+  const kinds = s.training.plan.weeks.map(w => w.kind + w.phase);
   s.runs.push(ownerRun(4));
   const rb = P.rebaseFromRuns(s.training.plan, s.input(TODAY));
   assert.ok(rb, 'lifted');
+  assert.equal(rb.kind, 'lift');
   assert.equal(rb.fromKm, 4);
   assert.ok(rb.toKm >= 17, 'to ' + rb.toKm);
   assert.equal(rb.plan.id, s.training.plan.id);
   assert.equal(rb.plan.startDate, s.training.plan.startDate);
   assert.deepEqual(rb.plan.test, s.training.plan.test);
+  assert.deepEqual(rb.plan.weeks.map(w => w.kind + w.phase), kinds, 'the recovery rhythm and the phases stay');
   assert.equal(rb.plan.inputs.weeklySource, 'runs');
+  assert.equal(rb.plan.inputs.longestKm, 8, 'the run of today is the longest run');
   assert.ok(Store.normalizePlan(rb.plan), 'the store keeps it');
   s.training.plan = rb.plan;
   const m = s.mat(TODAY);
   assert.ok(m.weeks[0].targetKm >= 12, 'first week ' + m.weeks[0].targetKm);
+  assert.ok(m.weeks[0].longKm >= 5, 'first long run ' + m.weeks[0].longKm);
   assert.ok(m.weeks[2].targetKm >= 15, 'third week ' + m.weeks[2].targetKm);
   assert.deepEqual(P.validatePlan(m, { runs: s.runs }).violations, []);
   // once lifted, the same run lifts nothing more
   assert.equal(P.rebaseFromRuns(s.training.plan, s.input(TODAY)), null);
   assert.equal(P.rebaseFromRuns(s.training.plan, s.input(addDays(TODAY, 2))), null);
+});
+
+test('the run that lifted the plan deleted, or made shorter: the plan goes back', () => {
+  const s = setup();
+  const original = JSON.parse(JSON.stringify(s.training.plan));
+  s.runs.push(ownerRun(4));
+  s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  s.runs.length = 0;
+  const back = P.rebaseFromRuns(s.training.plan, s.input(TODAY));
+  assert.equal(back.kind, 'revert');
+  assert.deepEqual(back.plan.weeks, original.weeks);
+  assert.equal(back.plan.inputs.weeklyKm, 4);
+  assert.equal(back.plan.rebasedFrom, undefined);
+  // a typo fixed (42 -> 4.2 km): back, and nothing lifts it again
+  const t = setup();
+  t.runs.push(Object.assign(ownerRun(3), { distance: 42, movingSeconds: 42 * 330 }));
+  t.training.plan = P.rebaseFromRuns(t.training.plan, t.input(TODAY)).plan;
+  t.runs[0] = Object.assign({}, t.runs[0], { distance: 4.2, movingSeconds: 4.2 * 330 });
+  const fixed = P.rebaseFromRuns(t.training.plan, t.input(TODAY));
+  assert.equal(fixed.kind, 'revert');
+  assert.ok(fixed.plan.inputs.weeklyKm < 12, 'what the 4.2 km run shows: ' + fixed.plan.inputs.weeklyKm);
+  assert.ok(fixed.plan.weeks.every((w, i) => w.plannedKm <= 2.5 * original.weeks[i].plannedKm + 0.5));
+  // an Undo of the lift is respected for two weeks
+  const u = setup();
+  u.training.dismissed = [{ key: 'rebase:' + u.training.plan.id, at: TODAY }];
+  u.runs.push(ownerRun(4));
+  assert.equal(P.rebaseFromRuns(u.training.plan, u.input(TODAY)), null);
+});
+
+test('following the plan as asked never lifts it (its own long run, its talk test, a recovery week)', () => {
+  for (const o of [{ weeklyKm: 4 }, { weeklyKm: 30, days: [1, 2, 3, 5, 6] }, { weeklyKm: 15, days: [1, 3, 5, 6] }]) {
+    const s = setup(o);
+    let logged = 0;
+    const start = s.training.plan.startDate;
+    for (let d = start; d < addDays(start, 35); d = addDays(d, 1)) {
+      const x = s.mat(d).today;
+      if (!x) continue;
+      const T = P.SESSION_TYPES[x.type];
+      s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: T.runType === 'test5k' ? 'race' : T.runType, distance: x.plannedKm, movingSeconds: Math.round(x.plannedKm * 330), effort: T.rpe, completion: 'full', planSessionId: x.id, note: '' });
+      logged += 1;
+      assert.equal(P.rebaseFromRuns(s.training.plan, s.input(d)), null, JSON.stringify(o) + ' ' + d + ' ' + x.type + ' ' + x.plannedKm);
+    }
+    assert.ok(logged >= 10, 'sessions run: ' + logged);
+  }
 });
 
 test('rebase: a very hard run, a beginner, a small step or a past week lift nothing', () => {
@@ -88,7 +137,9 @@ test('two months of a fitness plan at about 20 km a week: VO2max intervals, not 
   const types = weeks.map(w => w.days.filter(d => d.session).map(d => d.session.type));
   const fast = types.filter(t => t.some(x => P.SESSION_TYPES[x].family === 'quality')).length;
   const vo2 = types.filter(t => t.includes('intervals')).length;
-  assert.ok(fast >= 5, 'weeks with a fast session: ' + JSON.stringify(types));
+  // (the first base weeks after the test can be too small for a fast session beside an 8 km long run: easy + strides)
+  assert.ok(fast >= 4, 'weeks with a fast session: ' + JSON.stringify(types));
+  assert.ok(types.slice(4).filter(t => t.some(x => P.SESSION_TYPES[x].family === 'quality')).length >= 3, 'after the base: ' + JSON.stringify(types));
   assert.ok(vo2 >= 2, 'weeks with intervals: ' + JSON.stringify(types));
   assert.ok(weeks[8].targetKm >= 20, 'week 9: ' + weeks[8].targetKm);
   assert.deepEqual(P.validatePlan(m, { runs: s.runs }).violations, []);
@@ -100,6 +151,23 @@ test('two months of a fitness plan at about 20 km a week: VO2max intervals, not 
     assert.ok(x.workout.description.includes('Výklus 5 min.'), x.workout.description);
     assert.ok(!x.workout.steps.some(st => st.label === 'Běžecká cvičení'));
   }
+});
+
+test('heart rate over the easy cap on every run: one eased week at a time, never under 70 % of the plan', () => {
+  const s = setup({ runs: [ownerRun(4, addDays(TODAY, -1))] });
+  const start = s.training.plan.startDate;
+  for (let d = start; d < addDays(start, 63); d = addDays(d, 1)) {
+    const x = s.mat(d).today;
+    if (!x) continue;
+    const T = P.SESSION_TYPES[x.type];
+    s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: T.runType === 'test5k' ? 'race' : T.runType, distance: x.plannedKm, movingSeconds: Math.round(x.plannedKm * 330), effort: T.rpe, averageHeartrate: T.family === 'quality' || T.family === 'test' ? 175 : 170, completion: 'full', planSessionId: x.id, note: '' });
+  }
+  const m = s.mat(addDays(start, 63));
+  const floor = 0.7 * s.training.plan.inputs.weeklyKm;
+  const weeks = m.weeks.slice(1, 9);
+  for (const w of weeks) if (w.kind === 'build') assert.ok(w.targetKm >= floor - 0.6, w.start + ' ' + w.targetKm + ' < ' + floor);
+  const codes = weeks.map(w => (w.reasons[0] || {}).code);
+  for (let i = 1; i < codes.length; i++) assert.ok(!(codes[i] === 'effortEase' && codes[i - 1] === 'effortEase'), JSON.stringify(codes));
 });
 
 test('texts of 0.9.1 exist in both languages', () => {

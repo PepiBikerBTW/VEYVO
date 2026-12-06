@@ -698,13 +698,30 @@
         }
       }
     }
-    const done = commit(next, o, prev, undoToken);
+    // one toast: the lift's text joins the change's own toast (and its Undo, which takes both back); a change without
+    // one (a new run, an import) gets the lift's toast with an Undo of the lift alone
+    let co = o;
+    if (rebased) {
+      const msg = t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) });
+      if (o.toast || o.undo) co = Object.assign({}, o, { toast: (o.toast ? o.toast + ' ' : '') + msg, toastKind: 'info' });
+    }
+    const done = commit(next, co, prev, undoToken);
     if (!done.ok) return { ok: false, saved: false, error: done.error, errors: [done.error], result, state: prev };
-    if (rebased) toast(t('store.notice.planRebased', { km: fmtKm(rebased.toKm) }), { kind: 'info', duration: 8000 });
+    if (rebased && co === o) {
+      const planId = rebased.planId;
+      toast(t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) }), {
+        kind: 'info', duration: 10000,
+        action: rebased.kind === 'lift' ? { label: t('ui.toast.undo'), run: () => update(s => {
+          const r = Store.applyUndo(s, rebased.undo);
+          if (!r || !r.ok) return r;
+          return typeof Store.declineProposal === 'function' ? Store.declineProposal(r.state, 'rebase:' + planId, { today: todayKey }) : r;
+        }, { reason: 'undo', toast: t('ui.toast.undone') }) } : null
+      });
+    }
     return { ok: true, state, prev, result, rebased: rebased ? { fromKm: rebased.fromKm, toKm: rebased.toKm } : null };
   }
 
-  const REBASE_REASONS = new Set(['run-add', 'run-edit', 'run-effort', 'run-feedback', 'run-merge', 'run-separate', 'strava-sync', 'health-import']);
+  const REBASE_REASONS = new Set(['run-add', 'run-edit', 'run-delete', 'run-effort', 'run-feedback', 'run-merge', 'run-separate', 'strava-sync', 'health-import', 'account-merge', 'backup-merge']);
   /** The state with the plan lifted by the runs logged since it was made, or null (nothing to lift, or no planner). */
   function rebaseFromRuns(s) {
     const P = root.VeyvoPlanner;
@@ -712,11 +729,11 @@
     try {
       const tr = trainingOf(s);
       if (!tr.plan) return null;
-      const rb = P.rebaseFromRuns(tr.plan, generateInput(s, { today: todayKey }));
+      const rb = P.rebaseFromRuns(tr.plan, generateInput(s, { today: todayKey, training: tr }));
       if (!rb) return null;
       const r = Store.updatePlan(s, rb.plan, { today: todayKey });
       if (!r || !r.ok || !r.undo) return null;
-      return { state: r.state, undo: r.undo, fromKm: rb.fromKm, toKm: rb.toKm };
+      return { state: r.state, undo: r.undo, kind: rb.kind, fromKm: rb.fromKm, toKm: rb.toKm, planId: tr.plan.id };
     } catch (err) {
       console.error('VeyvoUI.app: the plan could not follow the runs', err);
       return null;
