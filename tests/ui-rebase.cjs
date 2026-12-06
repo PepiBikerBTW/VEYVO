@@ -8,7 +8,8 @@
 const { run } = require('./ui-harness.cjs');
 
 run('VEYVO UI: a logged run lifts a plan made from too few km', async t => {
-  // ------------------------------------------------------------ 1. onboarding: fitness, 3 days
+  // ------------------------------------------------------------ 1. onboarding on a Sunday, as on the owner's phone: fitness, 3 days
+  await t.dayTo('2026-11-29', 'home');
   await t.js("T.wait(() => document.querySelector('dialog[open] [data-key=\"onb-next\"]'), 3000, 'onboarding opens on first launch')");
   await t.exec(`
     T.click('dialog[open] [data-key="onb-next"]');
@@ -39,8 +40,8 @@ run('VEYVO UI: a logged run lifts a plan made from too few km', async t => {
     for (let i = 0; i < 8 && T.dialogs() > 0; i++) {
       if (T.$('dialog[open] [data-key="ps-race-none"]')) T.click('dialog[open] [data-key="ps-race-none"]');
       for (const b of T.$$('dialog[open] [data-key^="ps-scr:"][data-key$=":no"]')) b.click();
-      const day = T.$('dialog[open] [data-key^="ps-test-day:"]');
-      if (day && !T.$('dialog[open] [data-key^="ps-test-day:"][aria-pressed="true"]')) day.click();
+      const day = T.$('dialog[open] [data-key="ps-test-day:2026-12-01"]'); // Tuesday of plan week 1, as on the owner's phone
+      if (day) day.click();
       await T.sleep(60);
       T.click('dialog[open] [data-key="ps-next"]');
       await T.sleep(250);
@@ -76,6 +77,12 @@ run('VEYVO UI: a logged run lifts a plan made from too few km', async t => {
   t.equal(lifted.check, [], 'the planner guard finds no rule violation');
   t.ok(lifted.fast.quality >= 6 && lifted.fast.vo2 >= 2, 'the first 9 weeks: ' + lifted.fast.quality + ' with a fast session, ' + lifted.fast.vo2 + ' with VO2max intervals');
   await t.js('T.closeDialogs()');
+  // the 8 km run counted as the talk test: the old test day is an ordinary session now, without the test text
+  await t.js("T.go('plan')");
+  const next = await t.exec(`return { test: T.derived().plan.test.state, slot: T.state().training.plan.test.sessionId, id: T.derived().plan.next && T.derived().plan.next.id, text: T.text('.plan-next') };`);
+  t.equal(next.test, 'done', 'the run counted as the talk test');
+  t.equal(next.id, next.slot, 'the next session sits on the old test day (' + next.slot + ')');
+  t.ok(!/naplno|tak, aby šlo mluvit/.test(next.text), 'its card shows no test instructions (' + next.text.slice(0, 80) + ')');
 
   // ------------------------------------------------------------ 4. Undo: the run stays, the plan goes back, and stays back
   const undo = await t.exec(`await T.toastAction(); await T.wait(() => T.state().training.plan.inputs.weeklyKm === 4, 3000, 'lift undone');

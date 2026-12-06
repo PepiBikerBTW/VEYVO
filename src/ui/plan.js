@@ -2179,7 +2179,9 @@
     const isToday = session.date === ctx.today;
     // after a "yes" in the health questions no race time, pace or race-day strategy is suggested
     const race = session.race ? (d.predictionHidden ? { meters: session.race.meters, text: t('plan.prediction.' + (d.safety && d.safety.doctor ? 'doctor' : 'stop')) } : session.race) : null;
-    const isTest = session.id === testId || session.type === 'timeTrial' || session.type === 'talkTest';
+    // the test day of the plan stops being the test once the test was done on another day (0.9.1: an early easy run counted as the talk test)
+    const testDone = !!(mat.test && mat.test.state === 'done');
+    const isTest = (session.id === testId && !testDone) || session.type === 'timeTrial' || session.type === 'talkTest';
     const pw = (mat.weeks || []).find(x => x.days && x.days.some(day => day.date === session.date));
     const chips = [
       isToday ? h('span.chip.chip-accent', t('plan.next.today')) : h('span.chip', fmt.relDay(session.date, ctx.today)),
