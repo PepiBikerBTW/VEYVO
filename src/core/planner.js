@@ -129,6 +129,8 @@
       marathon: { km: 32, minutes: 180, optionalMinutes: 210, timeBasedAboveSeconds: 15300 }, // report §6, verify
       recentFactor: 1.10, recentDays: 30,                                  // Frandsen 2025 (10-30 % band), documented, hard
       growthKm: 1, growthKmLong: 1.5, recoveryFactor: 0.75, minKm: 2,      // skeleton step: +1 km, half / marathon +1.5 km (never over recentFactor)
+      // 0.9.1: a small build week shortens an easy long run down to this share of the week before its fast session is cut
+      keepQualityShare: 0.38,
       // 0.6 review. noHistoryKm: the first long run when nothing was run or declared in 30 days (C1 hole);
       // noLongBeforeRaceDays: no long run in the last days before the goal race, whatever its weekday (M5);
       // raceShareMin / raceShareWarn: the reachable longest run as a share of the race distance below which
@@ -219,7 +221,9 @@
     // report §7, convention (D12): "Rozklus 10 min · běžecká abeceda · 4 rovinky", cool-down 10 min (5-10)
     // Extra easy volume of a quality day goes into a longer warm-up jog (up to 20 min, Czech plans use
     // "rozklus 15-20 min") and cool-down (up to 15 min): inference.
-    warmup: { jogSeconds: 600, drillsSeconds: 300, strides: 4, strideSeconds: 20, strideJogSeconds: 40, cooldownSeconds: 600, maxWarmupExtSeconds: 600, maxCooldownExtSeconds: 300 },
+    warmup: { jogSeconds: 600, drillsSeconds: 300, strides: 4, strideSeconds: 20, strideJogSeconds: 40, cooldownSeconds: 600, maxWarmupExtSeconds: 600, maxCooldownExtSeconds: 300,
+      // 0.9.1: under a long run this short the fast day takes a compact warm-up (no drills, half the cool-down) before it is dropped
+      compactBelowLongKm: 9 },
     // report §7 library, convention
     sessions: {
       // second review: no 2 km filler runs (fewer, sensible runs instead); easyMaxHabitMinutes: a runner who already runs
@@ -289,6 +293,8 @@
     // can hold: the week counts at least that run x (1 + perDay x the other running days) (at most maxDays days).
     // Inference (a runner who runs 8 km at ease can run 8 km again), verify.
     fromRuns: { days: 14, perDay: 0.6, maxDays: 5, maxEffort: 6, longShare: 0.35, longShareFew: 0.5 },
+    // 0.9.1: a plan made from fewer km than the runs logged after it show starts its coming weeks again from them (rebaseFromRuns)
+    rebase: { minFactor: 1.15, minStepKm: 1, minWeeksLeft: 3 },
     // estimates for sessions without paces (effort-based plans), inference: fractions of the easy pace
     effortPace: { fallback: 420, beginner: 480, walk: 660, T: 0.86, I: 0.80, R: 0.76, tenK: 0.85, HM: 0.89, MP: 0.94 }
   });
@@ -349,8 +355,11 @@
     '10k': { base: [['fartlek', 'hills'], ['tempo']], build: [['cruise', 'tempo'], ['intervals']], specific: [['tenKPace'], ['tempo', 'intervals']], taper: [['tenKPace'], ['intervals']] },
     half: { base: [['fartlek', 'hills'], ['tempo']], build: [['cruise', 'tempo'], ['intervals', 'subThreshold']], specific: [['halfPace'], ['tempo', 'cruise']], taper: [['halfPace'], ['tempo']] },
     marathon: { base: [['fartlek', 'hills'], ['tempo']], build: [['tempo', 'cruise'], ['subThreshold', 'intervals']], specific: [['marathonPace'], ['tempo', 'pyramid']], taper: [['marathonPace'], ['tempo']] },
-    fitness: { base: [['fartlek', 'hills'], ['tempo']], build: [['cruise', 'intervals', 'tenKPace'], ['tempo', 'hills']], specific: [['tenKPace'], ['tempo']], taper: [['tempo'], ['hills']] }
+    // fitness (0.9.1, owner): every other build week is a VO2max interval session
+    fitness: { base: [['fartlek', 'hills'], ['tempo']], build: [['intervals', 'cruise', 'intervals', 'tenKPace'], ['tempo', 'hills']], specific: [['tenKPace'], ['tempo']], taper: [['tempo'], ['hills']] }
   });
+  // fast sessions that can take the compact warm-up (warmupBlock + cooldownStep with p.compact)
+  const COMPACT_TYPES = Object.freeze(['hills', 'fartlek', 'tempo', 'subThreshold', 'cruise', 'intervals', 'reps', 'tenKPace', 'halfPace', 'marathonPace']);
   const SHARPEN = deepFreeze({
     '5k': { type: 'intervals', params: { reps: 3, m: 1000 } },
     '10k': { type: 'tenKPace', params: { reps: 3, km: 1 } },
@@ -396,6 +405,7 @@
       desc: {
         pace: 'Tempo {fast}–{slow} /km.', hrCap: 'Tep do {bpm}.', effort: 'Podle pocitu.', talk: 'Tak lehce, aby šlo mluvit.',
         warmup: 'Rozklus 10 min · běžecká cvičení · 4 rovinky.', cooldown: 'Výklus 10 min.',
+        warmupShort: 'Rozklus 10 min · 4 rovinky.', cooldownShort: 'Výklus 5 min.',
         strides: { one: 'Na konci {n} rovinka.', few: 'Na konci {n} rovinky.', many: 'Na konci {n} rovinky.', other: 'Na konci {n} rovinek.' },
         stopRule: 'Když úseky zpomalují, ukonči hlavní část a doběhni lehce.'
       },
@@ -637,6 +647,7 @@
       desc: {
         pace: 'Pace {fast}–{slow} /km.', hrCap: 'Heart rate up to {bpm}.', effort: 'By feel.', talk: 'Easy enough to talk.',
         warmup: 'Warm-up 10 min · running drills · 4 strides.', cooldown: 'Cool-down 10 min.',
+        warmupShort: 'Warm-up 10 min · 4 strides.', cooldownShort: 'Cool-down 5 min.',
         strides: { one: 'Finish with {n} stride.', other: 'Finish with {n} strides.' },
         stopRule: 'If the reps slow down, stop the main set and jog home easy.'
       },
@@ -1230,15 +1241,16 @@
     if (!(key in cache)) cache[key] = t('step.' + key, null, ctx.locale);
     return cache[key];
   }
-  function warmupBlock(ctx, extSeconds) {
+  /** compact (0.9.1): a small week, where the full warm-up would make the fast day longer than the long run: no drills, a 5 min cool-down. */
+  function warmupBlock(ctx, extSeconds, compact) {
     const W = PARAMS.warmup;
     return [
       B.step('warmup', B.time(W.jogSeconds + (extSeconds || 0)), B.open(), L(ctx, 'warmup')),
-      B.step('warmup', B.time(W.drillsSeconds), B.open(), L(ctx, 'drills')),
+      ...(compact ? [] : [B.step('warmup', B.time(W.drillsSeconds), B.open(), L(ctx, 'drills'))]),
       B.repeat(W.strides, [B.step('active', B.time(W.strideSeconds), B.open(), L(ctx, 'stride')), B.step('recovery', B.time(W.strideJogSeconds), B.open(), L(ctx, 'jog'))])
     ];
   }
-  function cooldownStep(ctx, extSeconds) { return B.step('cooldown', B.time(PARAMS.warmup.cooldownSeconds + (extSeconds || 0)), B.open(), L(ctx, 'cooldown')); }
+  function cooldownStep(ctx, extSeconds, compact) { return B.step('cooldown', B.time((compact ? PARAMS.warmup.cooldownSeconds / 2 : PARAMS.warmup.cooldownSeconds) + (extSeconds || 0)), B.open(), L(ctx, 'cooldown')); }
   function stridesBlock(ctx, n) {
     const S = PARAMS.sessions.strides;
     return B.repeat(n, [B.step('active', B.time(S.seconds), B.open(), L(ctx, 'stride')), B.step('recovery', B.time(S.jogSeconds), B.open(), L(ctx, 'jog'))]);
@@ -1322,24 +1334,24 @@
     },
     hills(p, ctx) {
       return {
-        steps: warmupBlock(ctx, p.ext).concat([
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([
           B.repeat(p.reps, [B.step('active', B.distance(p.m), B.open(), L(ctx, 'hill')), B.step('recovery', B.time(Math.max(60, Math.round(p.m * 0.6))), B.open(), L(ctx, 'walk'))]),
-          cooldownStep(ctx, p.extCd)]),
+          cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, m: p.m }, work: { I: p.reps * p.m / 1000 }, hardSeconds: p.reps * p.m / 1000 * paceOf(ctx, 'I') * 1.15
       };
     },
     fartlek(p, ctx) {
       const reps = Math.max(2, Math.round(p.min / 3));
       return {
-        steps: warmupBlock(ctx, p.ext).concat([
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([
           B.repeat(reps, [B.step('active', B.time(60), B.open(), L(ctx, 'fast')), B.step('recovery', B.time(120), B.open(), L(ctx, 'jog'))]),
-          cooldownStep(ctx, p.extCd)]),
+          cooldownStep(ctx, p.extCd, p.compact)]),
         name: { min: p.min }, work: { I: reps * 60 / paceOf(ctx, 'I') }, hardSeconds: reps * 60
       };
     },
     tempo(p, ctx) {
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.step('active', B.time(p.min * 60), singleTarget(ctx, ctx.zones && ctx.zones.threshold), L(ctx, 'threshold')), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.step('active', B.time(p.min * 60), singleTarget(ctx, ctx.zones && ctx.zones.threshold), L(ctx, 'threshold')), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { min: p.min }, work: { T: p.min * 60 / paceOf(ctx, 'T') }, hardSeconds: p.min * 60
       };
     },
@@ -1347,31 +1359,31 @@
       const z = ctx.zones;
       const target = !z ? B.open() : p.km >= 3 ? paceTarget(z.half, z.marathon) : p.km >= 2 ? singleTarget(ctx, z.half) : singleTarget(ctx, z.fifteenK);
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), target, L(ctx, 'interval')), B.step('rest', B.time(60), B.open(), L(ctx, 'rest'))]), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), target, L(ctx, 'interval')), B.step('rest', B.time(60), B.open(), L(ctx, 'rest'))]), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, km: p.km }, work: { sub: p.reps * p.km }, hardSeconds: p.reps * p.km * paceOf(ctx, 'HM')
       };
     },
     cruise(p, ctx) {
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), singleTarget(ctx, ctx.zones && ctx.zones.threshold), L(ctx, 'threshold')), B.step('recovery', B.time(60), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), singleTarget(ctx, ctx.zones && ctx.zones.threshold), L(ctx, 'threshold')), B.step('recovery', B.time(60), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, km: p.km }, work: { T: p.reps * p.km }, hardSeconds: p.reps * p.km * paceOf(ctx, 'T')
       };
     },
     intervals(p, ctx) {
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.repeat(p.reps, [B.step('active', B.distance(p.m), intervalTarget(ctx), L(ctx, 'interval')), B.step('recovery', B.time(150), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.repeat(p.reps, [B.step('active', B.distance(p.m), intervalTarget(ctx), L(ctx, 'interval')), B.step('recovery', B.time(150), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, m: p.m }, work: { I: p.reps * p.m / 1000 }, hardSeconds: p.reps * p.m / 1000 * paceOf(ctx, 'I')
       };
     },
     reps(p, ctx) {
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.repeat(p.reps, [B.step('active', B.distance(p.m), singleTarget(ctx, ctx.zones && ctx.zones.rep), L(ctx, 'interval')), B.step('recovery', B.distance(p.m), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.repeat(p.reps, [B.step('active', B.distance(p.m), singleTarget(ctx, ctx.zones && ctx.zones.rep), L(ctx, 'interval')), B.step('recovery', B.distance(p.m), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, m: p.m }, work: { R: p.reps * p.m / 1000 }, hardSeconds: p.reps * p.m / 1000 * paceOf(ctx, 'R')
       };
     },
     tenKPace(p, ctx) {
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), singleTarget(ctx, ctx.zones && ctx.zones.tenK), L(ctx, 'tenK')), B.step('recovery', B.time(p.km > 1 ? 120 : 90), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), singleTarget(ctx, ctx.zones && ctx.zones.tenK), L(ctx, 'tenK')), B.step('recovery', B.time(p.km > 1 ? 120 : 90), B.open(), L(ctx, 'jog'))]), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, km: p.km }, work: { T: p.reps * p.km }, hardSeconds: p.reps * p.km * paceOf(ctx, 'tenK')
       };
     },
@@ -1381,7 +1393,7 @@
         : [B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), target, L(ctx, 'half')), B.step('recovery', B.time(90), B.open(), L(ctx, 'jog'))])];
       const work = p.continuous ? p.km : p.reps * p.km;
       return {
-        steps: warmupBlock(ctx, p.ext).concat(main, [cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat(main, [cooldownStep(ctx, p.extCd, p.compact)]),
         name: p.continuous ? { km: p.km } : { reps: p.reps, km: p.km }, nameKey: p.continuous ? 'session.halfPace.nameContinuous' : null,
         work: { HM: work }, hardSeconds: work * paceOf(ctx, 'HM')
       };
@@ -1389,7 +1401,7 @@
     marathonPace(p, ctx) {
       const float = ctx.zones ? paceTarget(pctOfPace(ctx.zones.marathon, PARAMS.paceWidth.marathonFloat) - 10, pctOfPace(ctx.zones.marathon, PARAMS.paceWidth.marathonFloat) + 10) : B.open();
       return {
-        steps: warmupBlock(ctx, p.ext).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), mpTarget(ctx), L(ctx, 'marathon')), B.step('recovery', B.distance(1000), float, L(ctx, 'float'))]), cooldownStep(ctx, p.extCd)]),
+        steps: warmupBlock(ctx, p.ext, p.compact).concat([B.repeat(p.reps, [B.step('active', B.distance(Math.round(p.km * 1000)), mpTarget(ctx), L(ctx, 'marathon')), B.step('recovery', B.distance(1000), float, L(ctx, 'float'))]), cooldownStep(ctx, p.extCd, p.compact)]),
         name: { reps: p.reps, km: p.km }, work: { MP: p.reps * p.km }, hardSeconds: p.reps * p.km * paceOf(ctx, 'MP')
       };
     },
@@ -1400,7 +1412,7 @@
         steps: [B.step('warmup', B.distance(4000), easyHr(ctx), L(ctx, 'easy')),
           B.step('active', B.distance(3000), mpTarget(ctx), L(ctx, 'marathon')), easy(1),
           B.step('active', B.distance(2000), singleTarget(ctx, z && z.half), L(ctx, 'half')), easy(1),
-          B.step('active', B.distance(1000), singleTarget(ctx, z && z.tenK), L(ctx, 'tenK')), cooldownStep(ctx, p.extCd)],
+          B.step('active', B.distance(1000), singleTarget(ctx, z && z.tenK), L(ctx, 'tenK')), cooldownStep(ctx, p.extCd, p.compact)],
         name: { km: 12 }, work: { MP: 3, HM: 2, T: 1 }, hardSeconds: 3 * paceOf(ctx, 'MP') + 2 * paceOf(ctx, 'HM') + paceOf(ctx, 'tenK')
       };
     },
@@ -1500,7 +1512,8 @@
     const built = BUILDERS[type](params || {}, c);
     const nameKey = 'planner.' + (built.nameKey || 'session.' + type + '.name');
     const descParts = [t('session.' + type + '.purpose', built.name, c.locale)];
-    if (spec.family === 'quality') descParts.push(t('desc.warmup', null, c.locale));
+    const compact = !!(params && params.compact);
+    if (spec.family === 'quality') descParts.push(t(compact ? 'desc.warmupShort' : 'desc.warmup', null, c.locale));
     const paceStep = firstTargeted(built.steps, 'pace');
     if (paceStep) descParts.push(t('desc.pace', { fast: Workouts.format.pace(paceStep.target.fastSecPerKm), slow: Workouts.format.pace(paceStep.target.slowSecPerKm) }, c.locale));
     else if (c.zones && (spec.family === 'easy' || spec.family === 'long') && type !== 'runWalk') {
@@ -1510,7 +1523,7 @@
       descParts.push(t('desc.hrCap', { bpm: Math.round(type === 'recovery' && isNum(c.hr.recoveryMax) ? c.hr.recoveryMax : c.hr.easyMax) }, c.locale));
     }
     if (type === 'runWalk' || type === 'talkTest') descParts.push(t('desc.talk', null, c.locale));
-    if (spec.family === 'quality') { descParts.push(t('desc.cooldown', null, c.locale)); if (['intervals', 'reps', 'tenKPace', 'cruise', 'hills'].includes(type)) descParts.push(t('desc.stopRule', null, c.locale)); }
+    if (spec.family === 'quality') { descParts.push(t(compact ? 'desc.cooldownShort' : 'desc.cooldown', null, c.locale)); if (['intervals', 'reps', 'tenKPace', 'cruise', 'hills'].includes(type)) descParts.push(t('desc.stopRule', null, c.locale)); }
     if (type === 'easy' && params && params.strides) descParts.push(t('desc.strides', { n: params.strides }, c.locale));
     const name = t((built.nameKey || 'session.' + type + '.name'), built.name, c.locale);
     const description = descParts.join(' ');
@@ -1934,8 +1947,10 @@
       const F = PARAMS.fromRuns;
       const hrCap = isObject(assessment.zones) && isObject(assessment.zones.hr) ? assessment.zones.hr.easyMax
         : isObject(assessment.hr) && isObject(assessment.hr.caps) ? assessment.hr.caps.easyMax : null;
-      const last7 = sum(runs.filter(r => runDate(r) >= addDays(today, -7)).map(runKm));
-      const easy = runs.filter(r => runDate(r) >= addDays(today, -F.days) && !Fit().isLongRace(r) && r.completion !== 'partial'
+      // (a run of today counts here too: it was logged before the plan, and shows what one run can hold)
+      const seen = Array.isArray(inp.runs) ? countable(inp.runs).filter(r => runDate(r) <= today) : [];
+      const last7 = sum(seen.filter(r => runDate(r) > addDays(today, -7)).map(runKm));
+      const easy = seen.filter(r => runDate(r) >= addDays(today, -F.days) && !Fit().isLongRace(r) && r.completion !== 'partial'
         && !(isNum(r.effort) && r.effort > F.maxEffort) && ['light', 'easy', null].includes(runStrain(r, null, isNum(hrCap) ? hrCap : null)));
       easyRunKm = longestOf(easy);
       fromRunsKm = Math.max(last7, easyRunKm * (1 + F.perDay * (Math.min(days.length, F.maxDays) - 1)));
@@ -3187,6 +3202,8 @@
           target = Math.min(storedL, f * peak, recent.length ? grow(Math.max.apply(null, recent.slice(0, 3))) : Infinity, v.ladder || v.rebuild ? v.cap : Infinity);
           weekReason.push({ code: kind === 'race' ? 'raceWeek' : 'taper', params: { pct: peakTarget ? Math.round(target / peakTarget * 100) : Math.round(f * 100) } });
           if (v.ladder) { target = Math.min(target, f * v.cap); weekReason[0] = { code: v.code, params: v.params }; }
+          // 0.9.1: a taper after an unfinished week is no bigger than that week allows (held, or 1.10 x what was run)
+          else if ((v.code === 'lightWeek' || v.code === 'volumeHold') && v.cap < target - 0.05) target = v.cap;
         } else {
           target = storedL;
           // a tune-up week leaves room for its race also when the runner is below the stored volume
@@ -4112,7 +4129,9 @@
         let loop = 0;
         while (sizeOf.get(d).km > longSize() - 0.5 && loop++ < 12) {
           const sp = byDate.get(d);
-          const smaller = shrinkQuality(sp.type, sp.params);
+          // 0.9.1: a shorter warm-up and cool-down first: a 15-20 km week keeps its fast session (VO2max, threshold)
+          const smaller = !(isNum(sp.params.ext) && sp.params.ext > 0) && !sp.params.compact && COMPACT_TYPES.includes(sp.type) && longSize() < PARAMS.warmup.compactBelowLongKm
+            ? Object.assign({}, sp.params, { compact: true }) : shrinkQuality(sp.type, sp.params);
           if (!smaller) { toFlexible(d, isRaceWeek ? null : 'qualityReduced'); break; }
           sp.params = smaller; measureAt(d);
         }
@@ -4146,6 +4165,14 @@
       let guard = 0;
       while (guard++ < 60 && minTotal() > target + 0.25) {
         const qd = qualityDates().sort((a, b) => sizeOf.get(b).km - sizeOf.get(a).km);
+        // 0.9.1 (owner): a small week with few days keeps its fast session whole: an easy long run over keepQualityShare of
+        // the week gives first (it stays the longest run of the week)
+        if (kind === 'build' && qd.length && hasLong() && byDate.get(longDate).type === 'long' && isNum(byDate.get(longDate).params.km)) {
+          const now = sizeOf.get(longDate).km;
+          const floorKm = Math.max(longMin, niceFloor(PARAMS.longRun.keepQualityShare * target), sizeOf.get(qd[0]).km + 0.5);
+          const nk = Math.max(floorKm, niceFloor(now - (minTotal() - target)));
+          if (nk < now - 0.05 && setLong(nk)) continue;
+        }
         // many running days, few km: fewer sensible runs before the fast session is cut
         const spare = flexible.filter(f => !f.keep);
         if (kind !== 'taper' && !isRaceWeek && spare.length > 1 && byDate.size + flexible.length > 4) {
@@ -4659,6 +4686,61 @@
     out.realignedAt = today;
     const peak = list => Math.max(0, ...list.filter(w => isNum(w.plannedKm) && w.start > today).map(w => w.plannedKm));
     return { plan: out, summary: { weeks: changed, weeksChanged: changed.length, fromPeakKm: peak(plan.weeks), toPeakKm: peak(out.weeks) } };
+  }
+  /**
+   * 0.9.1 (owner): rebaseFromRuns(plan, generateInput) -> { plan, fromKm, toKm, weeks } | null. A plan made from a
+   * declared 0-10 km a week, then an easy 8 km run logged: the coming weeks start again from what the last runs show
+   * (generate's `fromRuns`), the same as a new plan made today. Only up, only for a runner while the log is too short to
+   * give the weekly km, and only when the step is real (PARAMS.rebase). Past weeks, the test and the id stay.
+   */
+  function rebaseFromRuns(plan, input) {
+    const R = PARAMS.rebase;
+    if (!isObject(plan) || !isObject(input) || !isDateKey(input.today) || !Array.isArray(plan.weeks) || !isObject(plan.inputs)) return null;
+    if (plan.status && plan.status !== 'active') return null;
+    const old = plan.inputs;
+    if (old.level === 'beginner' || plan.weeks.some(w => w.phase === 'walkToRun')) return null;
+    const today = input.today;
+    const goal = isObject(plan.goal) ? plan.goal : null;
+    if (!goal || goal.type === 'race' && isDateKey(goal.raceDate) && daysBetween(today, goal.raceDate) < 7 * R.minWeeksLeft) return null;
+    let g;
+    try {
+      // the plan's own goal (a proposed race date is on the plan, not on the profile) and running days
+      const own = goal.type === 'race' ? { goalType: 'race', goalDistanceKm: goal.meters / 1000, raceDate: goal.raceDate || null, targetSeconds: isNum(goal.targetSeconds) ? goal.targetSeconds : null } : { goalType: 'fitness' };
+      const profile = Object.assign({}, input.profile, own, { days: validDays(old.days).length ? old.days : (input.profile || {}).days });
+      g = generate(Object.assign({}, input, { profile, previous: plan, singles: old.singles === true, testDate: null }));
+    } catch (e) { return null; }
+    if (!g || !g.ok || !g.plan || g.plan.inputs.weeklySource !== 'runs') return null;
+    const fromKm = isNum(old.weeklyKm) ? old.weeklyKm : 0;
+    const toKm = g.plan.inputs.weeklyKm;
+    if (!(toKm >= fromKm * R.minFactor + R.minStepKm)) return null;
+    if (goal.type === 'race' && g.plan.goal.raceDate !== goal.raceDate) return null;
+    const out = clonePlan(plan);
+    const byStart = new Map(g.plan.weeks.map(w => [w.start, w]));
+    const changed = [];
+    let lastRatio = null;
+    out.weeks.forEach(w => {
+      if (w.start <= today) return;
+      const n = byStart.get(w.start);
+      if (n) {
+        if (isNum(w.plannedKm) && isNum(n.plannedKm) && w.plannedKm > 0) lastRatio = n.plannedKm / w.plannedKm;
+        if (n.plannedKm !== w.plannedKm || n.plannedLongKm !== w.plannedLongKm) changed.push({ start: w.start, fromKm: w.plannedKm, toKm: n.plannedKm });
+        w.phase = n.phase; w.kind = n.kind; w.plannedKm = n.plannedKm; w.plannedLongKm = n.plannedLongKm;
+        if (n.tuneUp === true) w.tuneUp = true; else delete w.tuneUp;
+      } else if (lastRatio !== null && lastRatio > 1 && isNum(w.plannedKm)) {
+        // a fitness plan longer than the new one: its last weeks keep their shape at the new level
+        const km = round05(w.plannedKm * lastRatio);
+        changed.push({ start: w.start, fromKm: w.plannedKm, toKm: km });
+        w.plannedKm = km;
+        if (isNum(w.plannedLongKm)) w.plannedLongKm = round1(Math.min(km, w.plannedLongKm * lastRatio));
+      }
+    });
+    if (!changed.length) return null;
+    const ni = g.plan.inputs;
+    out.inputs = Object.assign({}, old, { weeklyKm: ni.weeklyKm, weeklySource: 'runs', longestKm: ni.longestKm });
+    if (ni.longestSource) out.inputs.longestSource = ni.longestSource; else delete out.inputs.longestSource;
+    for (const k of ['lowBase', 'habit', 'capacityKm']) { if (ni[k] !== undefined) out.inputs[k] = ni[k]; else delete out.inputs[k]; }
+    out.rebasedAt = today;
+    return { plan: out, fromKm: round1(fromKm), toKm: round1(toKm), weeks: changed };
   }
   /** Dose increase: +10 % km in the coming build weeks (the weekly growth cap still applies), or one more running day. */
   function dosePlan(plan, today, option) {
@@ -5176,7 +5258,7 @@
     buildSession, makeCtx, screeningStatus, allOutAllowed, matchRaceResult, capsFor,
     // 0.6 review changes (contract §14)
     doctorState, raceEfforts, habitLong, recentAttempt,
-    screeningYes, intensityLevel, readinessChoices, moveTargets, applyProposal, testDayOptions, testAdvice, findTestRun, walkWeeks
+    screeningYes, intensityLevel, readinessChoices, moveTargets, applyProposal, rebaseFromRuns, testDayOptions, testAdvice, findTestRun, walkWeeks
   };
   Object.freeze(api);
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.VeyvoPlanner = api;

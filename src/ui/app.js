@@ -686,10 +686,46 @@
         undoToken = result.undo || null;
       }
     }
+    // 0.9.1: a run that shows more than the plan was made from lifts its coming weeks (VeyvoPlanner.rebaseFromRuns)
+    let rebased = null;
+    if (REBASE_REASONS.has(o.reason)) {
+      rebased = rebaseFromRuns(next);
+      if (rebased) {
+        next = rebased.state;
+        if (undoToken) {
+          const flat = u => (u.op === 'batch' && Array.isArray(u.steps) ? u.steps : [u]);
+          undoToken = { op: 'batch', steps: flat(undoToken).concat(flat(rebased.undo)) };
+        }
+      }
+    }
     const done = commit(next, o, prev, undoToken);
     if (!done.ok) return { ok: false, saved: false, error: done.error, errors: [done.error], result, state: prev };
-    return { ok: true, state, prev, result };
+    if (rebased) toast(t('store.notice.planRebased', { km: fmtKm(rebased.toKm) }), { kind: 'info', duration: 8000 });
+    return { ok: true, state, prev, result, rebased: rebased ? { fromKm: rebased.fromKm, toKm: rebased.toKm } : null };
   }
+
+  const REBASE_REASONS = new Set(['run-add', 'run-edit', 'run-effort', 'run-feedback', 'run-merge', 'run-separate', 'strava-sync', 'health-import']);
+  /** The state with the plan lifted by the runs logged since it was made, or null (nothing to lift, or no planner). */
+  function rebaseFromRuns(s) {
+    const P = root.VeyvoPlanner;
+    if (!P || typeof P.rebaseFromRuns !== 'function' || typeof Store.updatePlan !== 'function') return null;
+    try {
+      const tr = trainingOf(s);
+      if (!tr.plan) return null;
+      const rb = P.rebaseFromRuns(tr.plan, generateInput(s, { today: todayKey }));
+      if (!rb) return null;
+      const r = Store.updatePlan(s, rb.plan, { today: todayKey });
+      if (!r || !r.ok || !r.undo) return null;
+      return { state: r.state, undo: r.undo, fromKm: rb.fromKm, toKm: rb.toKm };
+    } catch (err) {
+      console.error('VeyvoUI.app: the plan could not follow the runs', err);
+      return null;
+    }
+  }
+  const fmtKm = km => {
+    const n = Math.round(km);
+    try { return Format && typeof Format.number === 'function' ? Format.number(n) : String(n); } catch (err) { return String(n); }
+  };
 
   /** Back to prev after a change that cannot be shown or saved: what you see is what is stored. */
   function rollback(prev) {
