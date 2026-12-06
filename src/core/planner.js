@@ -3927,7 +3927,9 @@
       if (d >= o.today) out.autoRetest = d;
     }
     if (o.retestNext && goalKey === 'fitness' && o.status !== 'awaitingTest' && kind === 'build' && !special.size) {
+      // (0.9.1: never within allOutGapDays of the plan's own coming test, a re-test the runner chose included)
       const cand = qDays.map(dateOf).find(d => d >= o.retestNext && !special.has(d) && !o.testBlocked(d, PARAMS.test.retestGapDays) && !o.shownTestNear(d)
+        && !(o.testDate && o.testDate >= o.today && o.test && o.test.kind === 'timeTrial' && Math.abs(daysBetween(d, o.testDate)) < PARAMS.test.allOutGapDays)
         && !(o.keyDates || []).some(x => x < d && daysBetween(x, d) <= PARAMS.test.gapAfterHardDays));      // D10: two easy days before it
       if (cand && isNum(target) && holds(cand)) { special.set(cand, spec(retestKind, retestParams(cand), 'test', [{ code: 'retestDue', params: {} }])); out.retestPlaced = cand; }
     }
@@ -4713,7 +4715,7 @@
     return { plan: out, summary: { weeks: changed, weeksChanged: changed.length, fromPeakKm: peak(plan.weeks), toPeakKm: peak(out.weeks) } };
   }
   /**
-   * 0.9.1 (owner): rebaseFromRuns(plan, input) -> { plan, kind: 'lift' | 'revert', fromKm, toKm, weeks } | null.
+   * 0.9.1 (owner): rebaseFromRuns(plan, input) -> { plan, kind: 'lift' | 'revert' | 'update', fromKm, toKm, weeks } | null.
    * input: what generate() takes (profile, intake, safety, runs, today, assessment, recoveryLogs, dismissed) plus `training`.
    * A plan made from a declared 0-10 km a week, then an easy 8 km run logged: the coming weeks are lifted to what the last
    * runs show (generate's `fromRuns` for a plan made today). The step is measured against what the plan already asks
@@ -4749,7 +4751,9 @@
         for (const k of Object.keys(from.inputs || {})) if (from.inputs[k] === null) delete back.inputs[k];
         delete back.rebasedFrom; delete back.rebasedAt;
         const again = rebaseFromRuns(back, input);
-        if (again) return Object.assign(again, { kind: again.toKm < (plan.inputs.weeklyKm || 0) - 0.05 ? 'revert' : 'lift', fromKm: round1(plan.inputs.weeklyKm || 0) });
+        // (the same level again, e.g. a hand-typed run merged into its Strava twin: 'update', stored without a word)
+        const was = plan.inputs.weeklyKm || 0;
+        if (again) return Object.assign(again, { kind: Math.abs(again.toKm - was) < 0.5 ? 'update' : again.toKm < was ? 'revert' : 'lift', fromKm: round1(was) });
         return { plan: back, kind: 'revert', fromKm: round1(plan.inputs.weeklyKm || 0), toKm: round1(back.inputs.weeklyKm || 0), weeks: [] };
       }
     }

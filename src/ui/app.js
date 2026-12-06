@@ -701,13 +701,13 @@
     // one toast: the lift's text joins the change's own toast (and its Undo, which takes both back); a change without
     // one (a new run, an import) gets the lift's toast with an Undo of the lift alone
     let co = o;
-    if (rebased) {
+    if (rebased && rebased.kind !== 'update') {
       const msg = t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) });
       if (o.toast || o.undo) co = Object.assign({}, o, { toast: (o.toast ? o.toast + ' ' : '') + msg, toastKind: 'info' });
     }
     const done = commit(next, co, prev, undoToken);
     if (!done.ok) return { ok: false, saved: false, error: done.error, errors: [done.error], result, state: prev };
-    if (rebased && co === o) {
+    if (rebased && rebased.kind !== 'update' && co === o) {
       const planId = rebased.planId;
       toast(t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) }), {
         kind: 'info', duration: 10000,
