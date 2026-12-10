@@ -433,8 +433,14 @@
     if (!p) return null;
     if (p.today && p.today.date === date) return p.today;
     if (p.next && p.next.date === date) return p.next;
-    for (const w of p.weeks || []) for (const day of w.days || []) if (day.date === date && day.session) return day.session;
+    for (const day of planDays(p)) if (day.date === date && day.session) return day.session;
     return null;
+  }
+  /** Every day of a materialized plan in date order: the pre-week (a first test before planStart) and the weeks. */
+  function planDays(p) {
+    const out = [];
+    for (const w of [p && p.pre].concat((p && p.weeks) || [])) for (const day of (w && w.days) || []) out.push(day);
+    return out;
   }
   /** The plan week a date falls in ({ index, phase, kind, ... }) or null. */
   function planWeekOf(d, date) {
@@ -503,7 +509,8 @@
     const want = types || ['timeTrial'];
     const mt = p.test && typeof p.test === 'object' ? p.test : null;
     const counted = mt && (mt.state === 'done' || mt.state === 'needsConfirm') ? mt.sessionId : null;
-    for (const w of p.weeks || []) for (const day of w.days || []) {
+    // a plan made Tuesday to Saturday has its first test in the pre-week, before planStart
+    for (const day of planDays(p)) {
       const s = day.session;
       if (!s || day.date < d.today || want.indexOf(s.type) < 0) continue;
       if (s.doneOn || (day.runIds && day.runIds.length) || day.status === 'done' || (counted && counted === 'plan-' + day.date)) continue;

@@ -333,6 +333,24 @@ test('goal card helpers: a done test is not "next", the plan test is found with 
   for (const loc of ['cs', 'en']) for (const k of ['emptyPlanTest', 'emptyPlanTestAny', 'emptyPlanTalk', 'emptyPlanConfirm', 'fitnessAt']) assert.ok(I18n.has('home.goal.' + k, loc), k + ' ' + loc);
 });
 
+test('goal card helpers: a first test in the pre-week (a plan made Tuesday to Saturday) is the next test', () => {
+  I18n.setLocale('cs');
+  // plan made on Wed 25. 11., planStart Mon 30. 11., its 5 km test on Thu 26. 11. lives in plan.pre
+  const fit = derivePlan({ today: '2026-11-25' });
+  const tt = session('2026-11-26', 'timeTrial', 'test5k', true, 8, 'Kontrolní test 5 km');
+  fit.plan.pre = { start: '2026-11-23', days: ['2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'].map(date => ({ date, session: date === tt.date ? tt : null, runIds: [], status: date === tt.date ? 'planned' : 'rest' })) };
+  fit.plan.today = null;
+  assert.deepEqual(Home.nextPlanTest(fit), { date: '2026-11-26', type: 'timeTrial' });
+  assert.match(Home.fitnessLine(fit), /^Blok 1, další test 26\.\s?11\.$/);
+  assert.equal(Home.planSessionOn(fit, '2026-11-26'), tt);
+  // on the test day itself
+  fit.today = '2026-11-26';
+  assert.deepEqual(Home.nextPlanTest(fit, ['timeTrial', 'talkTest']), { date: '2026-11-26', type: 'timeTrial' });
+  // logged: no next test in this plan
+  fit.plan.pre.days[1].runIds = ['r1'];
+  assert.equal(Home.nextPlanTest(fit), null);
+});
+
 test('next card: the plan session shows its target (rep pace, easy pace and heart-rate cap), never on a test', () => {
   if (!globalThis.VeyvoPlanner) {
     globalThis.VeyvoFitness = globalThis.VeyvoFitness || require('../src/core/fitness.js');
