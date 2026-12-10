@@ -2660,6 +2660,12 @@
       return longestScan(from, date, best);
     };
     const longestBefore = (date, ndays) => longestIn(addDays(date, -ndays), date);
+    /** The longest logged run on the n days before date (no declared or planned run counts), 0 when none. */
+    const loggedLongBefore = (date, ndays) => {
+      let best = 0;
+      maxOn.forEach((km, d) => { if (d >= addDays(date, -ndays) && d < date && d <= today && isNum(km)) best = Math.max(best, km); });
+      return best;
+    };
 
     // ---- breaks (C1, M3): derived from the runs, so every week keeps its ladder state on every later day
     const baseKm = isNum(inputs.weeklyKm) && inputs.weeklyKm > 0 ? inputs.weeklyKm : 0;
@@ -3296,7 +3302,7 @@
       const longW = lift > 1.001 && isNum(w.plannedLongKm) ? Object.assign({}, w, { plannedLongKm: round1(w.plannedLongKm * lift) }) : w;
       const planSessions = () => (isW2R ? { byDate: walkWeekSpecs(start), weekReasons: [], longKm: null, retestPlaced: null, tuneUp: null } : planWeekSessions({
         longTarget, w: longW, k, phase, kind, target, ladder, start, goalKey, level, days, ctx, caps, inputs, weeks, raceDate, allOut, intensity, habit,
-        longestBefore, longestIn, cadence, retestNext, testDate, test, testKind, testReasons, testParams, status, events, today,
+        longestBefore, loggedLongBefore, longestIn, cadence, retestNext, testDate, test, testKind, testReasons, testParams, status, events, today,
         autoRetests, qualityBlock, maxQuality: maxQuality(start), maxQualityWhy: [0, 2, 4, 6].some(i => easeFrom(addDays(start, i)) !== null) ? 'recentPain' : 'afterBreak', testBlocked, shownTestNear, tuneMeters, tuneWhy, easyMaxMin, keyDates, limits: hardLimits(k, start, target),
         rebreak: b && k - b.weekIndex <= 12 && (b.weekIndex === k || !isNum(targets[k]) || targets[k] < PARAMS.breakLadder.rebuildTo * b.preLevel) ? b : null
       }));
@@ -4098,7 +4104,13 @@
         const qKm = sum(quality.map(x => measure(x.s.type, x.s.params, ctx).km));
         const mid = Math.max(easyMin, PARAMS.longRun.easyMidMinutes * 60 / ctx.easyPace);
         const grow = niceFloor(target - qKm - mid);
-        if (L > grow) L = Math.max(Math.min(L, recentLong), grow);
+        // (review: only beside a really logged long run - a declared or planned one froze the long run of a plan without
+        // runs; never below the easy run it makes room for, nor so short that the fast session no longer fits 0.5 km under
+        // it - in a week under qualityCap.minWeekKm counted with the compact warm-up it takes there first)
+        const loggedLong = o.loggedLongBefore(longDate, PARAMS.longRun.recentDays);
+        const fitKm = sum(quality.map(x => measure(x.s.type, target < PARAMS.qualityCap.minWeekKm && COMPACT_TYPES.includes(x.s.type) ? Object.assign({}, x.s.params, { compact: true }) : x.s.params, ctx).km)) + 0.5;
+        const keep = fitKm >= 8 ? Math.ceil(fitKm * 2 - 1e-9) / 2 : Math.ceil(fitKm * 10 - 1e-9) / 10;
+        if (L > grow && loggedLong >= longMin) L = Math.min(L, Math.max(Math.min(L, loggedLong), grow, keep, mid));
       }
       L = Math.max(Math.min(longMin, recentCap), niceFloor(L));
       longKm = L;

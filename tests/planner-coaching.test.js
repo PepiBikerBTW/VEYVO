@@ -23,7 +23,7 @@ function history(days, weeks) {
 function setup(o) {
   const opt = Object.assign({ weeklyKm: 24, goal: G5, days: [1, 3, 5] }, o);
   const profile = Object.assign({ days: opt.days, birthYear: 1990 }, opt.goal);
-  const intake = { level: 'runner', weeklyKm: opt.weeklyKm, weeklyKmAt: TODAY, longestKm: null, longestKmAt: TODAY, at: TODAY };
+  const intake = { level: 'runner', weeklyKm: opt.weeklyKm, weeklyKmAt: TODAY, longestKm: opt.longestKm || null, longestKmAt: TODAY, at: TODAY };
   const training = { intake, safety: { screening: { version: 1, at: TODAY, answers: CLEARED.slice(), cleared: true }, firstMarathonAdvice: null }, fitness: [], dismissed: [], overrides: [], history: [], predictions: [] };
   const runs = (opt.runs || []).slice();
   const assess = today => Fit.assess({ runs, profile, training, today });
@@ -138,4 +138,47 @@ test('three running days: the long run does not take all the growth, the easy ru
     assert.ok(easy.plannedMinutes >= 25, w.start + ' easy ' + easy.plannedKm + ' km / ' + easy.plannedMinutes + ' min');
   }
   assert.deepEqual(P.validatePlan(m, { runs: s.runs }).violations, []);
+});
+
+test('declared-only 3-day plans (no logged run): the 3-day long-run rule keeps the time trial, the fast sessions and a growing long run', () => {
+  // review blocker: with only a declared (estimated) longest run the rule clipped the long run to it, the fast session no
+  // longer fitted under it and became an easy run every week, so the plan never had its time trial (and zones)
+  for (const goal of [G5, FIT]) {
+    for (const [km, longestKm] of [[12, null], [15, null], [20, null], [20, 6]]) {
+      const s = setup({ goal, weeklyKm: km, days: [0, 2, 4], longestKm });
+      const start = s.training.plan.startDate;
+      const weeks = [];          // each week as it stood on its days: { kind, target, long, sessions }
+      // follow the plan, a chosen retest included (scheduleTest proposals applied)
+      for (let d = start; d < addDays(start, 63); d = addDays(d, 1)) {
+        const m0 = s.mat(d);
+        const props = P.proposals({ assessment: s.assess(d), training: s.training, runs: s.runs, plan: s.training.plan, today: d, materialized: m0, recoveryLogs: [], profile: s.profile });
+        for (const p of props) {
+          if (p.action.type === 'acceptFitness') s.training.fitness.push({ at: d, score: p.toScore, source: p.kind === 'initial' ? 'initial' : 'anchor', runIds: p.evidenceRunIds, fromScore: p.fromScore });
+          else if (p.action.type === 'scheduleTest') { const r = P.applyProposal({ plan: s.training.plan, proposal: p, today: d }); if (r.ok) s.training.plan = r.plan; }
+        }
+        const m = s.mat(d), w = m.weeks[m.currentWeek];
+        if (!weeks[m.currentWeek]) weeks[m.currentWeek] = { kind: w.kind, target: w.targetKm, long: w.longKm, sessions: [] };
+        const x = m.today;
+        if (!x) continue;
+        weeks[m.currentWeek].sessions.push(x);
+        const T = P.SESSION_TYPES[x.type];
+        if (x.type === 'timeTrial') s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: 'test5k', distance: 5, movingSeconds: 1500, effort: 10, allOut: true, course: 'normal', planSessionId: x.id, completion: 'full', note: '' });
+        else s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: T.runType, distance: x.plannedKm, movingSeconds: Math.round(x.plannedMinutes * 60), effort: T.rpe, averageHeartrate: T.family === 'quality' ? undefined : 140, planSessionId: x.id, completion: 'full', feel: 'asPlanned', note: '' });
+      }
+      const label = (goal === G5 ? '5k' : 'fitness') + ' ' + km + (longestKm ? ' (longest ' + longestKm + ')' : '');
+      const show = weeks.map(w => w.kind[0] + ' ' + w.target + ': ' + w.sessions.map(x => x.type + ' ' + x.plannedKm).join(', ')).join(' | ');
+      const build = weeks.filter(w => w.kind === 'build');
+      const fast = build.filter(w => w.sessions.some(x => P.SESSION_TYPES[x.type].family === 'quality' && x.type !== 'timeTrial'));
+      assert.ok(fast.length >= (km >= 15 ? 3 : 1), label + ' fast weeks ' + fast.length + ': ' + show);
+      if (km >= 15) assert.ok(s.runs.some(r => r.type === 'test5k'), label + ' no time trial: ' + show);
+      for (const w of build) {
+        const long = w.sessions.find(x => P.SESSION_TYPES[x.type].family === 'long');
+        if (!long) continue;
+        // the long run is never held below the easy run
+        for (const x of w.sessions) if (x.type === 'easy') assert.ok(long.plannedKm >= x.plannedKm - 0.5, label + ' long below easy: ' + show);
+      }
+      const longs = build.map(w => w.long).filter(x => typeof x === 'number');
+      assert.ok(longs[longs.length - 1] >= longs[0] + 1, label + ' long ' + longs.join(' '));
+    }
+  }
 });
