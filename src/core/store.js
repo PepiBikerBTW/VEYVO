@@ -762,18 +762,20 @@
       return m && renames.has(m[2]) ? Object.assign({}, e, { key: m[1] + ':' + one(m[2]) }) : e;
     });
     // 0.9.2: the runs a plan lift came from (planner rebaseFromRuns) follow their twin; a lost id would read as a deleted run
+    // (also `watch`, the off-plan runs a kept lift rests on)
     let plan = training.plan;
-    const from = isPlainObject(plan) && isPlainObject(plan.rebasedFrom) && Array.isArray(plan.rebasedFrom.runs) ? plan.rebasedFrom.runs : null;
-    if (from && from.some(x => isPlainObject(x) && renames.has(x.id))) {
-      const runs = [];
+    for (const key of ['runs', 'watch']) {
+      const from = isPlainObject(plan) && isPlainObject(plan.rebasedFrom) && Array.isArray(plan.rebasedFrom[key]) ? plan.rebasedFrom[key] : null;
+      if (!from || !from.some(x => isPlainObject(x) && renames.has(x.id))) continue;
+      const list = [];
       for (const x of from) {
         if (!isPlainObject(x)) continue;
         const y = renames.has(x.id) ? Object.assign({}, x, { id: one(x.id) }) : x;
-        const i = runs.findIndex(r => r.id === y.id);
-        if (i < 0) runs.push(y);
-        else if ((Number(y.km) || 0) > (Number(runs[i].km) || 0)) runs[i] = y;
+        const i = list.findIndex(r => r.id === y.id);
+        if (i < 0) list.push(y);
+        else if ((Number(y.km) || 0) > (Number(list[i].km) || 0)) list[i] = y;
       }
-      plan = Object.assign({}, plan, { rebasedFrom: Object.assign({}, plan.rebasedFrom, { runs }) });
+      plan = Object.assign({}, plan, { rebasedFrom: Object.assign({}, plan.rebasedFrom, { [key]: list }) });
     }
     return changed ? Object.assign({}, training, { fitness, predictions, dismissed: dedupeLast(dismissed, e => e.key) }, plan !== training.plan ? { plan } : {}) : training;
   }

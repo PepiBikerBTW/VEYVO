@@ -4916,12 +4916,15 @@
     // ---- revert: a run the lift came from is gone, or now shorter or harder than it was
     // a lift older than the fromRuns window is settled: the runs logged since carry the level (0.9.2)
     const fresh = isObject(plan.rebasedFrom) && (!isDateKey(plan.rebasedAt) || daysBetween(plan.rebasedAt, today) <= F.days);
+    // (a settled plan's plain lift check never re-enters the revert branch: merge review, a run stored rounded up recursed)
     const from = fresh ? plan.rebasedFrom : null;
-    if (from) {
+    if (from && !(isObject(internal) && internal.settled)) {
       const byId = new Map(allRuns.filter(r => typeof r.id === 'string').map(r => [r.id, r]));
-      const gone = (Array.isArray(from.runs) ? from.runs : []).some(x => {
+      // (`watch`: off-plan runs that carry a kept lift since a re-check; they count here, not on the lift's yardstick)
+      const gone = (Array.isArray(from.runs) ? from.runs : []).concat(Array.isArray(from.watch) ? from.watch : []).some(x => {
         const r = byId.get(x.id);
-        return !r || runKm(r) < R.revertShare * x.km || (isNum(r.effort) && r.effort > F.maxEffort && !(isNum(x.effort) && x.effort > F.maxEffort));
+        // (0.05 km: the stored km is rounded to 0.1, so a 0.15 km run stored as 0.2 is not "shorter" each time)
+        return !r || runKm(r) < R.revertShare * x.km - 0.05 || (isNum(r.effort) && r.effort > F.maxEffort && !(isNum(x.effort) && x.effort > F.maxEffort));
       });
       if (gone) {
         const back = clonePlan(plan);
@@ -4941,12 +4944,26 @@
         const was = plan.inputs.weeklyKm || 0;
         // the same level from what is left (a duplicate deleted, a twin merged): the lifted plan stays as it is, and the
         // lift now comes from the runs that are there
-        if (again && Math.abs(again.toKm - was) < 0.5) return { plan: settleRebase(plan, allRuns), kind: 'update', fromKm: round1(was), toKm: round1(was), weeks: [] };
+        // (merge review: also when what is left shows more only because the runner followed the lifted plan - its own
+        // sessions are on its side of the yardstick - so a deleted duplicate never lifts it; a real lift still comes from
+        // the plain lift check on the settled plan)
+        // (only when the lifted level is known: a plan whose weeklyKm the store dropped takes the coming-weeks path)
+        if (again && isNum(plan.inputs.weeklyKm) && plan.inputs.weeklyKm > 0 && again.toKm > was - 0.5) {
+          // the off-plan runs that carry the level now are recorded too, so deleting them inside the window still reverts
+          // (the plain lift check first, so a new run is not yet "known" to it; a lift there records it anyway)
+          const more = again.toKm >= was + 0.5 ? rebaseFromRuns(settleRebase(plan, allRuns), input, { settled: true }) : null;
+          return more || { plan: settleRebase(plan, allRuns, again.plan.rebasedFrom && again.plan.rebasedFrom.runs), kind: 'update', fromKm: round1(was), toKm: round1(was), weeks: [] };
+        }
         const comingKm = p => round1(sum(p.weeks.filter(w => w.start > today && isNum(w.plannedKm)).map(w => w.plannedKm)));
         const before = comingKm(plan);
         if (again) {
           const now = comingKm(again.plan);
-          return Object.assign(again, { kind: Math.abs(now - before) < 0.05 * Math.max(before, 1) ? 'update' : now < before ? 'revert' : 'lift', fromKm: round1(was) });
+          const kind = Math.abs(now - before) < 0.05 * Math.max(before, 1) ? 'update' : now < before ? 'revert' : 'lift';
+          // (re-review: a lift the runner undid - its dismissal - is not offered again on every sync: the plan stays)
+          const tr = isObject(input.training) ? input.training : {};
+          const said = dismissedKeys(tr).get('rebase:' + plan.id);
+          if (kind === 'lift' && isDateKey(said) && daysBetween(said, today) < R.dismissDays) return { plan: settleRebase(plan, allRuns), kind: 'update', fromKm: round1(was), toKm: round1(was), weeks: [] };
+          return Object.assign(again, { kind, fromKm: round1(was) });
         }
         return { plan: back, kind: 'revert', fromKm: round1(was), toKm: round1(back.inputs.weeklyKm || 0), weeks: [] };
       }
@@ -4958,7 +4975,8 @@
     if (!goal || goal.type === 'race' && isDateKey(goal.raceDate) && daysBetween(today, goal.raceDate) < 7 * R.minWeeksLeft) return null;
     const training = isObject(input.training) ? input.training : { intake: input.intake, safety: input.safety, fitness: [], dismissed: input.dismissed || [] };
     const said = dismissedKeys(training).get('rebase:' + plan.id);
-    if (isDateKey(said) && daysBetween(said, today) < R.dismissDays) return null;
+    // (a dismissal stops new lifts, not the re-check of the lift the runner has: merge review)
+    if (isDateKey(said) && daysBetween(said, today) < R.dismissDays && !(isObject(internal) && internal.afterRevert)) return null;
     const days = validDays(old.days).length ? validDays(old.days) : validDays((input.profile || {}).days);
     let g;
     try {
@@ -5040,15 +5058,23 @@
    * km and effort of the others current), so the same change does not take the lift back again; the plan as it was
    * when there is no lift. After an Undo of a revert, and when what is left shows the same level.
    */
-  function settleRebase(plan, runs) {
+  function settleRebase(plan, runs, add) {
     if (!isObject(plan) || !isObject(plan.rebasedFrom) || !Array.isArray(plan.rebasedFrom.runs)) return plan;
     const byId = new Map((Array.isArray(runs) ? runs : []).filter(validRun).filter(r => typeof r.id === 'string').map(r => [r.id, r]));
-    const list = plan.rebasedFrom.runs.filter(x => byId.has(x.id)).map(x => {
-      const r = byId.get(x.id);
-      return { id: x.id, km: round1(runKm(r)), effort: isNum(r.effort) ? r.effort : null };
+    const now = ids => ids.filter(id => byId.has(id)).map(id => {
+      const r = byId.get(id);
+      return { id, km: round1(runKm(r)), effort: isNum(r.effort) ? r.effort : null };
     });
+    const runIds = plan.rebasedFrom.runs.map(x => x.id);
+    // `add`: off-plan runs that carry the level now; they go to `watch` (re-review: as `runs` they would count as known
+    // on the next lift's yardstick and block a real lift)
+    const watchIds = [];
+    (Array.isArray(plan.rebasedFrom.watch) ? plan.rebasedFrom.watch : []).concat(Array.isArray(add) ? add : [])
+      .forEach(x => { if (isObject(x) && !runIds.includes(x.id) && !watchIds.includes(x.id)) watchIds.push(x.id); });
     const out = clonePlan(plan);
-    out.rebasedFrom = Object.assign({}, plan.rebasedFrom, { runs: list });
+    out.rebasedFrom = Object.assign({}, plan.rebasedFrom, { runs: now(runIds) });
+    const watch = now(watchIds.slice(-PARAMS.rebase.maxRuns));
+    if (watch.length) out.rebasedFrom.watch = watch; else delete out.rebasedFrom.watch;
     return out;
   }
   /** Dose increase: +10 % km in the coming build weeks (the weekly growth cap still applies), or one more running day. */

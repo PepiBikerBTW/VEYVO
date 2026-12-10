@@ -343,3 +343,90 @@ test('a plan made from a log before 0.9.2 (no weeklySource, a habit) is not lift
   for (let w = 3; w >= 1; w--) for (const off of [1, 5]) s.runs.push({ id: 'imp' + w + off, source: 'strava', date: addDays(TODAY, -7 * w + off), type: 'run', distance: 9, movingSeconds: 2900, averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
   assert.equal(P.rebaseFromRuns(s.training.plan, s.input(TODAY)), null);
 });
+
+test('merge review: the revert re-check (a tiny run stored rounded up, an off-plan run that carries the level, a dismissal, an unknown level)', () => {
+  // a 0.15 km run stored as 0.2 is not "shorter" each time: no endless re-check, nothing changes after following the plan
+  const a = setup();
+  a.runs.push(ownerRun(4), { id: 'tiny', source: 'strava', date: TODAY, type: 'run', distance: 0.15, movingSeconds: 60, completion: 'full', note: '' });
+  a.training.plan = P.rebaseFromRuns(a.training.plan, a.input(TODAY)).plan;
+  follow(a, addDays(TODAY, 1), 8);
+  assert.equal(P.rebaseFromRuns(a.training.plan, a.input(addDays(TODAY, 8))), null);
+
+  // the setup-day run deleted while an off-plan run carries the level: the lift stays and now rests on that run
+  const b = setup();
+  b.runs.push(ownerRun(4));
+  b.training.plan = P.rebaseFromRuns(b.training.plan, b.input(TODAY)).plan;
+  b.runs.push({ id: 'x1', source: 'manual', date: addDays(TODAY, 2), type: 'easy', distance: 9, movingSeconds: 9 * 290, effort: 4, completion: 'full', note: '' });
+  assert.equal(P.rebaseFromRuns(b.training.plan, b.input(addDays(TODAY, 2))), null);
+  b.runs.splice(0, 1);
+  const kept = P.rebaseFromRuns(b.training.plan, b.input(addDays(TODAY, 3)));
+  assert.equal(kept.kind, 'update');
+  assert.deepEqual(kept.plan.rebasedFrom.runs.map(x => x.id), []);
+  assert.deepEqual(kept.plan.rebasedFrom.watch.map(x => x.id), ['x1'], 'the run the lift rests on now is watched');
+  b.training.plan = kept.plan;
+  b.runs.splice(0, 1);
+  assert.equal(P.rebaseFromRuns(b.training.plan, b.input(addDays(TODAY, 4))).kind, 'revert', 'nothing behind the lift any more');
+
+  // a dismissal (Undo of a later lift) does not turn the deletion of a duplicate into a revert
+  const c = setup();
+  c.runs.push(ownerRun(4), Object.assign(ownerRun(null), { id: 'own-health', source: 'health' }));
+  c.training.plan = P.rebaseFromRuns(c.training.plan, c.input(TODAY)).plan;
+  c.training.dismissed = [{ key: 'rebase:' + c.training.plan.id, at: addDays(TODAY, 1) }];
+  c.runs.splice(1, 1);
+  const dup = P.rebaseFromRuns(c.training.plan, c.input(addDays(TODAY, 2)));
+  assert.ok(!dup || dup.kind === 'update', dup && dup.kind);
+
+  // a lifted plan whose level the store dropped: deleting the lifting run still goes back
+  const d = setup();
+  d.runs.push(ownerRun(4));
+  d.training.plan = P.rebaseFromRuns(d.training.plan, d.input(TODAY)).plan;
+  d.training.plan.inputs.weeklyKm = null;
+  d.runs.splice(0, 1);
+  assert.equal(P.rebaseFromRuns(d.training.plan, d.input(addDays(TODAY, 2))).kind, 'revert');
+});
+
+test('re-review: a duplicate deleted does not block a later real lift, and an undone re-lift stays undone', () => {
+  // the same later lift with and without a duplicate of the lifting run deleted in between
+  const end = dup => {
+    const s = setup();
+    s.runs.push(ownerRun(4));
+    if (dup) s.runs.push(Object.assign(ownerRun(null), { id: 'own-health', source: 'health' }));
+    s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+    s.runs.push({ id: 'x1', source: 'manual', date: addDays(TODAY, 1), type: 'easy', distance: 7, movingSeconds: 7 * 290, effort: 4, completion: 'full', note: '' });
+    const r1 = P.rebaseFromRuns(s.training.plan, s.input(addDays(TODAY, 1)));
+    if (r1) s.training.plan = r1.plan;
+    if (dup) {
+      s.runs.splice(s.runs.findIndex(r => r.id === 'own-health'), 1);
+      const r2 = P.rebaseFromRuns(s.training.plan, s.input(addDays(TODAY, 2)));
+      if (r2) s.training.plan = r2.plan;
+    }
+    s.runs.push({ id: 'x2', source: 'manual', date: addDays(TODAY, 4), type: 'easy', distance: 14, movingSeconds: 14 * 290, effort: 4, completion: 'full', note: '' });
+    const r3 = P.rebaseFromRuns(s.training.plan, s.input(addDays(TODAY, 4)));
+    return r3 && r3.kind === 'lift' ? r3.toKm : null;
+  };
+  assert.ok(end(false) > 17.6);
+  assert.equal(end(true), end(false));
+
+  // the coming weeks lowered after the lift (a realign), the lifting run deleted: a re-lift from what is left; after its
+  // Undo (the dismissal) the next sync keeps the plan instead of offering the same lift again
+  const s = setup();
+  s.runs.push(Object.assign(ownerRun(4), { distance: 12, movingSeconds: 12 * 290 }),
+    { id: 'b', source: 'manual', date: addDays(TODAY, -1), type: 'easy', distance: 7, movingSeconds: 7 * 290, effort: 4, completion: 'full', note: '' });
+  s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  s.training.plan.weeks.forEach(w => { if (w.start > addDays(TODAY, 3)) w.plannedKm = Math.round(w.plannedKm / 2); });
+  s.runs.splice(0, 1);
+  const d = addDays(TODAY, 3);
+  const first = P.rebaseFromRuns(s.training.plan, s.input(d));
+  assert.equal(first.kind, 'lift');
+  s.training.dismissed = [{ key: 'rebase:' + s.training.plan.id, at: d }];
+  const next = P.rebaseFromRuns(s.training.plan, s.input(d));
+  assert.ok(next && next.kind === 'update', next && next.kind);
+  assert.equal(P.rebaseFromRuns(next.plan, s.input(d)), null, 'settled');
+});
+
+test('re-review: remapTraining renames the watched runs of a kept lift too', () => {
+  const plan = { id: 'p', rebasedFrom: { runs: [{ id: 'a', km: 8, effort: 4 }], watch: [{ id: 'x1', km: 9, effort: 4 }] } };
+  const t = Store.remapTraining({ plan, fitness: [], predictions: [], dismissed: [] }, new Map([['x1', 'strava-9']]));
+  assert.deepEqual(t.plan.rebasedFrom.watch.map(x => x.id), ['strava-9']);
+  assert.deepEqual(t.plan.rebasedFrom.runs.map(x => x.id), ['a']);
+});
