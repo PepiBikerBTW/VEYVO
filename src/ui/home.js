@@ -122,6 +122,8 @@
         targetReps: 'Úseky {fast}–{slow} /km',
         targetPace: 'Tempo {fast}–{slow} /km',
         targetHr: 'Tep do {bpm} tep/min',
+        targetFinish: 'Závěr {km} km {fast}–{slow} /km',
+        targetSegments: 'Úseky {reps}× {km} km {fast}–{slow} /km',
         warnTitle: 'Zvaž odpočinek.',
         warn: 'Dnešní check-in: {reasons}.'
       },
@@ -304,6 +306,8 @@
         targetReps: 'Reps {fast}–{slow} /km',
         targetPace: 'Pace {fast}–{slow} /km',
         targetHr: 'Heart rate up to {bpm} bpm',
+        targetFinish: 'Last {km} km {fast}–{slow} /km',
+        targetSegments: 'Segments {reps}× {km} km {fast}–{slow} /km',
         warnTitle: 'Consider resting.',
         warn: 'Today’s check-in: {reasons}.'
       },
@@ -1078,8 +1082,10 @@
   /**
    * The target line of a plan session under its purpose: 'Úseky 3:59–4:04 /km' (a paced step inside a repeat),
    * 'Tempo 4:25–4:30 /km', and for easy and long runs the easy pace and the heart-rate cap
-   * ('Tempo 5:53–6:18 /km · Tep do 150 tep/min'). The same numbers as the planner's description and the watch steps;
-   * a test, a race and a run-walk session get none ('' then).
+   * ('Tempo 5:53–6:18 /km · Tep do 150 tep/min'). The fast part of a long run is never shown as the pace of the
+   * whole run: it follows, labelled ('Závěr 3 km 4:43–4:49 /km', 'Úseky 2× 3 km 5:23–5:26 /km'), or is left out
+   * when it cannot be named. The same numbers as the planner's description and the watch steps; a test, a race and
+   * a run-walk session get none ('' then).
    */
   function planTarget(s) {
     if (!s || s.kind !== 'plan' || !s.workout || !Array.isArray(s.workout.steps)) return '';
@@ -1087,23 +1093,36 @@
     const spec = P && P.SESSION_TYPES ? P.SESSION_TYPES[s.sessionType] : null;
     const family = spec ? spec.family : null;
     if (!family || family === 'test' || family === 'race' || s.sessionType === 'runWalk') return '';
-    let pace = null, inRepeat = false, hr = null;
+    let pace = null, hr = null;
     const visit = (st, rep) => {
       if (!st || st.intensity !== 'active' || !st.target) return;
-      if (!pace && st.target.type === 'pace' && st.target.fastSecPerKm > 0 && st.target.slowSecPerKm > 0) { pace = { fast: st.target.fastSecPerKm, slow: st.target.slowSecPerKm }; inRepeat = rep; }
+      if (!pace && st.target.type === 'pace' && st.target.fastSecPerKm > 0 && st.target.slowSecPerKm > 0) {
+        const m = st.duration && st.duration.type === 'distance' && st.duration.meters > 0 ? st.duration.meters : null;
+        pace = { fast: st.target.fastSecPerKm, slow: st.target.slowSecPerKm, inRepeat: !!rep, reps: rep ? rep.count : null, km: m ? m / 1000 : null };
+      }
       if (hr === null && st.target.type === 'hr' && st.target.highBpm > 0) hr = Math.round(st.target.highBpm);
     };
     s.workout.steps.forEach(item => {
-      if (item && item.kind === 'repeat' && Array.isArray(item.steps)) item.steps.forEach(x => visit(x, true));
-      else visit(item, false);
+      if (item && item.kind === 'repeat' && Array.isArray(item.steps)) item.steps.forEach(x => visit(x, item));
+      else visit(item, null);
     });
+    const range = x => ({ fast: fmt.pace(x.fast), slow: fmt.pace(x.slow) });
     const easyLike = family === 'easy' || family === 'long';
+    if (!easyLike) {
+      return pace ? typo(t(pace.inRepeat ? 'next.targetReps' : 'next.targetPace', range(pace))) : '';
+    }
+    // easy and long runs: the planner's easy zone (as in the description) and the heart-rate cap of the watch steps
     const zones = s.session && s.session.ctx && s.session.ctx.zones;
-    // easy and long runs carry a heart-rate cap on the watch; their pace range is the planner's easy zone (as in the description)
-    if (!pace && easyLike && zones && zones.easy && zones.easy.fast > 0 && zones.easy.slow > 0) pace = { fast: zones.easy.fast, slow: zones.easy.slow };
+    const easy = zones && zones.easy && zones.easy.fast > 0 && zones.easy.slow > 0 ? zones.easy : null;
     const bits = [];
-    if (pace) bits.push(t(inRepeat ? 'next.targetReps' : 'next.targetPace', { fast: fmt.pace(pace.fast), slow: fmt.pace(pace.slow) }));
-    if (hr !== null && easyLike) bits.push(t('next.targetHr', { bpm: hr }));
+    if (easy) bits.push(t('next.targetPace', range(easy)));
+    if (hr !== null) bits.push(t('next.targetHr', { bpm: hr }));
+    // a paced step in an easy or long run is its fast part (a fast finish, marathon-pace segments)
+    if (pace && pace.km) {
+      const km = fmt.km(pace.km, { trim: true });
+      if (pace.inRepeat && pace.reps > 0) bits.push(t('next.targetSegments', Object.assign({ reps: pace.reps, km }, range(pace))));
+      else if (!pace.inRepeat) bits.push(t('next.targetFinish', Object.assign({ km }, range(pace))));
+    }
     return bits.length ? typo(bits.join(' · ')) : '';
   }
 

@@ -388,6 +388,36 @@ test('next card: the plan session shows its target (rep pace, easy pace and hear
   I18n.setLocale('cs');
 });
 
+test('next card: a long run with a fast part shows the easy pace and the cap, the fast part only labelled', () => {
+  if (!globalThis.VeyvoPlanner) {
+    globalThis.VeyvoFitness = globalThis.VeyvoFitness || require('../src/core/fitness.js');
+    globalThis.VeyvoPlanner = require('../src/core/planner.js');
+  }
+  const P = globalThis.VeyvoPlanner, Fit = globalThis.VeyvoFitness;
+  const z = Fit.zones(Fit.dgScore(1245, 5000), { weeklyKm: 40 });
+  const card = (type, params, locale) => {
+    const s = P.buildSession(type, params, P.makeCtx(z, { easyMax: 150, recoveryMax: 140 }, 370, locale), { date: '2026-12-29' });
+    return { kind: 'plan', sessionType: type, workout: s.workout, session: s };
+  };
+  const pace = sec => Math.floor(sec / 60) + ':' + String(Math.round(sec % 60)).padStart(2, '0');
+  const easy = pace(z.easy.fast) + '–' + pace(z.easy.slow);
+  const half = card('longFastFinish', { km: 16, finishKm: 3 }, 'cs').workout.steps[1].target;
+  const hm = pace(half.fastSecPerKm) + '–' + pace(half.slowSecPerKm);
+  const mpT = card('longMp', { km: 18, reps: 2, segKm: 3 }, 'cs').workout.steps[1].steps[0].target;
+  const mp = pace(mpT.fastSecPerKm) + '–' + pace(mpT.slowSecPerKm);
+  const sp = x => x.replace(/[\u00a0\u202f]/g, ' ');
+  I18n.setLocale('cs');
+  const ff = sp(Home.planTarget(card('longFastFinish', { km: 16, finishKm: 3 }, 'cs')));
+  assert.equal(ff, 'Tempo ' + easy + ' /km · Tep do 150 tep/min · Závěr 3 km ' + hm + ' /km');
+  assert.ok(!ff.startsWith('Tempo ' + hm), 'the half-marathon pace is not the target of the whole run');
+  assert.equal(sp(Home.planTarget(card('longMp', { km: 18, reps: 2, segKm: 3 }, 'cs'))), 'Tempo ' + easy + ' /km · Tep do 150 tep/min · Úseky 2× 3 km ' + mp + ' /km');
+  assert.equal(sp(Home.planTarget(card('long', { km: 14 }, 'cs'))), 'Tempo ' + easy + ' /km · Tep do 150 tep/min');
+  I18n.setLocale('en');
+  assert.equal(sp(Home.planTarget(card('longFastFinish', { km: 16, finishKm: 3 }, 'en'))), 'Pace ' + easy + ' /km · Heart rate up to 150 bpm · Last 3 km ' + hm + ' /km');
+  assert.equal(sp(Home.planTarget(card('longMp', { km: 18, reps: 2, segKm: 3 }, 'en'))), 'Pace ' + easy + ' /km · Heart rate up to 150 bpm · Segments 2× 3 km ' + mp + ' /km');
+  I18n.setLocale('cs');
+});
+
 test('week strip: days before the first logged run or the plan are not "Bez záznamu"', () => {
   const d = { runs: [{ date: '2026-11-29' }], today: '2026-12-02' };
   assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-29' } } }), '2026-11-29');
