@@ -2162,7 +2162,9 @@
     lists.fitness = lists.fitness.slice().sort(byDay('at'));
     lists.history = lists.history.slice().sort(byDay('startDate'));
     lists.predictions = lists.predictions.slice().sort(byDay('raceDate'));
-    const plan = pick('plan'), planFrom = side.plan === 'theirs' ? tt : ot, other = side.plan === 'theirs' ? ot : tt;
+    // (the plan from the remapped side: a lift's run ids follow their twins, 0.9.2)
+    const planFrom = side.plan === 'theirs' ? tt : ot, other = side.plan === 'theirs' ? ot : tt;
+    const plan = planFrom.plan !== undefined ? planFrom.plan : pick('plan');
     if (opts.atomic) {
       for (const k of ['fitness', 'overrides', 'dismissed', 'predictions']) lists[k] = planFrom[k];
     } else if (plan && other.plan && other.plan.id !== plan.id) {

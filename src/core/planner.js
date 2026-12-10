@@ -4757,10 +4757,13 @@
         for (const k of Object.keys(from.inputs || {})) if (from.inputs[k] === null) delete back.inputs[k];
         delete back.rebasedFrom; delete back.rebasedAt;
         // lifted again from what is left, measured against the restored plan only (its current week is not restored)
-        const again = rebaseFromRuns(back, input, { afterRevert: true });
+        const again = rebaseFromRuns(back, input, { afterRevert: true, base: from.base });
         // the kind follows the coming weeks: the same km again (e.g. a hand-typed run merged into its Strava twin) is an
         // 'update', stored without a word; fewer km a 'revert', more a 'lift'
         const was = plan.inputs.weeklyKm || 0;
+        // the same level from what is left (a duplicate deleted, a twin merged): the lifted plan stays as it is, and the
+        // lift now comes from the runs that are there
+        if (again && Math.abs(again.toKm - was) < 0.5) return { plan: settleRebase(plan, allRuns), kind: 'update', fromKm: round1(was), toKm: round1(was), weeks: [] };
         const comingKm = p => round1(sum(p.weeks.filter(w => w.start > today && isNum(w.plannedKm)).map(w => w.plannedKm)));
         const before = comingKm(plan);
         if (again) {
@@ -4788,7 +4791,9 @@
     } catch (e) { return null; }
     // how the plan got its km when it was made: a plan made from a log is never lifted (no volume ratchet); one made from
     // declared km or a few runs is lifted by runs logged after it, and by a 4-week log imported later (Strava, Health)
-    const madeFrom = isObject(plan.rebasedFrom) && isObject(plan.rebasedFrom.inputs) && plan.rebasedFrom.inputs.weeklySource ? plan.rebasedFrom.inputs.weeklySource : old.weeklySource;
+    const first = isObject(plan.rebasedFrom) && isObject(plan.rebasedFrom.inputs) ? plan.rebasedFrom.inputs : old;
+    // (a plan made from a log before 0.9.2 has no weeklySource, but its `habit` comes only from a log)
+    const madeFrom = first.weeklySource || (isObject(old.habit) || old.habit ? 'log' : null);
     if (!g || !g.ok || !g.plan || madeFrom === 'log') return null;
     const newSource = g.plan.inputs.weeklySource;   // 'runs' (the last runs) or 'log' (4 weeks of log, imported later)
     if (newSource !== 'runs' && newSource !== 'log') return null;
@@ -4820,7 +4825,9 @@
     const coming = plan.weeks.filter(w => w.start > today && isNum(w.plannedKm));
     const ref = coming.find(w => w.kind === 'build') || coming[0];
     if (!ref) return null;
-    const ratio = Math.min(R.maxRatio, toKm / Math.max(ref.plannedKm, isNum(old.weeklyKm) ? old.weeklyKm : 0, 1));
+    // (after a revert the restored weeks scale from what the first lift scaled them from, so no week of growth is lost)
+    const base = internal && isNum(internal.base) ? internal.base : Math.max(ref.plannedKm, isNum(old.weeklyKm) ? old.weeklyKm : 0, 1);
+    const ratio = Math.min(R.maxRatio, toKm / base);
     if (!(ratio > 1.05)) return null;
     const out = clonePlan(plan);
     const changed = [];
@@ -4846,9 +4853,25 @@
     out.rebasedFrom = prevFrom
       ? Object.assign({}, prevFrom, { runs: prevFrom.runs.filter(x => !fromRunsList.some(y => y.id === x.id)).concat(fromRunsList).slice(-R.maxRuns),
         weeks: prevFrom.weeks.filter(w => w.start > today) })
-      : { inputs: pick(old, ['weeklyKm', 'weeklySource', 'longestKm', 'longestSource']), weeks: before, runs: fromRunsList.slice(-R.maxRuns) };
+      : { inputs: pick(old, ['weeklyKm', 'weeklySource', 'longestKm', 'longestSource']), weeks: before, runs: fromRunsList.slice(-R.maxRuns), base: round1(base) };
     out.rebasedAt = today;
     return { plan: out, kind: 'lift', fromKm: round1(isNum(old.weeklyKm) ? old.weeklyKm : 0), toKm: round1(toKm), weeks: changed };
+  }
+  /**
+   * 0.9.2: settleRebase(plan, runs) -> the plan whose lift now comes from the runs as they are (gone ones dropped, the
+   * km and effort of the others current), so the same change does not take the lift back again; the plan as it was
+   * when there is no lift. After an Undo of a revert, and when what is left shows the same level.
+   */
+  function settleRebase(plan, runs) {
+    if (!isObject(plan) || !isObject(plan.rebasedFrom) || !Array.isArray(plan.rebasedFrom.runs)) return plan;
+    const byId = new Map((Array.isArray(runs) ? runs : []).filter(validRun).filter(r => typeof r.id === 'string').map(r => [r.id, r]));
+    const list = plan.rebasedFrom.runs.filter(x => byId.has(x.id)).map(x => {
+      const r = byId.get(x.id);
+      return { id: x.id, km: round1(runKm(r)), effort: isNum(r.effort) ? r.effort : null };
+    });
+    const out = clonePlan(plan);
+    out.rebasedFrom = Object.assign({}, plan.rebasedFrom, { runs: list });
+    return out;
   }
   /** Dose increase: +10 % km in the coming build weeks (the weekly growth cap still applies), or one more running day. */
   function dosePlan(plan, today, option) {
@@ -5366,7 +5389,7 @@
     buildSession, makeCtx, screeningStatus, allOutAllowed, matchRaceResult, capsFor,
     // 0.6 review changes (contract §14)
     doctorState, raceEfforts, habitLong, recentAttempt,
-    screeningYes, intensityLevel, readinessChoices, moveTargets, applyProposal, rebaseFromRuns, testDayOptions, testAdvice, findTestRun, walkWeeks
+    screeningYes, intensityLevel, readinessChoices, moveTargets, applyProposal, rebaseFromRuns, settleRebase, testDayOptions, testAdvice, findTestRun, walkWeeks
   };
   Object.freeze(api);
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.VeyvoPlanner = api;

@@ -276,3 +276,67 @@ test('a Strava twin of the lifting run renames it: the store keeps the lift poin
   const rb = P.rebaseFromRuns(imp.state.training.plan, Object.assign(s.input(day), { runs, assessment: Fit.assess({ runs, profile: s.profile, training: s.training, today: day }) }));
   assert.equal(rb, null, 'nothing changes: ' + (rb && rb.kind));
 });
+
+// 0.9.2 review of the review: the same level again keeps the lifted weeks; an undone revert sticks; merges; old log plans
+test('a duplicate of the lifting run deleted: the same level, the lifted weeks stay (also after a week boundary)', () => {
+  for (const delDay of [0, 2, 8]) {
+    const s = setup();
+    s.runs.push(ownerRun(4), Object.assign(ownerRun(null), { id: 'own-health', source: 'health' }));
+    s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+    const d = addDays(TODAY, delDay);
+    if (delDay) follow(s, addDays(TODAY, 1), delDay);
+    const weeks = JSON.stringify(s.training.plan.weeks);
+    s.runs.splice(1, 1);
+    const rb = P.rebaseFromRuns(s.training.plan, s.input(d));
+    assert.ok(!rb || rb.kind === 'update', 'day +' + delDay + ': ' + (rb && rb.kind));
+    if (rb) {
+      assert.equal(JSON.stringify(rb.plan.weeks), weeks, 'day +' + delDay + ': the weeks stay');
+      assert.deepEqual(rb.plan.rebasedFrom.runs.map(x => x.id), ['own']);
+      assert.equal(P.rebaseFromRuns(rb.plan, s.input(d)), null, 'settled');
+    }
+  }
+});
+
+test('an undone revert sticks: settleRebase records the runs as they are, the next sync changes nothing', () => {
+  const s = setup();
+  s.runs.push(Object.assign(ownerRun(null), { id: 'strava-1', source: 'strava' }));
+  const lifted = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  s.training.plan = lifted;
+  const d = addDays(TODAY, 2);
+  s.runs[0] = Object.assign({}, s.runs[0], { distance: 6.5, movingSeconds: 6.5 * 270 });      // the Strava activity cropped
+  assert.equal(P.rebaseFromRuns(s.training.plan, s.input(d)).kind, 'revert');
+  s.training.plan = P.settleRebase(lifted, s.runs);                                           // the toast's Undo
+  assert.deepEqual(s.training.plan.weeks, lifted.weeks);
+  assert.deepEqual(s.training.plan.rebasedFrom.runs, [{ id: 'strava-1', km: 6.5, effort: null }]);
+  assert.equal(P.rebaseFromRuns(s.training.plan, s.input(addDays(d, 1))), null);
+  assert.equal(P.settleRebase(null, []), null);
+});
+
+test('an account merge with the Strava twin of the lifting run: the lift follows the twin, both ways', () => {
+  const clone = x => JSON.parse(JSON.stringify(x));
+  const s = setup();
+  const base = Store.migrate({ schemaVersion: 3, profile: Object.assign({}, Store.DEFAULT_STATE().profile, s.profile, { onboarded: true }), runHistory: [], training: clone(s.training) });
+  s.runs.push(Object.assign(ownerRun(4), { id: 'm-own' }));
+  const ours = clone(base); ours.runHistory = clone(s.runs); ours.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  const theirs = clone(base); theirs.runHistory = [{ id: 'strava-999', source: 'strava', stravaActivityId: '999', date: TODAY, startTime: null, type: 'run', distance: 8.03, movingSeconds: 35 * 60 + 20, averageHeartrate: 146, effort: null, note: '', name: '' }];
+  const parsed = st => Store.parseBackup(Store.exportBackup(Store.migrate(st), null, {}));
+  for (const [o, t] of [[ours, theirs], [theirs, ours]]) {
+    const st = Store.mergeThreeWay({ state: Store.migrate(o), nutrition: null }, parsed(t), Store.mergeDigest(base, null), { today: TODAY }).state;
+    const ids = st.runHistory.map(x => x.id);
+    assert.deepEqual(st.training.plan.rebasedFrom.runs.map(x => x.id), ids, 'rebasedFrom ' + JSON.stringify(st.training.plan.rebasedFrom.runs) + ' runs ' + ids);
+    const d = addDays(TODAY, 2);
+    const input = Object.assign(s.input(d), { runs: st.runHistory, training: st.training, assessment: Fit.assess({ runs: st.runHistory, profile: s.profile, training: st.training, today: d }) });
+    assert.equal(P.rebaseFromRuns(st.training.plan, input), null);
+  }
+});
+
+test('a plan made from a log before 0.9.2 (no weeklySource, a habit) is not lifted by a later import either', () => {
+  const runs = [];
+  for (let w = 6; w >= 1; w--) for (const off of [0, 3]) runs.push({ id: 'h' + w + off, source: 'health', date: addDays(TODAY, -7 * w + off), type: 'run', distance: 5, movingSeconds: 1650, averageHeartrate: 140, effort: 4, completion: 'full', note: '' });
+  const s = setup({ runs, weeklyKm: 10 });
+  assert.equal(s.training.plan.inputs.weeklySource, 'log');
+  assert.ok(s.training.plan.inputs.habit, 'a log plan has a habit');
+  delete s.training.plan.inputs.weeklySource;                  // as stored by 0.9.1
+  for (let w = 3; w >= 1; w--) for (const off of [1, 5]) s.runs.push({ id: 'imp' + w + off, source: 'strava', date: addDays(TODAY, -7 * w + off), type: 'run', distance: 9, movingSeconds: 2900, averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
+  assert.equal(P.rebaseFromRuns(s.training.plan, s.input(TODAY)), null);
+});

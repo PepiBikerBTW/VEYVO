@@ -715,17 +715,25 @@
     return { ok: true, state, prev, result, undo: undoToken,
       rebased: rebased ? { kind: rebased.kind, fromKm: rebased.fromKm, toKm: rebased.toKm, message: msg, action } : null };
   }
-  /** The Undo of a lift or a revert alone; an undone lift is not offered again for PARAMS.rebase.dismissDays. */
+  /**
+   * The Undo of a lift or a revert alone. An undone lift is not offered again for PARAMS.rebase.dismissDays; an undone
+   * revert settles the lift on the runs as they are now, so the next sync does not take it back again.
+   */
   function rebaseUndoAction(rebased) {
     const planId = rebased.planId;
     return { label: t('ui.toast.undo'), run: () => update(s => {
       const r = Store.applyUndo(s, rebased.undo);
-      if (!r || !r.ok || rebased.kind !== 'lift') return r;
-      return typeof Store.declineProposal === 'function' ? Store.declineProposal(r.state, 'rebase:' + planId, { today: todayKey }) : r;
+      if (!r || !r.ok) return r;
+      if (rebased.kind === 'lift') return typeof Store.declineProposal === 'function' ? Store.declineProposal(r.state, 'rebase:' + planId, { today: todayKey }) : r;
+      const P = root.VeyvoPlanner, plan = trainingOf(r.state).plan;
+      if (!P || typeof P.settleRebase !== 'function' || !plan) return r;
+      const settled = Store.updatePlan(r.state, P.settleRebase(plan, Runs.countedRuns(r.state.runHistory)), { today: todayKey });
+      return settled && settled.ok ? { ok: true, state: settled.state } : r;
     }, { reason: 'undo', toast: t('ui.toast.undone') }) };
   }
 
-  const REBASE_REASONS = new Set(['run-add', 'run-edit', 'run-delete', 'run-effort', 'run-feedback', 'run-merge', 'run-separate', 'strava-sync', 'health-import', 'account-merge', 'backup-merge']);
+  const REBASE_REASONS = new Set(['run-add', 'run-edit', 'run-delete', 'run-effort', 'run-feedback', 'run-merge', 'run-separate', 'strava-sync', 'strava-restore',
+    'health-import', 'health-restore', 'account-merge', 'backup-merge']);
   /** The state with the plan lifted by the runs logged since it was made, or null (nothing to lift, or no planner). */
   function rebaseFromRuns(s) {
     const P = root.VeyvoPlanner;
