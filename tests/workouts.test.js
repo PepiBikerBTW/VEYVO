@@ -23,7 +23,7 @@ test('validate: a well-formed workout passes and reports its FIT step count', ()
   const w = workout([
     step('warmup', time(900)),
     repeat(6, [step('active', distance(400), pace(230, 237)), step('recovery', distance(200))]),
-    step('cooldown', time(600), hr(120, 145), 'Vyklus')
+    step('cooldown', time(600), hr(120, 145), 'Výklus')
   ], { date: '2026-12-01', description: 'Popis' });
   const result = W.validate(w);
   assert.equal(result.ok, true, JSON.stringify(result.errors));
@@ -424,9 +424,9 @@ test('fromNextRun: works on real VeyvoTraining output for Tuesday + Sunday', () 
 
 test('toText: spec examples in Czech and English', () => {
   const w = W.library(ownerPaces())[1].workout;
-  assert.equal(W.toText(w, 'cs'), 'Rozklus 15 min\n6× (400 m v tempu 3:50–3:57 /km, 200 m klus)\nVyklus 10 min');
+  assert.equal(W.toText(w, 'cs'), 'Rozklus 15 min\n6× (400 m v tempu 3:50–3:57 /km, 200 m klus)\nVýklus 10 min');
   assert.equal(W.toText(w, 'en'), 'Warm-up 15 min\n6× (400 m at 3:50–3:57 /km, 200 m jog)\nCool-down 10 min');
-  assert.deepEqual(W.toLines(w, 'cs'), ['Rozklus 15 min', '6× (400 m v tempu 3:50–3:57 /km, 200 m klus)', 'Vyklus 10 min']);
+  assert.deepEqual(W.toLines(w, 'cs'), ['Rozklus 15 min', '6× (400 m v tempu 3:50–3:57 /km, 200 m klus)', 'Výklus 10 min']);
   assert.equal(W.toText(w), W.toText(w, 'cs'), 'Czech by default');
   assert.equal(W.toText(w, 'cs-CZ'), W.toText(w, 'cs'));
   assert.equal(W.toText(w, { locale: 'en' }), W.toText(w, 'en'));
@@ -436,11 +436,11 @@ test('toText: every library session reads naturally', () => {
   const cs = W.library(ownerPaces()).map((t) => W.toText(t.workout, 'cs'));
   assert.deepEqual(cs, [
     'Běh 5 km v tempu 5:10–6:15 /km',
-    'Rozklus 15 min\n6× (400 m v tempu 3:50–3:57 /km, 200 m klus)\nVyklus 10 min',
-    'Rozklus 15 min\n5× (1 km v tempu 4:00–4:05 /km, 2 min klus)\nVyklus 10 min',
-    'Rozklus 15 min\n3× (2 km v tempu 4:28–4:35 /km, 2 min klus)\nVyklus 10 min',
+    'Rozklus 15 min\n6× (400 m v tempu 3:50–3:57 /km, 200 m klus)\nVýklus 10 min',
+    'Rozklus 15 min\n5× (1 km v tempu 4:00–4:05 /km, 2 min klus)\nVýklus 10 min',
+    'Rozklus 15 min\n3× (2 km v tempu 4:28–4:35 /km, 2 min klus)\nVýklus 10 min',
     'Běh 10 km v tempu 5:10–6:15 /km',
-    'Rozklus 15 min\nNaplno 5 km\nVyklus 10 min'
+    'Rozklus 15 min\nNaplno 5 km\nVýklus 10 min'
   ]);
   const en = W.library(ownerPaces(), { locale: 'en' }).map((t) => W.toText(t.workout, 'en'));
   assert.equal(en[0], 'Run 5 km at 5:10–6:15 /km');
@@ -456,7 +456,7 @@ test('toText: distances, times, HR, rest, open steps and labels', () => {
     step('recovery', time(45), open(), 'chůze'),
     repeat(4, [step('active', distance(1609), pace(240, 250), 'kopec')]),
     repeat(2, [step('active', open(), pace(240, 250)), step('rest', time(3600))]),
-    step('cooldown', time(3630), open(), 'Vyklus s rovinkami')
+    step('cooldown', time(3630), open(), 'Výklus s rovinkami')
   ]);
   assert.deepEqual(W.toLines(w, 'cs'), [
     'Rozklus do stisku tlačítka Lap',
@@ -466,7 +466,7 @@ test('toText: distances, times, HR, rest, open steps and labels', () => {
     '45 s chůze',
     '4× 1,61 km v tempu 4:00–4:10 /km – kopec',
     '2× (běh do stisku tlačítka Lap v tempu 4:00–4:10 /km, 1 h pauza)',
-    'Vyklus s rovinkami 1 h 30 s'
+    'Výklus s rovinkami 1 h 30 s'
   ]);
   assert.deepEqual(W.toLines(w, 'en'), [
     'Warm-up until you press Lap',
@@ -476,7 +476,7 @@ test('toText: distances, times, HR, rest, open steps and labels', () => {
     '45 s chůze',
     '4× 1.61 km at 4:00–4:10 /km – kopec',
     '2× (run until you press Lap at 4:00–4:10 /km, 1 h rest)',
-    'Vyklus s rovinkami 1 h 30 s'
+    'Výklus s rovinkami 1 h 30 s'
   ]);
   assert.throws(() => W.toText(workout([])), { code: 'workout_invalid' });
 });

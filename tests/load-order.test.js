@@ -130,7 +130,7 @@ test('the loaded page can use every module together (cs + en, data, exports, pla
   assert.equal(result.best, '21:02');
   assert.equal(result.goal, 62);
   assert.equal(result.next, '2026-11-29');
-  assert.equal(result.text, 'Rozklus 15 min\n6× (400 m v tempu 3:50–3:57 /km, 200 m klus)\nVyklus 10 min');
+  assert.equal(result.text, 'Rozklus 15 min\n6× (400 m v tempu 3:50–3:57 /km, 200 m klus)\nVýklus 10 min');
   assert.deepEqual(result.fit, ['VEYVO_Useky_6x_400_m.fit', result.fit[1], true, 0]);
   assert.ok(result.fit[1] > 100);
   assert.equal(result.appleAvailable, true);

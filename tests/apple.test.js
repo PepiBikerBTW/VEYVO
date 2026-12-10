@@ -156,10 +156,10 @@ test('layout: warm-up and cool-down only at the ends, everything else becomes bl
   // A second warm-up step (strides) is not at the start: single-iteration recovery block, named.
   assert.deepEqual(shape([wu, strides, run, cd]), { warmup: true, cooldown: true, blocks: ['1:recovery(Rovinky)', '1:work'] });
   // Cool-down first / warm-up last are misplaced: blocks named with VEYVO's step names.
-  assert.deepEqual(shape([cd, run, wu]), { warmup: false, cooldown: false, blocks: ['1:recovery(Vyklus)', '1:work', '1:recovery(Rozklus)'] });
+  assert.deepEqual(shape([cd, run, wu]), { warmup: false, cooldown: false, blocks: ['1:recovery(Výklus)', '1:work', '1:recovery(Rozklus)'] });
   // Nothing between the ends: no empty custom workout, the steps become blocks.
   assert.deepEqual(shape([wu]), { warmup: false, cooldown: false, blocks: ['1:recovery(Rozklus)'] });
-  assert.deepEqual(shape([wu, cd]), { warmup: false, cooldown: false, blocks: ['1:recovery(Rozklus)', '1:recovery(Vyklus)'] });
+  assert.deepEqual(shape([wu, cd]), { warmup: false, cooldown: false, blocks: ['1:recovery(Rozklus)', '1:recovery(Výklus)'] });
   // Plain middle steps are one block each (same sections as toLines()).
   assert.deepEqual(shape([wu, run, step('recovery', time(120)), run, cd]), { warmup: true, cooldown: true, blocks: ['1:work', '1:recovery', '1:work'] });
   // rest -> recovery named 'Pauza'; a warm-up inside a repeat -> recovery named.
