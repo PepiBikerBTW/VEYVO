@@ -275,3 +275,19 @@ test('4-5 running days: no build week falls more than 10 % below the build week 
     }
   }
 });
+
+test('no score: a fast run of the setup day does not size the plan, and a hard run is no easy pace', () => {
+  // review nit: counting a run of today, a fast 8 km logged as a "run" (4:23 /km) lifted a declared 55 km 5 km plan's
+  // weeks far over the same plan with that run at 6:00 /km; capacity counts no faster than effortPace.capacity
+  const run = (id, date, km, sec, effort, type) => ({ id, source: 'manual', date, type: type || 'run', distance: km, movingSeconds: sec, averageHeartrate: 150, effort, completion: 'full', note: '' });
+  const plan = runs => setup({ weeklyKm: 55, days: [1, 3, 5, 6], runs }).g.plan.weeks.map(w => w.plannedKm);
+  const fast = plan([run('own', TODAY, 8, 2100, 4)]);
+  const steady = plan([run('own', TODAY, 8, 2880, 4)]);
+  assert.deepEqual(fast, steady, 'fast ' + fast.join(' ') + ' | 6:00 ' + steady.join(' '));
+  // two hard 5 km runs (effort 9) beside an easy 8 km at 7:00: the easy pace is the easy run's, as if they were tempo runs
+  const easy = run('e', addDays(TODAY, -1), 8, 3360, 3, 'easy');
+  const hard = type => [easy, run('h1', addDays(TODAY, -3), 5, 1200, 9, type), run('h2', addDays(TODAY, -5), 5, 1200, 9, type)];
+  const firstWeek = type => { const s = setup({ weeklyKm: 25, days: [1, 3, 5, 6], runs: hard(type) }); return s.mat(TODAY).weeks[0].days.filter(d => d.session).map(d => d.session.type + ' ' + d.session.plannedKm); };
+  assert.deepEqual(plan(hard('run')), plan(hard('tempo')));
+  assert.deepEqual(firstWeek('run'), firstWeek('tempo'));
+});

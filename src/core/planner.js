@@ -1187,11 +1187,15 @@
     if (isObject(zones) && isObject(zones.easy) && isNum(zones.easy.fast) && isNum(zones.easy.slow)) return (zones.easy.fast + zones.easy.slow) / 2;
     return fallback;
   }
-  /** Median pace of the easy runs of the last 60 days (a run of today included, as in rebaseFromRuns), or null. */
+  /**
+   * Median pace of the easy runs of the last 60 days (a run of today included, as in rebaseFromRuns), or null. A run
+   * logged as hard (isHardRun: effort 8+ or all out) is no easy run (review: the fast reference run of the setup day).
+   */
   function runsPace(runs, today) {
     const from = addDays(today, -60);
     const paces = (Array.isArray(runs) ? runs : []).filter(r => validRun(r) && runDate(r) <= today && runDate(r) >= from
-      && ['easy', 'run', 'long'].includes(r.type)).map(r => Number(r.movingSeconds) / runKm(r)).sort((a, b) => a - b);
+      && ['easy', 'run', 'long'].includes(r.type) && !isHardRun(r))
+      .map(r => Number(r.movingSeconds) / runKm(r)).sort((a, b) => a - b);
     return paces.length ? clamp(paces[Math.floor(paces.length / 2)], 300, 720) : null;
   }
   function fallbackPace(runs, today, beginner) {
@@ -2069,8 +2073,10 @@
     // coaching review: what the running days can hold (the skeleton's peak and long-run cap) is not counted at the 7:00
     // fallback pace when nothing shows the runner's pace (no score, no run): that froze a 28+ km plan on three days at its
     // first week. It counts effortPace.capacity there; the weeks are still sized and capped with the real paces.
+    // Without a score the pace of logged runs counts no faster than effortPace.capacity there either (review: a fast 8 km
+    // logged as a "run" on the setup day lifted a declared 55 km plan's peak from 40.5 to 50 km).
     const guessed = !zones && level !== 'beginner' && runsPace(paceRuns, today) === null;
-    const capPace = guessed ? Math.min(easyPace, PARAMS.effortPace.capacity) : easyPace;
+    const capPace = zones ? easyPace : guessed ? Math.min(easyPace, PARAMS.effortPace.capacity) : Math.max(easyPace, PARAMS.effortPace.capacity);
     const longPace = zones ? zones.easy.slow : capPace * 1.04;
     const marathonSlow = isMarathonSlow(assessment, easyPace);
     const ctx = makeCtx(zones, null, easyPace, 'cs', { level });
