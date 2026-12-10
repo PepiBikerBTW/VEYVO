@@ -518,6 +518,18 @@
     }
     return null;
   }
+  /**
+   * The goal the hero card shows. A fitness goal is measured by the plan's 5 km time trial: a distance left in the
+   * profile from an earlier race goal (10 km, half marathon) must not show up as 'test na 10 km' or as a 10 km best.
+   */
+  function cardGoal(d, gi) {
+    const g = d.goal || {};
+    if (!gi || gi.type !== 'fitness') return g;
+    const P = root.VeyvoPlanner;
+    const m = P && P.PARAMS && P.PARAMS.test && Number(P.PARAMS.test.timeTrialMeters);
+    const testKm = m > 0 ? m / 1000 : 5;
+    return Number(g.distanceKm) === testKm ? g : Runs.goalProgress({ goalDistanceKm: testKm, targetSeconds: null }, d.runs || []);
+  }
   /** Fitness goal: 'Blok 2, další test 12. 1.' (rolling 4-week blocks; the next time trial from the plan that is not done yet). */
   function fitnessLine(d) {
     const p = activePlan(d);
@@ -736,7 +748,7 @@
 
   UI.home = {
     MESSAGES, focusSession, headline, noteTag, noteTags, figure, weekPlannedKm, runTypeForTemplate, recoveryReasons, whenPhrase, paceBasis,
-    activePlan, planSessionOn, planWeekOf, planSession, sessionName, pendingProposals, proposalKind, countdown, goalInfo, fitnessLine, nextPlanTest, planTarget, trackingSince, logPrefill
+    activePlan, planSessionOn, planWeekOf, planSession, sessionName, pendingProposals, proposalKind, countdown, goalInfo, cardGoal, fitnessLine, nextPlanTest, planTarget, trackingSince, logPrefill
   };
 
   // ================================================================ rendering
@@ -791,12 +803,12 @@
   // ---------------------------------------------------------------- 2. goal hero
   function renderGoal(ctx, after, index) {
     const { h, icons, charts, motion, derived: d } = ctx;
-    const g = d.goal;
+    // 0.6: race countdown or the fitness block line, and the prediction band (VeyvoFitness)
+    const gi = goalInfo(d, ctx.state);
+    const g = cardGoal(d, gi);
     const dist = fmt.km(g.distanceKm || d.profile.goalDistanceKm || 5, { trim: true });
     const hasTarget = Number.isFinite(g.target);
     const hasBest = Number.isFinite(g.best);
-    // 0.6: race countdown or the fitness block line, and the prediction band (VeyvoFitness)
-    const gi = goalInfo(d, ctx.state);
     // a fitness goal reads 'Kondice · test na 5 km' (it has no target time by design), a race goal '5 km pod 20:00' or '10 km · bez cílového času'
     const fitness = gi.type === 'fitness';
     const goalLabel = fitness ? fmt.goal({ goalType: 'fitness' }) : hasTarget ? fmt.goal(d.profile) : typo(dist + ' km');

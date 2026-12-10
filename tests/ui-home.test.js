@@ -351,6 +351,22 @@ test('goal card helpers: a first test in the pre-week (a plan made Tuesday to Sa
   assert.equal(Home.nextPlanTest(fit), null);
 });
 
+test('goal card: a fitness goal is measured by the plan\'s 5 km test, never by a distance left from a race goal', () => {
+  I18n.setLocale('cs');
+  // a 10 km race goal switched to Kondice: the profile keeps goalDistanceKm 10 and its target
+  const d = derive({ today: '2026-11-27', profile: Object.assign({}, PROFILE, { goalType: 'fitness', goalDistanceKm: 10, targetSeconds: 2700 }) });
+  assert.equal(d.goal.distanceKm, 10);
+  const g = Home.cardGoal(d, Home.goalInfo(d, {}));
+  assert.deepEqual([g.distanceKm, g.target, g.best], [5, null, 1262]);
+  assert.equal(I18n.t('home.goal.fitnessAt', { distance: '5' }), 'test na 5 km');
+  // a race goal keeps its own distance and target
+  const race = derive({ today: '2026-11-27', profile: Object.assign({}, PROFILE, { goalDistanceKm: 10, targetSeconds: 2700 }) });
+  assert.equal(Home.cardGoal(race, Home.goalInfo(race, {})), race.goal);
+  // the stored plan says fitness although the profile has no goalType yet
+  const stored = Home.cardGoal(race, Home.goalInfo(race, { training: { plan: { goal: { type: 'fitness' } } } }));
+  assert.equal(stored.distanceKm, 5);
+});
+
 test('next card: the plan session shows its target (rep pace, easy pace and heart-rate cap), never on a test', () => {
   if (!globalThis.VeyvoPlanner) {
     globalThis.VeyvoFitness = globalThis.VeyvoFitness || require('../src/core/fitness.js');
