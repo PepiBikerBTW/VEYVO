@@ -47,7 +47,7 @@ test('toWorkoutText: 6 × 400 m session in native intervals.icu syntax', () => {
     '- Úsek 400mtr 3:57-3:50/km Pace intensity=interval',
     '- Klus 200mtr intensity=recovery',
     '',
-    '- Vyklus 10m intensity=cooldown'
+    '- Výklus 10m intensity=cooldown'
   ].join('\n'));
   assert.equal(I.toWorkoutText(lib('en')[1].workout, { includeDescription: false, locale: 'en' }), [
     '- Warm-up 15m intensity=warmup',
@@ -72,7 +72,7 @@ test('toWorkoutText: every library session, with description notes on top', () =
   assert.equal(I.toWorkoutText(lib()[3].workout, noDesc).split('\n')[3], '- Úsek 2km 4:35-4:28/km Pace intensity=interval');
   assert.equal(I.toWorkoutText(lib()[2].workout, noDesc).split('\n')[4], '- Klus 2m intensity=recovery');
   assert.equal(I.toWorkoutText(lib()[5].workout, noDesc), [
-    '- Rozklus 15m intensity=warmup', '- Naplno 5km intensity=active', '- Vyklus 10m intensity=cooldown'
+    '- Rozklus 15m intensity=warmup', '- Naplno 5km intensity=active', '- Výklus 10m intensity=cooldown'
   ].join('\n'));
 });
 
@@ -110,7 +110,7 @@ test('toWorkoutText: blank lines around every repeat block, single-pass blocks w
     '',
     '- Běh 2m intensity=active',
     '- Klus 1m intensity=recovery',
-    '- Vyklus 5m intensity=cooldown'
+    '- Výklus 5m intensity=cooldown'
   ].join('\n'));
   assertGrammar(text);
 });

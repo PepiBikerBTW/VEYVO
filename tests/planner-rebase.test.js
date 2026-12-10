@@ -231,8 +231,11 @@ test('two months of a fitness plan at about 20 km a week: VO2max intervals, not 
   const compact = [].concat(...weeks.map(w => w.days)).map(d => d.session).filter(x => x && x.params && x.params.compact);
   assert.ok(compact.length > 0);
   for (const x of compact) {
-    assert.ok(x.workout.description.includes('Rozklus 10 min · 4 rovinky.'), x.workout.description);
-    assert.ok(x.workout.description.includes('Výklus 5 min.'), x.workout.description);
+    // the minutes in the text are the steps' own (an extended warm-up or cool-down included)
+    const st = x.workout.steps;
+    assert.ok(x.workout.description.includes('Rozklus ' + Math.round(st[0].duration.seconds / 60) + ' min · 4 rovinky.'), x.workout.description);
+    assert.ok(x.workout.description.includes('Výklus ' + Math.round(st[st.length - 1].duration.seconds / 60) + ' min.'), x.workout.description);
+    assert.ok(st[st.length - 1].duration.seconds < 600, 'the compact cool-down is shorter than the full one');
     assert.ok(!x.workout.steps.some(st => st.label === 'Běžecká cvičení'));
   }
 });

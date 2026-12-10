@@ -114,6 +114,7 @@ svg.ic.home-fig-arrow {
 .home-next-fig.is-word .home-next-n { font-size: clamp(52px, 20cqi, 76px); color: var(--text-muted); }
 .home-next-unit { font: 600 26px/1 var(--font-num); color: var(--text-muted); }
 .home-next-advice { margin-top: 16px; font-size: 13.5px; line-height: 1.5; color: var(--text-muted); max-width: 44ch; }
+.home-next-target { margin-top: 8px; font-size: 14px; line-height: 1.4; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; max-width: 44ch; }
 .home-next-basis { margin-top: 6px; font-size: 12.5px; line-height: 1.4; color: var(--text-faint); max-width: 46ch; }
 .home-next-warn { margin-top: 14px; }
 .home-next-warn .callout { font-size: 13px; padding: 10px 12px; }

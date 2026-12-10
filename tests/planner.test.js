@@ -685,3 +685,23 @@ for (const goalKey of ['5k', '10k', 'half', 'marathon', 'fitness']) {
     }
   });
 }
+
+test('session text: the warm-up and cool-down minutes are the steps\' own (extended, compact, both languages)', () => {
+  const has = (text, part) => assert.ok(text.includes(part), part + ' in: ' + text);
+  for (const locale of ['cs', 'en']) {
+    const cs = locale === 'cs';
+    const ctx = P.makeCtx(null, null, 360, locale);
+    const ext = P.buildSession('intervals', { reps: 3, m: 800, ext: 120, extCd: 60 }, ctx);
+    const st = ext.workout.steps;
+    assert.equal(st[0].duration.seconds, 720);
+    assert.equal(st[st.length - 1].duration.seconds, 660);
+    has(ext.workout.description, cs ? 'Rozklus 12 min · běžecká cvičení · 4 rovinky.' : 'Warm-up 12 min · running drills · 4 strides.');
+    has(ext.workout.description, cs ? 'Výklus 11 min.' : 'Cool-down 11 min.');
+    const plain = P.buildSession('intervals', { reps: 3, m: 800 }, ctx).workout.description;
+    has(plain, cs ? 'Rozklus 10 min · běžecká cvičení' : 'Warm-up 10 min · running drills');
+    has(plain, cs ? 'Výklus 10 min.' : 'Cool-down 10 min.');
+    const compact = P.buildSession('tempo', { min: 15, compact: true }, ctx).workout.description;
+    has(compact, cs ? 'Rozklus 10 min · 4 rovinky.' : 'Warm-up 10 min · 4 strides.');
+    has(compact, cs ? 'Výklus 5 min.' : 'Cool-down 5 min.');
+  }
+});

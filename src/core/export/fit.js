@@ -85,7 +85,7 @@
 
   // Default step names when a step has no label (same words as VeyvoWorkouts.stepName).
   const STEP_WORDS = Object.freeze({
-    cs: Object.freeze({ warmup: 'Rozklus', cooldown: 'Vyklus', recovery: 'Klus', rest: 'Pauza', active: 'Běh', activeInRepeat: 'Úsek' }),
+    cs: Object.freeze({ warmup: 'Rozklus', cooldown: 'Výklus', recovery: 'Klus', rest: 'Pauza', active: 'Běh', activeInRepeat: 'Úsek' }),
     en: Object.freeze({ warmup: 'Warm-up', cooldown: 'Cool-down', recovery: 'Jog', rest: 'Rest', active: 'Run', activeInRepeat: 'Interval' })
   });
 

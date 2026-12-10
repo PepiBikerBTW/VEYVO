@@ -150,7 +150,7 @@ test('15 min WU + 6 × (400 m @ 3:50–3:57 + 200 m) + 10 min CD: time file with
   assert.equal(reps.children.length, 1);
   assert.deepEqual(reps.children[0].attrs, { timeoffset: '0', message: '6× (Úsek 400 m · 3:50–3:57 /km + Klus 200 m · podle pocitu)' });
   assert.equal(wu.children[0].attrs.message, 'Rozklus 15 min · podle pocitu');
-  assert.equal(cd.children[0].attrs.message, 'Vyklus 10 min · podle pocitu');
+  assert.equal(cd.children[0].attrs.message, 'Výklus 10 min · podle pocitu');
   const description = child(parseXml(result.xml), 'description').text;
   assert.ok(description.endsWith('Úseky zadané vzdáleností jsou přepočtené na čas podle cílového tempa, úseky bez něj podle tvého lehkého tempa 5:43 /km.'), description);
   assert.ok(description.includes('Úseky bez cílového tempa ukazují ve Zwiftu jako vodítko tvé lehké tempo 5:10–6:15 /km.'));

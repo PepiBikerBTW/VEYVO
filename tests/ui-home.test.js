@@ -310,3 +310,125 @@ test('charts: phase lane model groups the weeks by phase, lists recovery and tun
   assert.equal(Charts.phaseName('bridge'), 'Getting ready');
   I18n.setLocale('cs');
 });
+
+test('goal card helpers: a done test is not "next", the plan test is found with its kind', () => {
+  I18n.setLocale('cs');
+  const fit = derivePlan({ today: '2026-12-01' });
+  fit.plan.weeks[0].days[1].session = session('2026-12-01', 'timeTrial', 'test5k', true, 8, 'Kontrolní test 5 km');
+  assert.deepEqual(Home.nextPlanTest(fit), { date: '2026-12-01', type: 'timeTrial' });
+  assert.match(Home.fitnessLine(fit), /^Blok 1, další test 1\.\s?12\.$/);
+  // logged today: the chip moves on (no later test here)
+  fit.plan.weeks[0].days[1].runIds = ['r1'];
+  assert.equal(Home.nextPlanTest(fit), null);
+  assert.equal(Home.fitnessLine(fit), 'Blok 1');
+  // counted from an earlier run (the plan's test is done): its day is not the next test either
+  fit.plan.weeks[0].days[1].runIds = [];
+  fit.plan.test = { sessionId: 'plan-2026-12-01', state: 'done' };
+  assert.equal(Home.nextPlanTest(fit), null);
+  // a talk test counts only when asked for
+  const talk = derivePlan({ today: '2026-12-01' });
+  talk.plan.weeks[0].days[3].session = session('2026-12-03', 'talkTest', 'easy', true, 3, 'Test 20 min konverzačně');
+  assert.equal(Home.nextPlanTest(talk), null);
+  assert.deepEqual(Home.nextPlanTest(talk, ['timeTrial', 'talkTest']), { date: '2026-12-03', type: 'talkTest' });
+  for (const loc of ['cs', 'en']) for (const k of ['emptyPlanTest', 'emptyPlanTestAny', 'emptyPlanTalk', 'emptyPlanConfirm', 'fitnessAt']) assert.ok(I18n.has('home.goal.' + k, loc), k + ' ' + loc);
+});
+
+test('goal card helpers: a first test in the pre-week (a plan made Tuesday to Saturday) is the next test', () => {
+  I18n.setLocale('cs');
+  // plan made on Wed 25. 11., planStart Mon 30. 11., its 5 km test on Thu 26. 11. lives in plan.pre
+  const fit = derivePlan({ today: '2026-11-25' });
+  const tt = session('2026-11-26', 'timeTrial', 'test5k', true, 8, 'Kontrolní test 5 km');
+  fit.plan.pre = { start: '2026-11-23', days: ['2026-11-25', '2026-11-26', '2026-11-27', '2026-11-28', '2026-11-29'].map(date => ({ date, session: date === tt.date ? tt : null, runIds: [], status: date === tt.date ? 'planned' : 'rest' })) };
+  fit.plan.today = null;
+  assert.deepEqual(Home.nextPlanTest(fit), { date: '2026-11-26', type: 'timeTrial' });
+  assert.match(Home.fitnessLine(fit), /^Blok 1, další test 26\.\s?11\.$/);
+  assert.equal(Home.planSessionOn(fit, '2026-11-26'), tt);
+  // on the test day itself
+  fit.today = '2026-11-26';
+  assert.deepEqual(Home.nextPlanTest(fit, ['timeTrial', 'talkTest']), { date: '2026-11-26', type: 'timeTrial' });
+  // logged: no next test in this plan
+  fit.plan.pre.days[1].runIds = ['r1'];
+  assert.equal(Home.nextPlanTest(fit), null);
+});
+
+test('goal card: a fitness goal is measured by the plan\'s 5 km test, never by a distance left from a race goal', () => {
+  I18n.setLocale('cs');
+  // a 10 km race goal switched to Kondice: the profile keeps goalDistanceKm 10 and its target
+  const d = derive({ today: '2026-11-27', profile: Object.assign({}, PROFILE, { goalType: 'fitness', goalDistanceKm: 10, targetSeconds: 2700 }) });
+  assert.equal(d.goal.distanceKm, 10);
+  const g = Home.cardGoal(d, Home.goalInfo(d, {}));
+  assert.deepEqual([g.distanceKm, g.target, g.best], [5, null, 1262]);
+  assert.equal(I18n.t('home.goal.fitnessAt', { distance: '5' }), 'test na 5 km');
+  // a race goal keeps its own distance and target
+  const race = derive({ today: '2026-11-27', profile: Object.assign({}, PROFILE, { goalDistanceKm: 10, targetSeconds: 2700 }) });
+  assert.equal(Home.cardGoal(race, Home.goalInfo(race, {})), race.goal);
+  // the stored plan says fitness although the profile has no goalType yet
+  const stored = Home.cardGoal(race, Home.goalInfo(race, { training: { plan: { goal: { type: 'fitness' } } } }));
+  assert.equal(stored.distanceKm, 5);
+});
+
+test('next card: the plan session shows its target (rep pace, easy pace and heart-rate cap), never on a test', () => {
+  if (!globalThis.VeyvoPlanner) {
+    globalThis.VeyvoFitness = globalThis.VeyvoFitness || require('../src/core/fitness.js');
+    globalThis.VeyvoPlanner = require('../src/core/planner.js');
+  }
+  const zones = { easy: { fast: 353, slow: 378 } };
+  const plan = (type, steps, ctx) => ({ kind: 'plan', sessionType: type, workout: { steps }, session: { type, ctx: ctx || null } });
+  const pace = (f, s) => ({ type: 'pace', fastSecPerKm: f, slowSecPerKm: s });
+  const step = (intensity, target) => ({ type: 'step', intensity, duration: { type: 'time', seconds: 60 }, target: target || { type: 'open' } });
+  I18n.setLocale('cs');
+  const reps = plan('intervals', [step('warmup'), { kind: 'repeat', count: 3, steps: [step('active', pace(239, 244)), step('recovery')] }, step('cooldown')]);
+  assert.match(Home.planTarget(reps), /^Úseky 3:59–4:04\s\/km$/);
+  const easy = plan('easy', [step('active', { type: 'hr', lowBpm: 60, highBpm: 150 })], { zones });
+  assert.match(Home.planTarget(easy), /^Tempo 5:53–6:18\s\/km · Tep do 150\step\/min$/);
+  assert.equal(Home.planTarget(plan('timeTrial', [step('active')])), '');
+  assert.equal(Home.planTarget(plan('runWalk', [step('active')], { zones })), '');
+  I18n.setLocale('en');
+  assert.match(Home.planTarget(reps), /^Reps 3:59–4:04\s\/km$/);
+  I18n.setLocale('cs');
+});
+
+test('next card: a long run with a fast part shows the easy pace and the cap, the fast part only labelled', () => {
+  if (!globalThis.VeyvoPlanner) {
+    globalThis.VeyvoFitness = globalThis.VeyvoFitness || require('../src/core/fitness.js');
+    globalThis.VeyvoPlanner = require('../src/core/planner.js');
+  }
+  const P = globalThis.VeyvoPlanner, Fit = globalThis.VeyvoFitness;
+  const z = Fit.zones(Fit.dgScore(1245, 5000), { weeklyKm: 40 });
+  const card = (type, params, locale) => {
+    const s = P.buildSession(type, params, P.makeCtx(z, { easyMax: 150, recoveryMax: 140 }, 370, locale), { date: '2026-12-29' });
+    return { kind: 'plan', sessionType: type, workout: s.workout, session: s };
+  };
+  const pace = sec => Math.floor(sec / 60) + ':' + String(Math.round(sec % 60)).padStart(2, '0');
+  const easy = pace(z.easy.fast) + '–' + pace(z.easy.slow);
+  const half = card('longFastFinish', { km: 16, finishKm: 3 }, 'cs').workout.steps[1].target;
+  const hm = pace(half.fastSecPerKm) + '–' + pace(half.slowSecPerKm);
+  const mpT = card('longMp', { km: 18, reps: 2, segKm: 3 }, 'cs').workout.steps[1].steps[0].target;
+  const mp = pace(mpT.fastSecPerKm) + '–' + pace(mpT.slowSecPerKm);
+  const sp = x => x.replace(/[\u00a0\u202f]/g, ' ');
+  I18n.setLocale('cs');
+  const ff = sp(Home.planTarget(card('longFastFinish', { km: 16, finishKm: 3 }, 'cs')));
+  assert.equal(ff, 'Tempo ' + easy + ' /km · Tep do 150 tep/min · Závěr 3 km ' + hm + ' /km');
+  assert.ok(!ff.startsWith('Tempo ' + hm), 'the half-marathon pace is not the target of the whole run');
+  assert.equal(sp(Home.planTarget(card('longMp', { km: 18, reps: 2, segKm: 3 }, 'cs'))), 'Tempo ' + easy + ' /km · Tep do 150 tep/min · Úseky 2× 3 km ' + mp + ' /km');
+  assert.equal(sp(Home.planTarget(card('long', { km: 14 }, 'cs'))), 'Tempo ' + easy + ' /km · Tep do 150 tep/min');
+  I18n.setLocale('en');
+  assert.equal(sp(Home.planTarget(card('longFastFinish', { km: 16, finishKm: 3 }, 'en'))), 'Pace ' + easy + ' /km · Heart rate up to 150 bpm · Last 3 km ' + hm + ' /km');
+  assert.equal(sp(Home.planTarget(card('longMp', { km: 18, reps: 2, segKm: 3 }, 'en'))), 'Pace ' + easy + ' /km · Heart rate up to 150 bpm · Segments 2× 3 km ' + mp + ' /km');
+  I18n.setLocale('cs');
+});
+
+test('week strip: days before the first logged run or the plan are not "Bez záznamu"', () => {
+  const d = { runs: [{ date: '2026-11-29' }], today: '2026-12-02' };
+  assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-29' } } }), '2026-11-29');
+  assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-20' } } }), '2026-11-20');
+  assert.equal(Home.trackingSince({ runs: [], today: '2026-12-02' }, {}), '2026-12-02');
+  // the cell's class agrees with its label: a running day before tracking is a plain running day, not muted as missed
+  const dd = { runs: [{ date: '2026-11-29' }], today: '2026-12-02', hasRuns: true };
+  const state = { training: { plan: { createdAt: '2026-11-29' } } };
+  assert.equal(Home.dayTone(dd, { date: '2026-11-24', isPast: true }, 'available', state), 'run');
+  assert.equal(Home.dayTone(dd, { date: '2026-12-01', isPast: true }, 'available', state), 'missed');
+  assert.equal(Home.dayTone(dd, { date: '2026-12-03', isPast: false }, 'available', state), 'run');
+  assert.equal(Home.dayTone(Object.assign({}, dd, { hasRuns: false }), { date: '2026-12-01', isPast: true }, 'available', state), 'run');
+  assert.deepEqual(['done', 'planned', 'rest', 'today'].map(st => Home.dayTone(dd, { date: '2026-11-24', isPast: true }, st, state)), ['done', 'plan', 'rest', 'run']);
+});

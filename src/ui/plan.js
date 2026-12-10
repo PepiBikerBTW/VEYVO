@@ -65,8 +65,9 @@
    *   planned  the next-run engine's suggestion
    *   rest     not a running day
    *   today    running day, today, nothing logged yet
-   *   unlogged running day in the past without a run
-   *   open     running day in the future, nothing planned
+   *   unlogged running day in the past without a run (only from options.since on: the first logged run or the
+   *            plan's creation, whichever is earlier; before that the app knew nothing, so the day stays 'open')
+   *   open     running day in the future, nothing planned (or a past one before options.since)
    * canLog: past/today running day (or session day) without a run -> the "+" button.
    * canAddAnother: past/today day that already has a run -> "Přidat další běh" in the day menu.
    */
@@ -88,7 +89,7 @@
       else if (engine) status = 'planned';
       else if (!s.isRunDay) status = 'rest';
       else if (s.isToday) status = 'today';
-      else if (s.isPast) status = 'unlogged';
+      else if (s.isPast && (!isKey(o.since) || s.date >= o.since)) status = 'unlogged';
       else status = 'open';
       return {
         date: s.date, weekday: s.weekday, isToday: s.isToday, isPast: s.isPast, isFuture, isRunDay: s.isRunDay,
@@ -274,16 +275,31 @@
     return out;
   }
 
+  const BASIS_RANGE = Object.freeze({ easy: 'easy', long: 'easy', intervals400: 'rep400', intervals1k: 'rep1k', threshold: 'threshold' });
   /**
    * paceBasis(templateId, paces, paced) -> where a library session's target pace comes from:
    *   { rule: 'test' | 'byFeel' }
-   *   { rule: 'easy'|'rep400'|'rep1k'|'threshold', from: 'goal'|'best'|'goalPlus', time, pace, approx }
+   *   { rule: 'easy'|'rep400'|'rep1k'|'threshold', from: 'goal'|'best'|'goalPlus'|'fitness', time, pace, approx, diff }
    * time = the 5 km time it starts from; pace = the base pace per km (rounded to 5 s by
-   * derivePaces for goal/current, hence approx when that rounding changed it).
+   * derivePaces for goal/current, hence approx when that rounding changed it). Paces from an accepted fitness
+   * score (VeyvoFitness.legacyPaces, basis.source 'fitness') all start from that score's 5 km time.
+   * diff = { lo, hi }: how far the session's own range lies from that pace, in whole s/km (negative = faster),
+   * computed from the numbers shown, so the caption can never disagree with them.
    */
   function paceBasis(templateId, paces, paced) {
+    const out = basisOf(templateId, paces, paced);
+    const range = out.pace > 0 && paces && paces[BASIS_RANGE[templateId]];
+    if (range && range.fastSecPerKm > 0 && range.slowSecPerKm > 0) out.diff = { lo: Math.round(range.fastSecPerKm - out.pace), hi: Math.round(range.slowSecPerKm - out.pace) };
+    return out;
+  }
+  function basisOf(templateId, paces, paced) {
     if (templateId === 'test5k') return { rule: 'test' };
     if (!paces || paced === false || !paces.basis) return { rule: 'byFeel' };
+    if (paces.basis.source === 'fitness' && BASIS_RANGE[templateId]) {
+      const rule = templateId === 'long' ? 'easy' : templateId === 'intervals400' ? 'rep400' : templateId === 'intervals1k' ? 'rep1k' : templateId;
+      const time = paces.basis.best5kSeconds;
+      return { rule, from: 'fitness', time, pace: paces.currentSecPerKm, approx: Math.abs(time / 5 - paces.currentSecPerKm) >= 0.5 };
+    }
     const best = paces.basis.best5kSeconds, target = paces.basis.targetSeconds;
     const near = (a, b) => Math.abs(a - b) < 0.5;
     if (templateId === 'easy' || templateId === 'long') {
@@ -353,7 +369,21 @@
   }
 
   /**
-   * weekView(runs, { todayKey, profile, nextRun, planned, offset, plan }) -> buildWeek() + plan overlay.
+   * trackingSince(runs, planCreatedAt, todayKey) -> the first day the app knew about the runner's running: the
+   * earlier of the first logged run and the plan's creation (today when there is neither). A past running day before
+   * it is never "Bez záznamu" / "Not logged" (it can still be backfilled).
+   */
+  function trackingSince(runs, planCreatedAt, todayKey) {
+    let first = isKey(planCreatedAt) ? planCreatedAt : null;
+    (Array.isArray(runs) ? runs : []).forEach(r => {
+      const key = r && typeof r.date === 'string' ? r.date.slice(0, 10) : '';
+      if (isKey(key) && (!first || key < first)) first = key;
+    });
+    return first || (isKey(todayKey) ? todayKey : null);
+  }
+
+  /**
+   * weekView(runs, { todayKey, profile, nextRun, planned, offset, plan, since }) -> buildWeek() + plan overlay.
    * plan: the Materialized plan (derived.plan). With a plan the engine's suggestion is not shown
    * (the plan's own session is), a library session still wins its day (materialize rule).
    * week.plan = { index, phase, kind, targetKm, doneKm, reasons, tuneUp } | null
@@ -489,7 +519,7 @@
 
   const model = Object.freeze({
     WEEK_LIMIT, SCHEDULE_DAYS, TEMPLATE_RUN_TYPE, DAY_STATUS_LABEL, PACE_KEYS,
-    runDays, weekOffsetOf, clampOffset, buildWeek, scheduleCandidates,
+    runDays, weekOffsetOf, clampOffset, buildWeek, trackingSince, scheduleCandidates,
     workoutStats, sessionStats, libraryFor, lockOf, mainTarget, profileBlocks, paceBasis, paceContext, runTypeOf, prefill, logDate, easyMid,
     activePlan, weekView, paceRows, proposalRows, revertTarget, mainSet, planHeaderInfo, sessionPrefill, displayParams
   });
@@ -556,8 +586,8 @@
         testQuestions: 'Projít zdravotní otázky',
         purpose: {
           easy: 'Základ týdne. Buduje vytrvalost a pomáhá regeneraci mezi rychlými tréninky.',
-          intervals400: 'Krátké rychlé úseky pro rychlost a lehký krok nad cílovým tempem.',
-          intervals1k: 'Delší úseky přesně v cílovém tempu. Naučí tě ho poznat a udržet.',
+          intervals400: 'Krátké rychlé úseky pro rychlost a lehký, svižný krok.',
+          intervals1k: 'Delší úseky v intervalovém tempu (VO2max). Zvedají strop tvé vytrvalosti.',
           threshold: 'Úseky „příjemně ztěžka“ posouvají tempo, které vydržíš dlouho.',
           long: 'Nejdelší běh týdne v klidném tempu pro aerobní základ.',
           test5k: 'Kontrola formy. Výsledek se stane novým základem všech temp.'
@@ -566,9 +596,12 @@
         toWatchLabel: 'Do hodinek: {name}', scheduleLabel: 'Naplánovat: {name}', steps: 'Kroky tréninku {name}'
       },
       basis: {
-        fromGoal: 'z cíle {time}', fromBest: 'z 5 km za {time}', fromGoalPlus: 'z cíle {time} + 15 s/km',
+        fromGoal: 'z cíle {time}', fromBest: 'z 5 km za {time}', fromGoalPlus: 'z cíle {time} + 15 s/km', fromFitness: 'z tvé formy (5 km za {time})',
         pace: '{pace} /km', paceApprox: '≈ {pace} /km', gives: 'dává',
-        rule: { easy: 'o 20–45 % pomaleji', rep400: 'o 3–10 s/km rychleji', rep1k: 'nejvýš o 5 s/km pomaleji', threshold: 'o 8–15 s/km pomaleji' },
+        diff: {
+          faster: 'o {a}–{b} s/km rychleji', fasterOne: 'o {a} s/km rychleji', slower: 'o {a}–{b} s/km pomaleji', slowerOne: 'o {a} s/km pomaleji',
+          fasterUpTo: 'nejvýš o {b} s/km rychleji', slowerUpTo: 'nejvýš o {b} s/km pomaleji', around: 'od {a} s/km rychleji po {b} s/km pomaleji', same: 'stejné tempo'
+        },
         test: 'Bez cílového tempa, naplno. Výsledek přepočítá tempa ostatních tréninků.',
         byFeel: 'Podle pocitu. Tempa se ukážou, až v plánu potvrdíš výsledek testu nebo závodu.',
         byFeelPlan: 'Podle pocitu. Tempa se ukážou, až potvrdíš výsledek testu nebo závodu.'
@@ -605,7 +638,7 @@
         eyebrow: 'Tréninkový plán',
         weeksLeft: { one: 'za {n} týden', few: 'za {n} týdny', many: 'za {n} týdne', other: 'za {n} týdnů' },
         raceWeek: 'závod tento týden',
-        fitness: 'Kondice · blok {block}, týden {week}',
+        fitness: 'Kondice · blok {block}',
         week: 'Týden {n} z {total}',
         lane: 'Fáze plánu, teď týden {n}: {phase}',
         previousGoal: 'Plán je pro předchozí cíl. Nový plán vytvoříš tlačítkem „Nový plán“.',
@@ -623,7 +656,7 @@
       prediction: {
         today: 'Dnes', likely: 'pravděpodobně', possible: 'možné rozpětí',
         projection: 'Pokud splníš plán', projectionNote: 'projekce, neověřeno',
-        source: 'Odhad z: {anchor}, {km} km týdně. Rozpětí je nesouměrné, protože skutečné časy běžců s podobnými daty se častěji lišily směrem k pomalejšímu času (data Vickers a Vertosick 2016).',
+        source: 'Odhad z: {anchor}, {km} km týdně. Rozpětí sahá dál k pomalejšímu času, protože tak to u běžců s podobnými daty obvykle dopadá.',
         none: 'Odhad času ukážeme po prvním testu naplno.',
         confirm: 'Odhad času ukážeme, až potvrdíš výsledek testu.',
         beginner: 'Plán jede podle pocitu, odhad času zatím neukazujeme.',
@@ -641,7 +674,7 @@
         longer: 'Delší plán'
       },
       flag: {
-        lowVolume: 'pod 32 km týdně je odhad široký', marathonSlow: 'maraton nad 4:15 je hůř předvídatelný',
+        lowVolume: 'pod 32 km týdně', marathonSlow: 'maraton nad 4:15 je hůř předvídatelný',
         anchorOld: 'výsledek je starší než 6 měsíců', anchorFloor: 'výsledek nebyl naplno, odhad je spíš horní hranice času',
         outOfRange: 'mimo ověřený rozsah'
       },
@@ -679,7 +712,7 @@
       target: { line: 'Cíl {target} km · hotovo {done} km', walk: 'Týden podle času, ne kilometrů', why: 'Proč tolik' },
       test: {
         eyebrow: 'První krok',
-        timeTrialHow: 'Rozklus 15 min, 5 km naplno, výklus. Zapiš čas a z výsledku spočítáme tempa celého plánu.',
+        timeTrialHow: 'Rozklus, 5 km naplno, výklus. Zapiš čas a z výsledku spočítáme tempa celého plánu.',
         talkTestHow: '20 min tak, aby šlo mluvit; chůze je v pořádku. Po zapsání se plán spustí.',
         waiting: 'Plán čeká na test. Tréninky s tempy se ukážou po potvrzení výsledku.',
         waitingTalk: 'Plán čeká na test. Spustí se, jakmile ho zapíšeš.',
@@ -788,8 +821,8 @@
         testQuestions: 'Answer the health questions',
         purpose: {
           easy: 'The base of the week. Builds endurance and helps you recover between faster sessions.',
-          intervals400: 'Short fast reps for speed and light, quick steps above goal pace.',
-          intervals1k: 'Longer reps right at goal pace, so you learn it and can hold it.',
+          intervals400: 'Short fast reps for speed and a light, quick stride.',
+          intervals1k: 'Longer reps at interval pace (VO2max). They raise your aerobic ceiling.',
           threshold: '“Comfortably hard” reps raise the pace you can hold for a long time.',
           long: 'The longest run of the week at a relaxed pace, for your aerobic base.',
           test5k: 'A fitness check. The result becomes the new basis for every pace.'
@@ -798,9 +831,12 @@
         toWatchLabel: 'Send to watch: {name}', scheduleLabel: 'Schedule: {name}', steps: 'Steps of {name}'
       },
       basis: {
-        fromGoal: 'goal {time}', fromBest: '5 km in {time}', fromGoalPlus: 'goal {time} + 15 s/km',
+        fromGoal: 'goal {time}', fromBest: '5 km in {time}', fromGoalPlus: 'goal {time} + 15 s/km', fromFitness: 'your current form (5 km in {time})',
         pace: '{pace} /km', paceApprox: '≈ {pace} /km', gives: 'gives',
-        rule: { easy: '20–45% slower', rep400: '3–10 s/km faster', rep1k: 'up to 5 s/km slower', threshold: '8–15 s/km slower' },
+        diff: {
+          faster: '{a}–{b} s/km faster', fasterOne: '{a} s/km faster', slower: '{a}–{b} s/km slower', slowerOne: '{a} s/km slower',
+          fasterUpTo: 'up to {b} s/km faster', slowerUpTo: 'up to {b} s/km slower', around: 'from {a} s/km faster to {b} s/km slower', same: 'the same pace'
+        },
         test: 'No target pace, all-out. The result recalculates the paces of the other sessions.',
         byFeel: 'By feel. Paces appear once you confirm a test or race result in the plan.',
         byFeelPlan: 'By feel. Paces appear once you confirm a test or race result.'
@@ -837,7 +873,7 @@
         eyebrow: 'Training plan',
         weeksLeft: { one: 'in {n} week', other: 'in {n} weeks' },
         raceWeek: 'race this week',
-        fitness: 'Get fitter · block {block}, week {week}',
+        fitness: 'Get fitter · block {block}',
         week: 'Week {n} of {total}',
         lane: 'Plan phases, now week {n}: {phase}',
         previousGoal: 'This plan is for your previous goal. Create a new one with the “New plan” button.',
@@ -855,7 +891,7 @@
       prediction: {
         today: 'Today', likely: 'likely', possible: 'possible range',
         projection: 'If you follow the plan', projectionNote: 'projection, not verified',
-        source: 'Estimated from: {anchor}, {km} km a week. The range is lopsided because actual times of runners with similar data more often came out slower than the estimate (Vickers and Vertosick 2016 data).',
+        source: 'Estimated from: {anchor}, {km} km a week. The range reaches further towards a slower time, because that is how it usually turns out for runners with similar data.',
         none: 'We show a time estimate after your first all-out test.',
         confirm: 'We show a time estimate once you confirm your test result.',
         beginner: 'The plan goes by feel, so there is no time estimate yet.',
@@ -873,7 +909,7 @@
         longer: 'Longer plan'
       },
       flag: {
-        lowVolume: 'under 32 km a week the estimate is wide', marathonSlow: 'a marathon over 4:15 is harder to predict',
+        lowVolume: 'under 32 km a week', marathonSlow: 'a marathon over 4:15 is harder to predict',
         anchorOld: 'the result is older than 6 months', anchorFloor: 'the result was not all-out, so the estimate is more of a slowest time',
         outOfRange: 'outside the verified range'
       },
@@ -911,7 +947,7 @@
       target: { line: 'Target {target} km · done {done} km', walk: 'This week is set by time, not kilometres', why: 'Why this much' },
       test: {
         eyebrow: 'First step',
-        timeTrialHow: 'Warm up for 15 min, run 5 km all-out, cool down. Log your time and we work out the paces for the whole plan.',
+        timeTrialHow: 'Warm up, run 5 km all-out, cool down. Log your time and we work out the paces for the whole plan.',
         talkTestHow: '20 min at a pace where you can still talk; walking is fine. The plan starts once you log it.',
         waiting: 'The plan is waiting for your test. Sessions with paces appear once you confirm the result.',
         waitingTalk: 'The plan is waiting for your test. It starts as soon as you log it.',
@@ -1098,18 +1134,30 @@
         : row(item, lastRep(workout.steps[i - 1], item), lastRep(workout.steps[i - 1], item))));
   }
 
-  /** "z cíle 20:00 [arrow] 4:00 /km · o 3–10 s/km rychleji" - the formula behind a library pace. */
+  /** 'o 28–32 s/km rychleji' / 'nejvýš o 5 s/km pomaleji': the caption of a paceBasis diff, or '' without one. */
+  function diffText(diff) {
+    if (!diff || !Number.isFinite(diff.lo) || !Number.isFinite(diff.hi)) return '';
+    const lo = Math.min(diff.lo, diff.hi), hi = Math.max(diff.lo, diff.hi);
+    if (lo === 0 && hi === 0) return t('plan.basis.diff.same');
+    if (hi < 0) return lo === hi ? t('plan.basis.diff.fasterOne', { a: -hi }) : t('plan.basis.diff.faster', { a: -hi, b: -lo });
+    if (lo > 0) return lo === hi ? t('plan.basis.diff.slowerOne', { a: lo }) : t('plan.basis.diff.slower', { a: lo, b: hi });
+    if (lo === 0) return t('plan.basis.diff.slowerUpTo', { b: hi });
+    if (hi === 0) return t('plan.basis.diff.fasterUpTo', { b: -lo });
+    return t('plan.basis.diff.around', { a: -lo, b: hi });
+  }
+  /** "z cíle 20:00 [arrow] 4:00 /km · o 3–10 s/km rychleji" - the formula behind a library pace (the difference from the numbers shown). */
   function basisLine(templateId, d, paced) {
     const b = model.paceBasis(templateId, d.paces, paced);
     if (b.rule === 'test' || b.rule === 'byFeel') return h('p.plan-basis', t('plan.basis.' + (b.rule === 'byFeel' && d.plan ? 'byFeelPlan' : b.rule)));
-    const fromKey = b.from === 'goal' ? 'fromGoal' : b.from === 'best' ? 'fromBest' : 'fromGoalPlus';
+    const fromKey = b.from === 'goal' ? 'fromGoal' : b.from === 'best' ? 'fromBest' : b.from === 'fitness' ? 'fromFitness' : 'fromGoalPlus';
+    const caption = diffText(b.diff);
     return h('p.plan-basis',
       h('span', t('plan.basis.' + fromKey, { time: fmt.duration(b.time) })),
       icons.get('arrow-right', { size: 13, className: 'plan-basis-arrow' }),
       h('span.sr-only', ' ' + t('plan.basis.gives') + ' '),
       h('span.plan-basis-pace', t(b.approx ? 'plan.basis.paceApprox' : 'plan.basis.pace', { pace: fmt.pace(b.pace) })),
-      h('span.plan-basis-sep', { 'aria-hidden': 'true' }, ' · '),
-      h('span', t('plan.basis.rule.' + b.rule)));
+      caption ? h('span.plan-basis-sep', { 'aria-hidden': 'true' }, ' · ') : null,
+      caption ? h('span', caption) : null);
   }
 
   /**
@@ -1368,7 +1416,9 @@
   function weekBoard(ctx) {
     const d = ctx.derived;
     const mat = model.activePlan(ctx.state) && d.plan && Array.isArray(d.plan.weeks) ? d.plan : null;
-    const week = model.weekView(d.runs, { todayKey: ctx.today, profile: d.profile, nextRun: d.nextRun, planned: d.planned, offset: weekOffset, plan: mat });
+    const stored = ctx.state && ctx.state.training && ctx.state.training.plan;
+    const since = model.trackingSince(d.runs, stored && stored.createdAt, ctx.today);
+    const week = model.weekView(d.runs, { todayKey: ctx.today, profile: d.profile, nextRun: d.nextRun, planned: d.planned, offset: weekOffset, plan: mat, since });
     const sameYear = week.monday.slice(0, 4) === ctx.today.slice(0, 4) && week.sunday.slice(0, 4) === ctx.today.slice(0, 4);
     const range = sameYear ? fmt.weekRange(week.monday, week.sunday) : root.VeyvoFormat.weekRange(week.monday, week.sunday, { year: true }).replace(/ /g, NB);
     const latestOffset = d.latestRun ? model.clampOffset(model.weekOffsetOf(d.latestRun.date, ctx.today)) : null;

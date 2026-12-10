@@ -89,6 +89,11 @@
         emptyEasyTitle: 'Nejdřív klidně a pravidelně.',
         emptyEasy: 'Cílový čas zatím nech stranou. Nejdřív stačí běhat pravidelně a v klidu.',
         emptyNow: 'Výchozí čas dá závod nebo test naplno na 5 km. Teď na něj není vhodná chvíle.',
+        emptyPlanTest: 'Výchozí čas změříš testem naplno, který máš v plánu {when}.',
+        emptyPlanTestAny: 'Výchozí čas změříš testem, který máš v plánu.',
+        emptyPlanTalk: 'Tvůj plán má {when} vlastní test. Druhý test naplno k němu nepřidáváme.',
+        emptyPlanConfirm: 'Test z plánu máš zapsaný. Výsledek potvrdíš v plánu.',
+        fitnessAt: 'test na {distance} km',
         test5k: 'Zaběhni test 5 km',
         logRun: 'Zapsat běh',
         noTarget: 'bez cílového času'
@@ -114,6 +119,11 @@
         scheduled: 'Naplánováno',
         scheduledHint: 'Výsledek zapíšeš v den běhu.',
         openPlan: 'Otevřít plán',
+        targetReps: 'Úseky {fast}–{slow} /km',
+        targetPace: 'Tempo {fast}–{slow} /km',
+        targetHr: 'Tep do {bpm} tep/min',
+        targetFinish: 'Závěr {km} km {fast}–{slow} /km',
+        targetSegments: 'Úseky {reps}× {km} km {fast}–{slow} /km',
         warnTitle: 'Zvaž odpočinek.',
         warn: 'Dnešní check-in: {reasons}.'
       },
@@ -263,6 +273,11 @@
         emptyEasyTitle: 'Easy and regular first.',
         emptyEasy: 'Leave the goal time aside for now. Running regularly and easily is enough to start.',
         emptyNow: 'A race or an all-out 5 km test gives you a baseline. Now is not the right moment for it.',
+        emptyPlanTest: 'Your plan measures it with an all-out test {when}.',
+        emptyPlanTestAny: 'Your plan measures it with its own test.',
+        emptyPlanTalk: 'Your plan has its own test {when}. We do not add a second all-out one.',
+        emptyPlanConfirm: 'Your plan test is logged. Confirm the result in the plan.',
+        fitnessAt: '{distance} km test',
         test5k: 'Run a 5 km test',
         logRun: 'Log a run',
         noTarget: 'no target time'
@@ -288,6 +303,11 @@
         scheduled: 'Scheduled',
         scheduledHint: 'You can log the result on the day of the run.',
         openPlan: 'Open plan',
+        targetReps: 'Reps {fast}–{slow} /km',
+        targetPace: 'Pace {fast}–{slow} /km',
+        targetHr: 'Heart rate up to {bpm} bpm',
+        targetFinish: 'Last {km} km {fast}–{slow} /km',
+        targetSegments: 'Segments {reps}× {km} km {fast}–{slow} /km',
         warnTitle: 'Consider resting.',
         warn: 'Today’s check-in: {reasons}.'
       },
@@ -417,8 +437,14 @@
     if (!p) return null;
     if (p.today && p.today.date === date) return p.today;
     if (p.next && p.next.date === date) return p.next;
-    for (const w of p.weeks || []) for (const day of w.days || []) if (day.date === date && day.session) return day.session;
+    for (const day of planDays(p)) if (day.date === date && day.session) return day.session;
     return null;
+  }
+  /** Every day of a materialized plan in date order: the pre-week (a first test before planStart) and the weeks. */
+  function planDays(p) {
+    const out = [];
+    for (const w of [p && p.pre].concat((p && p.weeks) || [])) for (const day of (w && w.days) || []) out.push(day);
+    return out;
   }
   /** The plan week a date falls in ({ index, phase, kind, ... }) or null. */
   function planWeekOf(d, date) {
@@ -476,17 +502,46 @@
     const raceDate = type === 'race' ? (Runs.isDateKey(prof.raceDate) ? prof.raceDate : stored && Runs.isDateKey(stored.raceDate) ? stored.raceDate : null) : null;
     return { type, raceDate };
   }
-  /** Fitness goal: 'Blok 2, další test 12. 1.' (rolling 4-week blocks; the next time trial from the plan). */
+  /**
+   * The plan's next test that is still ahead: { date, type } or null. A test day that already has a run, whose session
+   * was done on another day, or whose test the plan already counts (done or waiting for confirmation) is skipped.
+   * types: the session types that count ('timeTrial' by default).
+   */
+  function nextPlanTest(d, types) {
+    const p = activePlan(d);
+    if (!p) return null;
+    const want = types || ['timeTrial'];
+    const mt = p.test && typeof p.test === 'object' ? p.test : null;
+    const counted = mt && (mt.state === 'done' || mt.state === 'needsConfirm') ? mt.sessionId : null;
+    // a plan made Tuesday to Saturday has its first test in the pre-week, before planStart
+    for (const day of planDays(p)) {
+      const s = day.session;
+      if (!s || day.date < d.today || want.indexOf(s.type) < 0) continue;
+      if (s.doneOn || (day.runIds && day.runIds.length) || day.status === 'done' || (counted && counted === 'plan-' + day.date)) continue;
+      return { date: day.date, type: s.type };
+    }
+    return null;
+  }
+  /**
+   * The goal the hero card shows. A fitness goal is measured by the plan's 5 km time trial: a distance left in the
+   * profile from an earlier race goal (10 km, half marathon) must not show up as 'test na 10 km' or as a 10 km best.
+   */
+  function cardGoal(d, gi) {
+    const g = d.goal || {};
+    if (!gi || gi.type !== 'fitness') return g;
+    const P = root.VeyvoPlanner;
+    const m = P && P.PARAMS && P.PARAMS.test && Number(P.PARAMS.test.timeTrialMeters);
+    const testKm = m > 0 ? m / 1000 : 5;
+    return Number(g.distanceKm) === testKm ? g : Runs.goalProgress({ goalDistanceKm: testKm, targetSeconds: null }, d.runs || []);
+  }
+  /** Fitness goal: 'Blok 2, další test 12. 1.' (rolling 4-week blocks; the next time trial from the plan that is not done yet). */
   function fitnessLine(d) {
     const p = activePlan(d);
     if (!p) return null;
     const idx = Number.isInteger(p.currentWeek) && p.currentWeek >= 0 ? p.currentWeek : 0;
     const block = Math.floor(idx / 4) + 1;
-    let test = null;
-    for (const w of p.weeks || []) for (const day of w.days || []) {
-      if (!test && day.date >= d.today && day.session && day.session.type === 'timeTrial') test = day.date;
-    }
-    return test ? t('plan.blockTest', { n: block, date: fmt.date(test, 'dayMonth') }) : t('plan.block', { n: block });
+    const test = nextPlanTest(d);
+    return test ? t('plan.blockTest', { n: block, date: fmt.date(test.date, 'dayMonth') }) : t('plan.block', { n: block });
   }
 
   function engineSession(nr, source, profile, locale) {
@@ -697,7 +752,7 @@
 
   UI.home = {
     MESSAGES, focusSession, headline, noteTag, noteTags, figure, weekPlannedKm, runTypeForTemplate, recoveryReasons, whenPhrase, paceBasis,
-    activePlan, planSessionOn, planWeekOf, planSession, sessionName, pendingProposals, proposalKind, countdown, goalInfo, fitnessLine, logPrefill
+    activePlan, planSessionOn, planWeekOf, planSession, sessionName, pendingProposals, proposalKind, countdown, goalInfo, cardGoal, fitnessLine, nextPlanTest, planTarget, trackingSince, dayTone, logPrefill
   };
 
   // ================================================================ rendering
@@ -752,13 +807,16 @@
   // ---------------------------------------------------------------- 2. goal hero
   function renderGoal(ctx, after, index) {
     const { h, icons, charts, motion, derived: d } = ctx;
-    const g = d.goal;
+    // 0.6: race countdown or the fitness block line, and the prediction band (VeyvoFitness)
+    const gi = goalInfo(d, ctx.state);
+    const g = cardGoal(d, gi);
     const dist = fmt.km(g.distanceKm || d.profile.goalDistanceKm || 5, { trim: true });
     const hasTarget = Number.isFinite(g.target);
     const hasBest = Number.isFinite(g.best);
-    const goalLabel = hasTarget ? fmt.goal(d.profile) : typo(dist + ' km');
-    // 0.6: race countdown or the fitness block line, and the prediction band (VeyvoFitness)
-    const gi = goalInfo(d, ctx.state);
+    // a fitness goal reads 'Kondice · test na 5 km' (it has no target time by design), a race goal '5 km pod 20:00' or '10 km · bez cílového času'
+    const fitness = gi.type === 'fitness';
+    const goalLabel = fitness ? fmt.goal({ goalType: 'fitness' }) : hasTarget ? fmt.goal(d.profile) : typo(dist + ' km');
+    const goalSub = fitness ? t('goal.fitnessAt', { distance: dist }) : hasTarget ? null : t('goal.noTarget');
     const plan = activePlan(d);
     const planChip = gi.type === 'fitness' ? fitnessLine(d) : (gi.raceDate ? countdown(gi.raceDate, d.today) : null);
     const over = !!(d.plan && d.plan.finish && d.plan.finish.over);
@@ -767,7 +825,7 @@
     const top = h('div.home-goal-top',
       icons.get('flag', { className: 'home-goal-flag' }),
       h('h2.eyebrow', t('goal.eyebrow')),
-      h('b.home-goal-label', goalLabel, hasTarget ? null : h('span.faint', ' · ' + t('goal.noTarget'))),
+      h('b.home-goal-label', goalLabel, goalSub ? h('span.faint', ' · ' + typo(goalSub)) : null),
       planChip ? h('span', { class: ['chip', 'chip-sm', 'home-goal-chip', plan ? 'chip-accent' : null] }, planChip) : null,
       h('span.home-goal-end',
         hasBest ? h('span.home-goal-from', t('goal.bestFrom', { date: fmt.date(g.bestDate) })) : null,
@@ -806,17 +864,27 @@
       const questions = is5k && has('screening') && !(d.safety && d.safety.doctor) && !has('beginner');
       const easyOnly = has('beginner') || !!(d.safety && d.safety.doctor);
       const canTest = is5k && adv.allowed;
+      // the plan has its own test pending: point to it, never "now is not the right moment" next to a test the plan schedules
+      const planLed = is5k && !canTest && !questions && !easyOnly && has('planTest');
+      const planText = () => {
+        const mt = activePlan(d) && d.plan.test;
+        if (mt && mt.state === 'needsConfirm') return t('goal.emptyPlanConfirm');
+        const nt = nextPlanTest(d, ['timeTrial', 'talkTest']);
+        if (!nt) return t('goal.emptyPlanTestAny');
+        return t(nt.type === 'timeTrial' ? 'goal.emptyPlanTest' : 'goal.emptyPlanTalk', { when: fmt.relDay(nt.date, d.today) });
+      };
       const logBtn = () => h('button.btn.btn-secondary', { type: 'button', 'data-action': 'log-run', 'data-key': 'home-goal-log' }, icons.get('plus'), t('goal.logRun'));
+      const planBtn = () => h('a.btn.btn-secondary', { href: '#plan', 'data-nav': 'plan', 'data-key': 'home-goal-plan' }, icons.get('calendar'), t('next.openPlan'));
       const cta = canTest
         ? h('button.btn.btn-primary', { type: 'button', 'data-key': 'home-goal-test', onClick: () => {
           const tpl = (d.library || []).find(x => x.id === 'test5k');
           openWorkout(tpl ? tpl.workout : null, null, 'test5k');
         } }, icons.get('flag'), t('goal.test5k'))
         : questions ? h('button.btn.btn-secondary', { type: 'button', 'data-key': 'home-goal-questions', onClick: () => app.dialogs.open('planSetup', { reason: 'screening' }) }, icons.get('checklist'), t('goal.questions'))
-          : easyOnly ? null : logBtn();
+          : easyOnly ? null : planLed ? planBtn() : logBtn();
       const empty = h('div.home-goal-empty',
         h('p.home-goal-empty-title', easyOnly ? t('goal.emptyEasyTitle') : t('goal.emptyTitle', { distance: dist })),
-        h('p.home-goal-empty-text', canTest ? t('goal.empty5k') : questions ? t('goal.emptyQuestions') : easyOnly ? t('goal.emptyEasy') : is5k ? t('goal.emptyNow') : t('goal.emptyOther', { distance: dist })),
+        h('p.home-goal-empty-text', canTest ? t('goal.empty5k') : questions ? t('goal.emptyQuestions') : easyOnly ? t('goal.emptyEasy') : planLed ? planText() : is5k ? t('goal.emptyNow') : t('goal.emptyOther', { distance: dist })),
         cta ? h('div.btn-row', cta) : null);
       card.append(h('div.home-goal-nofig', figs, empty));
       const stats = h('dl.home-gstats');
@@ -957,6 +1025,8 @@
     } else advice = t('next.easyFeel');
     if (race && race.text) advice = typo(race.text);
     if (advice) body.append(h('p.home-next-advice', advice));
+    const target = race ? '' : planTarget(s);
+    if (target) body.append(h('p.home-next-target', { 'data-key': 'home-next-target' }, target));
     if (basis) body.append(h('p.home-next-basis', basis));
     if (s.kind === 'plan' && s.softened) body.append(h('p.home-next-softened', { 'aria-live': 'polite' }, icons.get('info', { size: 15 }), h('span', t('plan.softened'))));
 
@@ -1007,6 +1077,53 @@
       after.push(() => motion.countUp(figNum, target, { from: 0, delay: 220, format: v => (Number.isInteger(target) ? String(Math.round(v)) : fmt.km(v)) }));
     }
     return card;
+  }
+
+  /**
+   * The target line of a plan session under its purpose: 'Úseky 3:59–4:04 /km' (a paced step inside a repeat),
+   * 'Tempo 4:25–4:30 /km', and for easy and long runs the easy pace and the heart-rate cap
+   * ('Tempo 5:53–6:18 /km · Tep do 150 tep/min'). The fast part of a long run is never shown as the pace of the
+   * whole run: it follows, labelled ('Závěr 3 km 4:43–4:49 /km', 'Úseky 2× 3 km 5:23–5:26 /km'), or is left out
+   * when it cannot be named. The same numbers as the planner's description and the watch steps; a test, a race and
+   * a run-walk session get none ('' then).
+   */
+  function planTarget(s) {
+    if (!s || s.kind !== 'plan' || !s.workout || !Array.isArray(s.workout.steps)) return '';
+    const P = root.VeyvoPlanner;
+    const spec = P && P.SESSION_TYPES ? P.SESSION_TYPES[s.sessionType] : null;
+    const family = spec ? spec.family : null;
+    if (!family || family === 'test' || family === 'race' || s.sessionType === 'runWalk') return '';
+    let pace = null, hr = null;
+    const visit = (st, rep) => {
+      if (!st || st.intensity !== 'active' || !st.target) return;
+      if (!pace && st.target.type === 'pace' && st.target.fastSecPerKm > 0 && st.target.slowSecPerKm > 0) {
+        const m = st.duration && st.duration.type === 'distance' && st.duration.meters > 0 ? st.duration.meters : null;
+        pace = { fast: st.target.fastSecPerKm, slow: st.target.slowSecPerKm, inRepeat: !!rep, reps: rep ? rep.count : null, km: m ? m / 1000 : null };
+      }
+      if (hr === null && st.target.type === 'hr' && st.target.highBpm > 0) hr = Math.round(st.target.highBpm);
+    };
+    s.workout.steps.forEach(item => {
+      if (item && item.kind === 'repeat' && Array.isArray(item.steps)) item.steps.forEach(x => visit(x, item));
+      else visit(item, null);
+    });
+    const range = x => ({ fast: fmt.pace(x.fast), slow: fmt.pace(x.slow) });
+    const easyLike = family === 'easy' || family === 'long';
+    if (!easyLike) {
+      return pace ? typo(t(pace.inRepeat ? 'next.targetReps' : 'next.targetPace', range(pace))) : '';
+    }
+    // easy and long runs: the planner's easy zone (as in the description) and the heart-rate cap of the watch steps
+    const zones = s.session && s.session.ctx && s.session.ctx.zones;
+    const easy = zones && zones.easy && zones.easy.fast > 0 && zones.easy.slow > 0 ? zones.easy : null;
+    const bits = [];
+    if (easy) bits.push(t('next.targetPace', range(easy)));
+    if (hr !== null) bits.push(t('next.targetHr', { bpm: hr }));
+    // a paced step in an easy or long run is its fast part (a fast finish, marathon-pace segments)
+    if (pace && pace.km) {
+      const km = fmt.km(pace.km, { trim: true });
+      if (pace.inRepeat && pace.reps > 0) bits.push(t('next.targetSegments', Object.assign({ reps: pace.reps, km }, range(pace))));
+      else if (!pace.inRepeat) bits.push(t('next.targetFinish', Object.assign({ km }, range(pace))));
+    }
+    return bits.length ? typo(bits.join(' · ')) : '';
   }
 
   /** Purpose sentence of a plan session (planner.session.<type>.purpose), else the workout description. */
@@ -1100,6 +1217,27 @@
     return section;
   }
 
+  /** The earlier of the first logged run and the plan's creation (the same rule as the plan board's weekView). */
+  function trackingSince(d, state) {
+    const stored = state && state.training && state.training.plan;
+    let first = stored && Runs.isDateKey(stored.createdAt) ? stored.createdAt : null;
+    (d.runs || []).forEach(r => {
+      const key = r && typeof r.date === 'string' ? r.date.slice(0, 10) : '';
+      if (Runs.isDateKey(key) && (!first || key < first)) first = key;
+    });
+    return first || d.today;
+  }
+
+  /** A past running day without a run since the app knows the runner; a day before that (trackingSince) is not "Bez záznamu". */
+  function isMissedDay(d, day, state) {
+    return !!(day && day.isPast && d.hasRuns && day.date >= trackingSince(d, state));
+  }
+  /** The cell's tone class (is-<tone>) for its status; it agrees with the label, so a day before tracking is not muted as missed. */
+  function dayTone(d, day, status, state) {
+    if (status === 'available') return isMissedDay(d, day, state) ? 'missed' : 'run';
+    return { done: 'done', planned: 'plan', rest: 'rest', today: 'run' }[status] || 'run';
+  }
+
   function dayCell(ctx, day, s, i) {
     const { h, icons, derived: d } = ctx;
     const today = d.today;
@@ -1116,7 +1254,7 @@
     if (status !== 'done' && (planned || isTodaySession || ps) && day.date >= today) status = 'planned';
     // with a plan, a future day without a plan session is a rest day (the engine's run does not apply)
     else if (plan && status !== 'done' && day.date >= today) status = 'rest';
-    const cls = ['home-day', 'is-' + ({ done: 'done', planned: 'plan', rest: 'rest', today: 'run', available: day.isPast ? 'missed' : 'run' }[status] || 'run'), day.isToday && 'is-today', 'pop'];
+    const cls = ['home-day', 'is-' + dayTone(d, day, status, ctx.state), day.isToday && 'is-today', 'pop'];
     let badge = null, txt = null, aria = '', onClick = null;
 
     if (status === 'done') {
@@ -1147,7 +1285,7 @@
       txt = h('span.home-day-txt', label, day.isToday && d.recoveryToday ? h('span.home-day-note', t('week.recovery')) : null);
       aria = t('week.ariaDay', { day: longDay, text: label });
     } else {
-      const missed = day.isPast && d.hasRuns;
+      const missed = isMissedDay(d, day, ctx.state);
       if (day.isToday) badge = h('span.home-day-badge', t('week.today'));
       const label = missed ? t('week.missed') : t('week.runDay');
       txt = h('span.home-day-txt', label, day.isToday && d.recoveryToday ? h('span.home-day-note', t('week.recovery')) : null);

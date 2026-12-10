@@ -343,18 +343,18 @@
         },
         intervals400: {
           name: 'Úseky {reps}× {distanceM} m',
-          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m v tempu {paceFast}–{paceSlow} /km, tedy o něco rychleji než cílové tempo {goalPace} /km. Mezi úseky {recoveryM} m klusu, na závěr vyklus {cooldownMin} min.',
-          descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m svižně, o něco rychleji než závodní tempo na 5 km. Mezi úseky {recoveryM} m klusu, na závěr vyklus {cooldownMin} min.'
+          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m v tempu {paceFast}–{paceSlow} /km, svižně a uvolněně. Mezi úseky {recoveryM} m klusu, na závěr výklus {cooldownMin} min.',
+          descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m svižně, o něco rychleji než závodní tempo na 5 km. Mezi úseky {recoveryM} m klusu, na závěr výklus {cooldownMin} min.'
         },
         intervals1k: {
           name: 'Úseky {reps}× {distanceKm} km',
-          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v cílovém tempu {paceFast}–{paceSlow} /km. Mezi úseky {recoveryMin} min klusu, na závěr vyklus {cooldownMin} min.',
-          descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v tempu, které chceš udržet v závodě na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr vyklus {cooldownMin} min.'
+          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v intervalovém tempu {paceFast}–{paceSlow} /km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.',
+          descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v tempu, které chceš udržet v závodě na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.'
         },
         threshold: {
           name: 'Tempo {reps}× {distanceKm} km',
-          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v tempu {paceFast}–{paceSlow} /km, tedy o něco pomaleji než tvé současné tempo na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr vyklus {cooldownMin} min.',
-          descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km „příjemně ztěžka“, o něco pomaleji než závodní tempo na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr vyklus {cooldownMin} min.'
+          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v tempu {paceFast}–{paceSlow} /km, tedy o něco pomaleji než tvé současné tempo na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.',
+          descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km „příjemně ztěžka“, o něco pomaleji než závodní tempo na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.'
         },
         long: {
           name: 'Dlouhý běh {distanceKm} km',
@@ -363,7 +363,7 @@
         },
         test5k: {
           name: 'Test {distanceKm} km',
-          description: 'Rozklus {warmupMin} min, pak {distanceKm} km naplno a vyklus {cooldownMin} min. Výsledek zapiš jako Test 5 km, tempa tréninků se podle něj přepočítají.',
+          description: 'Rozklus {warmupMin} min, pak {distanceKm} km naplno a výklus {cooldownMin} min. Výsledek zapiš jako Test 5 km, tempa tréninků se podle něj přepočítají.',
           stepLabel: 'Naplno'
         }
       },
@@ -388,12 +388,12 @@
         },
         intervals400: {
           name: 'Reps {reps}× {distanceM} m',
-          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceM} m at {paceFast}–{paceSlow} /km, a little faster than your goal pace of {goalPace} /km. Jog {recoveryM} m between reps and cool down for {cooldownMin} min.',
+          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceM} m at {paceFast}–{paceSlow} /km, quick and relaxed. Jog {recoveryM} m between reps and cool down for {cooldownMin} min.',
           descriptionByFeel: 'Warm up for {warmupMin} min, then run {reps}× {distanceM} m briskly, a little faster than your 5 km race pace. Jog {recoveryM} m between reps and cool down for {cooldownMin} min.'
         },
         intervals1k: {
           name: 'Reps {reps}× {distanceKm} km',
-          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceKm} km at goal pace, {paceFast}–{paceSlow} /km. Jog for {recoveryMin} min between reps and cool down for {cooldownMin} min.',
+          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceKm} km at interval pace, {paceFast}–{paceSlow} /km. Jog for {recoveryMin} min between reps and cool down for {cooldownMin} min.',
           descriptionByFeel: 'Warm up for {warmupMin} min, then run {reps}× {distanceKm} km at the pace you want to hold in a 5 km race. Jog for {recoveryMin} min between reps and cool down for {cooldownMin} min.'
         },
         threshold: {
@@ -626,7 +626,7 @@
 
   const WORDS = Object.freeze({
     cs: {
-      warmup: 'rozklus', cooldown: 'vyklus', recovery: 'klus', rest: 'pauza', active: 'běh', activeInRepeat: 'úsek',
+      warmup: 'rozklus', cooldown: 'výklus', recovery: 'klus', rest: 'pauza', active: 'běh', activeInRepeat: 'úsek',
       pace: ' v tempu {range} /km', hr: ' při tepu {range} tep/min', upTo: 'do {high}', untilLap: ' do stisku tlačítka Lap'
     },
     en: {
@@ -674,7 +674,7 @@
 
   /**
    * toLines(workout, locale) -> string[] (one line per top-level step or repeat); throws if invalid.
-   *   cs: ['Rozklus 15 min', '6× (400 m v tempu 3:50–3:57 /km, 200 m klus)', 'Vyklus 10 min']
+   *   cs: ['Rozklus 15 min', '6× (400 m v tempu 3:50–3:57 /km, 200 m klus)', 'Výklus 10 min']
    *   en: ['Warm-up 15 min', '6× (400 m at 3:50–3:57 /km, 200 m jog)', 'Cool-down 10 min']
    */
   function toLines(workout, locale) {

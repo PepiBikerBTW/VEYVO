@@ -130,7 +130,7 @@ test('(b) 15 min warm-up + 6 x (400 m @ 3:50-3:57, 200 m jog) + 10 min cool-down
       targetType: 'open', targetValue: 0, intensity: 'recovery' },
     { messageIndex: 3, durationType: 'repeatUntilStepsCmplt', durationValue: 1, durationStep: 1,
       targetType: 'open', targetValue: 6, repeatSteps: 6 },
-    { messageIndex: 4, wktStepName: 'Vyklus', durationType: 'time', durationValue: 600000, durationTime: 600,
+    { messageIndex: 4, wktStepName: 'Výklus', durationType: 'time', durationValue: 600000, durationTime: 600,
       targetType: 'open', targetValue: 0, intensity: 'cooldown' }
   ]);
   const rep = d.messages.workoutStepMesgs[1];
@@ -149,7 +149,7 @@ test('(c) heart-rate targets are bpm + 100 and open steps wait for the Lap butto
       targetType: 'heartRate', targetValue: 0, customTargetValueLow: 240, customTargetValueHigh: 255,
       customTargetHeartRateLow: 240, customTargetHeartRateHigh: 255, intensity: 'active' },
     { messageIndex: 2, wktStepName: 'Pauza', durationType: 'open', targetType: 'open', targetValue: 0, intensity: 'rest' },
-    { messageIndex: 3, wktStepName: 'Vyklus', durationType: 'distance', durationValue: 100000, durationDistance: 1000,
+    { messageIndex: 3, wktStepName: 'Výklus', durationType: 'distance', durationValue: 100000, durationDistance: 1000,
       targetType: 'heartRate', targetValue: 0, customTargetValueLow: 210, customTargetValueHigh: 230,
       customTargetHeartRateLow: 210, customTargetHeartRateHigh: 230, intensity: 'cooldown' }
   ]);
