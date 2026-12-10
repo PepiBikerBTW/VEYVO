@@ -748,7 +748,7 @@
 
   UI.home = {
     MESSAGES, focusSession, headline, noteTag, noteTags, figure, weekPlannedKm, runTypeForTemplate, recoveryReasons, whenPhrase, paceBasis,
-    activePlan, planSessionOn, planWeekOf, planSession, sessionName, pendingProposals, proposalKind, countdown, goalInfo, cardGoal, fitnessLine, nextPlanTest, planTarget, trackingSince, logPrefill
+    activePlan, planSessionOn, planWeekOf, planSession, sessionName, pendingProposals, proposalKind, countdown, goalInfo, cardGoal, fitnessLine, nextPlanTest, planTarget, trackingSince, dayTone, logPrefill
   };
 
   // ================================================================ rendering
@@ -1209,6 +1209,16 @@
     return first || d.today;
   }
 
+  /** A past running day without a run since the app knows the runner; a day before that (trackingSince) is not "Bez záznamu". */
+  function isMissedDay(d, day, state) {
+    return !!(day && day.isPast && d.hasRuns && day.date >= trackingSince(d, state));
+  }
+  /** The cell's tone class (is-<tone>) for its status; it agrees with the label, so a day before tracking is not muted as missed. */
+  function dayTone(d, day, status, state) {
+    if (status === 'available') return isMissedDay(d, day, state) ? 'missed' : 'run';
+    return { done: 'done', planned: 'plan', rest: 'rest', today: 'run' }[status] || 'run';
+  }
+
   function dayCell(ctx, day, s, i) {
     const { h, icons, derived: d } = ctx;
     const today = d.today;
@@ -1225,7 +1235,7 @@
     if (status !== 'done' && (planned || isTodaySession || ps) && day.date >= today) status = 'planned';
     // with a plan, a future day without a plan session is a rest day (the engine's run does not apply)
     else if (plan && status !== 'done' && day.date >= today) status = 'rest';
-    const cls = ['home-day', 'is-' + ({ done: 'done', planned: 'plan', rest: 'rest', today: 'run', available: day.isPast ? 'missed' : 'run' }[status] || 'run'), day.isToday && 'is-today', 'pop'];
+    const cls = ['home-day', 'is-' + dayTone(d, day, status, ctx.state), day.isToday && 'is-today', 'pop'];
     let badge = null, txt = null, aria = '', onClick = null;
 
     if (status === 'done') {
@@ -1256,8 +1266,7 @@
       txt = h('span.home-day-txt', label, day.isToday && d.recoveryToday ? h('span.home-day-note', t('week.recovery')) : null);
       aria = t('week.ariaDay', { day: longDay, text: label });
     } else {
-      // a running day before the app knew anything (the first logged run, or the plan's creation) is not "Bez záznamu"
-      const missed = day.isPast && d.hasRuns && day.date >= trackingSince(d, ctx.state);
+      const missed = isMissedDay(d, day, ctx.state);
       if (day.isToday) badge = h('span.home-day-badge', t('week.today'));
       const label = missed ? t('week.missed') : t('week.runDay');
       txt = h('span.home-day-txt', label, day.isToday && d.recoveryToday ? h('span.home-day-note', t('week.recovery')) : null);

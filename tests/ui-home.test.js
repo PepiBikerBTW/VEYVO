@@ -393,4 +393,12 @@ test('week strip: days before the first logged run or the plan are not "Bez záz
   assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-29' } } }), '2026-11-29');
   assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-20' } } }), '2026-11-20');
   assert.equal(Home.trackingSince({ runs: [], today: '2026-12-02' }, {}), '2026-12-02');
+  // the cell's class agrees with its label: a running day before tracking is a plain running day, not muted as missed
+  const dd = { runs: [{ date: '2026-11-29' }], today: '2026-12-02', hasRuns: true };
+  const state = { training: { plan: { createdAt: '2026-11-29' } } };
+  assert.equal(Home.dayTone(dd, { date: '2026-11-24', isPast: true }, 'available', state), 'run');
+  assert.equal(Home.dayTone(dd, { date: '2026-12-01', isPast: true }, 'available', state), 'missed');
+  assert.equal(Home.dayTone(dd, { date: '2026-12-03', isPast: false }, 'available', state), 'run');
+  assert.equal(Home.dayTone(Object.assign({}, dd, { hasRuns: false }), { date: '2026-12-01', isPast: true }, 'available', state), 'run');
+  assert.deepEqual(['done', 'planned', 'rest', 'today'].map(st => Home.dayTone(dd, { date: '2026-11-24', isPast: true }, st, state)), ['done', 'plan', 'rest', 'run']);
 });
