@@ -2075,8 +2075,14 @@
     // first week. It counts effortPace.capacity there; the weeks are still sized and capped with the real paces.
     // Without a score the pace of logged runs counts no faster than effortPace.capacity there either (review: a fast 8 km
     // logged as a "run" on the setup day lifted a declared 55 km plan's peak from 40.5 to 50 km).
+    // A log of easy running (3+ runs in the pace window) keeps counting at its own pace (re-review: weeks at 4:50 /km
+    // sized a 10 km plan to 62 km before; the clamp froze it at 52.5). One or two runs are thin evidence, whether logged
+    // today or the day before, so they count no faster than the clamp.
     const guessed = !zones && level !== 'beginner' && runsPace(paceRuns, today) === null;
-    const capPace = zones ? easyPace : guessed ? Math.min(easyPace, PARAMS.effortPace.capacity) : Math.max(easyPace, PARAMS.effortPace.capacity);
+    const steadyLog = !zones && paceRuns.filter(r => runDate(r) >= addDays(today, -60) && ['easy', 'run', 'long'].includes(r.type) && !isHardRun(r)).length >= 3;
+    const capPace = zones || steadyLog ? easyPace
+      : guessed ? Math.min(easyPace, PARAMS.effortPace.capacity)
+      : Math.max(easyPace, PARAMS.effortPace.capacity);
     const longPace = zones ? zones.easy.slow : capPace * 1.04;
     const marathonSlow = isMarathonSlow(assessment, easyPace);
     const ctx = makeCtx(zones, null, easyPace, 'cs', { level });

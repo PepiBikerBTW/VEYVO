@@ -291,3 +291,18 @@ test('no score: a fast run of the setup day does not size the plan, and a hard r
   assert.deepEqual(plan(hard('run')), plan(hard('tempo')));
   assert.deepEqual(firstWeek('run'), firstWeek('tempo'));
 });
+
+test('no score but weeks of logged easy runs: the plan is sized at their pace, as before (the 6:00 clamp is only for one or two runs)', () => {
+  // re-review blocker: clamping every no-score runner to 6:00 froze a 10 km plan from 6 weeks at 4:50 /km at 52.5 km
+  const days = [0, 1, 3, 5];
+  const runs = [];
+  for (let w = 6; w >= 1; w--) days.forEach((d, i) => {
+    const date = addDays('2026-11-30', -7 * w + d);
+    const long = i === days.length - 1, km = long ? 17.5 : 10.8;
+    runs.push({ id: 'e' + w + '_' + d, source: 'manual', date, type: long ? 'long' : 'easy', distance: km, movingSeconds: Math.round(km * 290), effort: 3, completion: 'full', note: '' });
+  });
+  const s = setup({ weeklyKm: 50, days, runs, goal: { goalType: 'race', goalDistanceKm: 10, targetSeconds: null, raceDate: '2027-03-21' } });
+  assert.equal(s.assess(TODAY).zones, null, 'no score');
+  const peak = Math.max(...s.training.plan.weeks.map(w => w.plannedKm));
+  assert.ok(peak >= 60, 'peak ' + peak + ' (52.5 when the 6:00 clamp applied to these runs)');
+});
