@@ -161,7 +161,8 @@
         paceSlower: 'Tempo o {s} pomalejší než {what} {date} ({distance}, {pace}).',
         paceSame: 'Stejné tempo jako {what} {date} ({distance}, {pace}).',
         compareNone: 'Zatím nemáš podobný běh, se kterým by šel porovnat.',
-        compareStructured: 'Trénink s úseky porovnáme, až poběžíš stejný znovu. Průměrné tempo s rozklusem a meziklusy o formě nic neříká.',
+        compareSession: 'Až poběžíš stejný trénink z plánu znovu, porovnáme je. Průměrné tempo celého tréninku i s rozklusem o formě nic neříká.',
+        compareStructured: 'Průměrné tempo rychlého tréninku i s rozklusem a výklusem o formě nic neříká, proto ho neporovnáváme.',
         next: 'Další běh',
         nextEasy: '{date} · {km} km lehce',
         nextBack: '{date} · {min}–{max} min lehce',
@@ -328,7 +329,8 @@
         paceSlower: 'Pace {s} slower than your {what} on {date} ({distance}, {pace}).',
         paceSame: 'Same pace as your {what} on {date} ({distance}, {pace}).',
         compareNone: 'No similar run to compare with yet.',
-        compareStructured: 'A session with reps is compared once you run the same one again. Its average pace, with the warm-up and jogs, says little about your form.',
+        compareSession: 'Once you run the same plan session again, we compare the two. The average pace of the whole session, warm-up included, says little about your form.',
+        compareStructured: 'The average pace of a fast session, with the warm-up and cool-down, says little about your form, so we do not compare it.',
         next: 'Next run',
         nextEasy: '{date} · {km} km easy',
         nextBack: '{date} · {min}–{max} min easy',
@@ -562,6 +564,16 @@
       if (score < bestScore - 1e-9 || (Math.abs(score - bestScore) <= 1e-9 && best && r.date > best.date)) { best = r; bestScore = score; }
     }
     return best;
+  }
+  /**
+   * The text when similarRun finds nothing: a run logged for a fast plan session waits for the same session
+   * ('compareSession'); a structured run without one (intervals or tempo from Strava or the form) is never compared
+   * by its average pace ('compareStructured'); any other run has no similar run yet ('compareNone').
+   */
+  function compareNoneKey(run, kindOf) {
+    const kind = typeof kindOf === 'function' ? kindOf : () => null;
+    if (run && kind(run) !== null) return 'compareSession';
+    return run && STRUCTURED_TYPES.indexOf(run.type) >= 0 ? 'compareStructured' : 'compareNone';
   }
   /** Time delta for the same distance (|delta| <= 50 m), otherwise pace delta per km. Negative = faster. */
   function compareRuns(run, other) {
@@ -1458,10 +1470,7 @@
   function compareBlock(run, d) {
     const kindOf = r => sessionKindOf(d, r);
     const other = similarRun(d.runs, run, kindOf);
-    if (!other) {
-      const structured = STRUCTURED_TYPES.indexOf(run.type) >= 0 || kindOf(run) !== null;
-      return h('div.rd-cmp', icons.get('bar-chart'), h('p', t(structured ? 'result.compareStructured' : 'result.compareNone')));
-    }
+    if (!other) return h('div.rd-cmp', icons.get('bar-chart'), h('p', t('result.' + compareNoneKey(run, kindOf))));
     const c = compareRuns(run, other);
     const what = typeLower(other.type);
     const date = fmt.date(other.date, 'short');
@@ -1707,7 +1716,7 @@
 
   UI.runDialog = {
     normalizeTime, parseTime, normalizeDistance, parseDistance, effortBand, splitPain, painLine, joinNote,
-    similarRun, sessionKindOf, prefillWhat, compareRuns, resultNotes, watchParams, nextLine, MESSAGES,
+    similarRun, compareNoneKey, sessionKindOf, prefillWhat, compareRuns, resultNotes, watchParams, nextLine, MESSAGES,
     painOf, planSessionFor, needsRaceQuestions, parseHr, feedbackPatch, classification, proposalFor, planReadyAfter,
     FEELS, COMPLETIONS, COURSES, PAIN_AREAS
   };

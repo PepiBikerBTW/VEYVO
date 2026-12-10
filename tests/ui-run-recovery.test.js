@@ -114,7 +114,17 @@ test('result comparison: a fast session is compared only with the same session, 
   assert.equal(RD.similarRun(runs, runs[2], kindOf), null, 'not the hill session, not the easy run');
   assert.equal(RD.similarRun(runs, { id: 'x', date: '2026-12-30', type: 'intervals', distance: 8, movingSeconds: 2800 }, kindOf), null, 'reps without a plan session: no pace comparison');
   assert.equal(RD.similarRun(runs, { id: 'y', date: '2026-12-30', type: 'easy', distance: 8.2, movingSeconds: 2950 }, kindOf).id, 'e', 'an easy run is compared with an easy run, never with reps');
-  for (const locale of ['cs', 'en']) assert.ok(RD.MESSAGES[locale].result.compareStructured, locale);
+  for (const locale of ['cs', 'en']) assert.ok(RD.MESSAGES[locale].result.compareStructured && RD.MESSAGES[locale].result.compareSession, locale);
+  // without a match: only a plan session promises a later comparison; intervals or tempo without one are never compared
+  assert.equal(RD.compareNoneKey(runs[2], kindOf), 'compareSession');
+  assert.equal(RD.compareNoneKey({ id: 'x', type: 'intervals', distance: 8 }, kindOf), 'compareStructured');
+  assert.equal(RD.compareNoneKey({ id: 't', type: 'tempo', distance: 8 }, kindOf), 'compareStructured');
+  assert.equal(RD.compareNoneKey({ id: 'z', type: 'easy', distance: 8 }, kindOf), 'compareNone');
+  for (const locale of ['cs', 'en']) {
+    const r = RD.MESSAGES[locale].result;
+    assert.doesNotMatch(r.compareStructured, /znovu|again/, 'no promise that is never kept (' + locale + ')');
+    assert.doesNotMatch(r.compareStructured, /úsek|meziklus|reps|jogs/i, 'a tempo run has no reps (' + locale + ')');
+  }
 });
 
 test('recovery verdict uses the same rule as derived.recoveryAdvice (fatigue >= 8 or soreness >= 7)', () => {
