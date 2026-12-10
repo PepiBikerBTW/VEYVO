@@ -1,0 +1,141 @@
+// VEYVO coaching review (owner: about 8 km in 35 min three times a week, 5 km goal under 20:00): the fast main set grows
+// over the plan (not only the warm-up), a small week keeps its reps with the compact warm-up, a 3-day 5 km plan
+// alternates VO2max and threshold work and has strides, the plan made without paces still grows, and on three days the
+// easy run is not left a short jog. docs/plan-engine.md §5.2.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+
+const P = require('../src/core/planner.js');
+const Fit = require('../src/core/fitness.js');
+
+const TODAY = '2026-12-06';                     // a Sunday: the plan starts on Monday 2026-12-07
+const CLEARED = [false, false, false, false, false, false, false];
+const addDays = (d, n) => { const t = new Date(d + 'T12:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const G5 = { goalType: 'race', goalDistanceKm: 5, targetSeconds: 1200, raceDate: null };
+const FIT = { goalType: 'fitness' };
+
+/** Four weeks of 3 x 8 km in 35 min at 145 bpm before the plan (the owner), on the plan's days. */
+function history(days, weeks) {
+  const out = [];
+  for (let w = weeks; w >= 1; w--) for (const d of days) out.push({ id: 'h' + w + '_' + d, source: 'manual', date: addDays('2026-11-30', -7 * (w - 1) + d), type: 'run', distance: 8, movingSeconds: 2100, averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
+  return out.filter(r => r.date < TODAY);
+}
+function setup(o) {
+  const opt = Object.assign({ weeklyKm: 24, goal: G5, days: [1, 3, 5] }, o);
+  const profile = Object.assign({ days: opt.days, birthYear: 1990 }, opt.goal);
+  const intake = { level: 'runner', weeklyKm: opt.weeklyKm, weeklyKmAt: TODAY, longestKm: null, longestKmAt: TODAY, at: TODAY };
+  const training = { intake, safety: { screening: { version: 1, at: TODAY, answers: CLEARED.slice(), cleared: true }, firstMarathonAdvice: null }, fitness: [], dismissed: [], overrides: [], history: [], predictions: [] };
+  const runs = (opt.runs || []).slice();
+  const assess = today => Fit.assess({ runs, profile, training, today });
+  const g = P.generate({ profile, intake, safety: training.safety, runs, today: TODAY, training, assessment: assess(TODAY) });
+  assert.equal(g.ok, true, JSON.stringify(g.errors));
+  training.plan = g.plan;
+  const mat = today => P.materialize({ plan: training.plan, assessment: assess(today), runs, training, profile, recoveryLogs: [], plannedWorkouts: [], today, locale: 'cs' });
+  return { g, runs, profile, training, mat, assess };
+}
+/** Runs every session exactly as planned for `weeks` weeks (the 5 km test in 21:30, accepted), then materializes. */
+function follow(s, weeks) {
+  const start = s.training.plan.startDate;
+  for (let d = start; d < addDays(start, 7 * weeks); d = addDays(d, 1)) {
+    const m = s.mat(d);
+    const x = m.today;
+    if (x) {
+      const T = P.SESSION_TYPES[x.type];
+      if (x.type === 'timeTrial') s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: 'test5k', distance: 5, movingSeconds: 1290, effort: 10, allOut: true, course: 'normal', planSessionId: x.id, completion: 'full', note: '' });
+      else s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: T.runType, distance: x.plannedKm, movingSeconds: Math.round(x.plannedMinutes * 60), effort: T.rpe, averageHeartrate: T.family === 'quality' ? undefined : 140, planSessionId: x.id, completion: 'full', feel: 'asPlanned', note: '' });
+    }
+    const props = P.proposals({ assessment: s.assess(d), training: s.training, runs: s.runs, plan: s.training.plan, today: d, materialized: m, recoveryLogs: [], profile: s.profile });
+    for (const p of props) if (p.action.type === 'acceptFitness') s.training.fitness.push({ at: d, score: p.toScore, source: p.kind === 'initial' ? 'initial' : 'anchor', runIds: p.evidenceRunIds, fromScore: p.fromScore });
+  }
+  return s.mat(addDays(start, 7 * weeks));
+}
+const fastWork = w => w.days.filter(d => d.session && P.SESSION_TYPES[d.session.type].family === 'quality').reduce((a, d) => a + (d.session.work.I || 0) + (d.session.work.T || 0), 0);
+
+for (const [label, goal] of [['5 km goal', G5], ['fitness', FIT]]) {
+  for (const km of [20, 24, 30]) {
+    test('owner case (' + label + ', 3 days, ' + km + ' km, 3 x 8 km logged): the VO2max / threshold work grows over the plan', () => {
+      const s = setup({ goal, weeklyKm: km, runs: history([1, 3, 5], 4) });
+      const m = follow(s, 10);
+      const weeks = m.weeks.slice(0, 10);
+      const build = weeks.filter(w => w.kind === 'build' && ['build', 'specific'].includes(w.phase) && fastWork(w) > 0);
+      assert.ok(build.length >= 3, weeks.map(w => w.kind + '/' + w.phase).join(' '));
+      const first = fastWork(build[0]), last = fastWork(build[build.length - 1]);
+      assert.ok(last >= 1.3 * first - 1e-9, 'fast work ' + build.map(w => fastWork(w).toFixed(1)).join(' '));
+      // the specific phase does not start the progression again, and the caps hold (validatePlan: qualityCap with the week's floor)
+      for (const w of weeks) assert.ok(w.qualityFloorKm >= 30 && w.qualityFloorKm <= 40, String(w.qualityFloorKm));
+      assert.deepEqual(P.validatePlan(m, { runs: s.runs }).violations.filter(v => v.code === 'qualityCap' || v.code === 'easyShare'), []);
+      // the main set carries the growth: the last build week's main set is not the first one's padded with a longer warm-up
+      const lastQ = build[build.length - 1].days.find(d => d.session && P.SESSION_TYPES[d.session.type].family === 'quality').session;
+      const firstQ = build[0].days.find(d => d.session && P.SESSION_TYPES[d.session.type].family === 'quality').session;
+      assert.notDeepEqual([lastQ.type, lastQ.params.reps, lastQ.params.m, lastQ.params.km], [firstQ.type, firstQ.params.reps, firstQ.params.m, firstQ.params.km]);
+    });
+  }
+}
+
+test('the quality floor grows only in build weeks of the build and specific phases, with paces', () => {
+  assert.deepEqual(P.capsFor(20), P.capsFor(20, 30));
+  assert.equal(P.capsFor(20).I, 2.4);
+  assert.equal(P.capsFor(20, 40).I, 3.2);
+  assert.equal(P.capsFor(20, 60).I, 3.2, 'never above qualityCap.progress.maxWeekKm');
+  assert.equal(P.capsFor(50, 40).I, 4);
+  // no paces (no score yet): the Daniels floor of 30 km stays
+  const s = setup({ runs: history([1, 3, 5], 4) });
+  const m = s.mat(TODAY);
+  assert.ok(m.weeks.every(w => w.qualityFloorKm === 30), m.weeks.map(w => w.qualityFloorKm).join(' '));
+});
+
+test('3-day 5 km plan: VO2max and threshold work alternate, and an easy run has strides', () => {
+  const s = setup({ runs: history([1, 3, 5], 4) });
+  const m = follow(s, 10);
+  const weeks = m.weeks.slice(0, 10);
+  const types = weeks.filter(w => w.kind === 'build' && w.phase === 'build').map(w => w.days.filter(d => d.session && P.SESSION_TYPES[d.session.type].family === 'quality').map(d => d.session.type)).flat();
+  assert.ok(types.includes('intervals') && (types.includes('cruise') || types.includes('tempo')), types.join(' '));
+  const strides = weeks.flatMap(w => w.days).filter(d => d.session && d.session.type === 'easy' && d.session.params.strides);
+  assert.ok(strides.length >= 4, 'easy runs with strides: ' + strides.length);
+  // never on the day before the long run
+  for (const w of weeks) {
+    const long = w.days.find(d => d.session && P.SESSION_TYPES[d.session.type].family === 'long');
+    if (long) assert.ok(!w.days.some(d => d.session && d.session.params.strides && addDays(d.date, 1) === long.date), w.start);
+  }
+});
+
+test('a small week keeps the whole main set with the compact warm-up, and a cut main set gets no longer warm-up', () => {
+  // Wed / Fri / Sun, 20 km: long runs of 8-8.5 km, so the full 3 x 800 m session (8.1 km) does not fit under them
+  const s = setup({ weeklyKm: 20, days: [2, 4, 6] });
+  const m = follow(s, 7);
+  const q = m.weeks.slice(0, 7).filter(w => w.kind === 'build').flatMap(w => w.days).map(d => d.session).filter(x => x && x.type === 'intervals');
+  assert.ok(q.length >= 2, 'interval sessions: ' + q.length);
+  for (const x of q) assert.ok(x.params.reps >= 3, JSON.stringify(x.params));
+  // (any session whose reps were cut below the sized ones has no extra warm-up)
+  for (const w of m.weeks.slice(0, 7)) for (const d of w.days) {
+    const x = d.session;
+    if (x && x.type === 'intervals' && x.params.reps < 3) assert.ok(!(x.params.ext > 0), JSON.stringify(x.params));
+  }
+});
+
+test('no logged run and no score: a 3-day plan from 30 km still grows (not capped at the 7:00 fallback pace)', () => {
+  for (const km of [28, 30]) {
+    const s = setup({ weeklyKm: km });
+    const build = s.g.plan.weeks.filter(w => w.kind === 'build' && !w.tuneUp).map(w => w.plannedKm);
+    assert.ok(build[build.length - 1] >= km + 4, km + ': ' + build.join(' '));
+    assert.ok(Math.max(...s.g.plan.weeks.map(w => w.plannedLongKm || 0)) > 10, km + ': long ' + s.g.plan.weeks.map(w => w.plannedLongKm).join(' '));
+  }
+  // a run of today shows the pace too: the same plan as with that run logged the day before
+  const own = date => ({ id: 'own', source: 'manual', date, type: 'run', distance: 8, movingSeconds: 2100, averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
+  const a = setup({ weeklyKm: 30, runs: [own(TODAY)] }).g.plan.weeks.map(w => w.plannedKm);
+  const b = setup({ weeklyKm: 30, runs: [own(addDays(TODAY, -1))] }).g.plan.weeks.map(w => w.plannedKm);
+  assert.deepEqual(a, b);
+});
+
+test('three running days: the long run does not take all the growth, the easy run keeps 30 minutes', () => {
+  // 15 km declared, one 8 km run logged: a fitness plan on Tue / Thu / Sat (the easy run was a 3 km jog for 12 weeks)
+  const s = setup({ weeklyKm: 15, goal: FIT, runs: [{ id: 'own', source: 'manual', date: addDays(TODAY, -1), type: 'run', distance: 8, movingSeconds: 2100, averageHeartrate: 145, effort: 4, completion: 'full', note: '' }] });
+  const m = follow(s, 10);
+  const weeks = m.weeks.slice(4, 10).filter(w => w.kind === 'build' && w.days.some(d => d.session && P.SESSION_TYPES[d.session.type].family === 'quality'));
+  assert.ok(weeks.length >= 3);
+  for (const w of weeks) {
+    const easy = w.days.find(d => d.session && d.session.type === 'easy').session;
+    assert.ok(easy.plannedMinutes >= 25, w.start + ' easy ' + easy.plannedKm + ' km / ' + easy.plannedMinutes + ' min');
+  }
+  assert.deepEqual(P.validatePlan(m, { runs: s.runs }).violations, []);
+});
