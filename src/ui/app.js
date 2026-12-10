@@ -664,6 +664,9 @@
    * page re-rendered without entrance animations (render: 'shell' re-renders only the shell, false
    * nothing) -> 'state' event -> optional toast; undo: true adds an Undo action (VeyvoStore undo token
    * when the result carries one, otherwise the previous snapshot).
+   * 0.9.2: rebaseToast: 'caller' - a caller that shows its own toast right after (an import, a delete) gets the plan's
+   * lift or revert back as { rebased: { kind, message, action } } and the merged undo token as `undo`, and adds them
+   * to its toast; otherwise its toast would replace the plan's at once.
    */
   function update(mutator, options) {
     const o = options || {};
@@ -701,24 +704,25 @@
     // one toast: the lift's text joins the change's own toast (and its Undo, which takes both back); a change without
     // one (a new run, an import) gets the lift's toast with an Undo of the lift alone
     let co = o;
-    if (rebased && rebased.kind !== 'update') {
-      const msg = t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) });
-      if (o.toast || o.undo) co = Object.assign({}, o, { toast: (o.toast ? o.toast + ' ' : '') + msg, toastKind: 'info' });
-    }
+    const shown = rebased && rebased.kind !== 'update';
+    const msg = shown ? t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) }) : null;
+    const byCaller = o.rebaseToast === 'caller';
+    if (shown && !byCaller && (o.toast || o.undo)) co = Object.assign({}, o, { toast: (o.toast ? o.toast + ' ' : '') + msg, toastKind: 'info' });
     const done = commit(next, co, prev, undoToken);
     if (!done.ok) return { ok: false, saved: false, error: done.error, errors: [done.error], result, state: prev };
-    if (rebased && rebased.kind !== 'update' && co === o) {
-      const planId = rebased.planId;
-      toast(t(rebased.kind === 'revert' ? 'store.notice.planRebaseReverted' : 'store.notice.planRebased', { km: fmtKm(rebased.toKm) }), {
-        kind: 'info', duration: 10000,
-        action: rebased.kind === 'lift' ? { label: t('ui.toast.undo'), run: () => update(s => {
-          const r = Store.applyUndo(s, rebased.undo);
-          if (!r || !r.ok) return r;
-          return typeof Store.declineProposal === 'function' ? Store.declineProposal(r.state, 'rebase:' + planId, { today: todayKey }) : r;
-        }, { reason: 'undo', toast: t('ui.toast.undone') }) } : null
-      });
-    }
-    return { ok: true, state, prev, result, rebased: rebased ? { fromKm: rebased.fromKm, toKm: rebased.toKm } : null };
+    const action = shown ? rebaseUndoAction(rebased) : null;
+    if (shown && !byCaller && co === o) toast(msg, { kind: 'info', duration: 10000, action });
+    return { ok: true, state, prev, result, undo: undoToken,
+      rebased: rebased ? { kind: rebased.kind, fromKm: rebased.fromKm, toKm: rebased.toKm, message: msg, action } : null };
+  }
+  /** The Undo of a lift or a revert alone; an undone lift is not offered again for PARAMS.rebase.dismissDays. */
+  function rebaseUndoAction(rebased) {
+    const planId = rebased.planId;
+    return { label: t('ui.toast.undo'), run: () => update(s => {
+      const r = Store.applyUndo(s, rebased.undo);
+      if (!r || !r.ok || rebased.kind !== 'lift') return r;
+      return typeof Store.declineProposal === 'function' ? Store.declineProposal(r.state, 'rebase:' + planId, { today: todayKey }) : r;
+    }, { reason: 'undo', toast: t('ui.toast.undone') }) };
   }
 
   const REBASE_REASONS = new Set(['run-add', 'run-edit', 'run-delete', 'run-effort', 'run-feedback', 'run-merge', 'run-separate', 'strava-sync', 'health-import', 'account-merge', 'backup-merge']);
@@ -1308,15 +1312,17 @@
         const probe = Store.importStravaRuns(state, incoming);
         return probe.added > 0 || probe.updated > 0;
       })();
-      update(s => {
+      const r = update(s => {
         const r = Store.importStravaRuns(s, incoming);
         summary = r;
         const next = r.state;
         next.strava = Object.assign({}, next.strava, { connected: true, lastSync: new Date().toISOString(), lastError: null });
         return next;
-      }, { reason: 'strava-sync', render: changed ? true : 'shell' });
-      if (summary.added > 0) toast(t('ui.strava.imported', { n: summary.added }), { kind: 'success' });
-      else if (o.manual) toast(t('ui.strava.upToDate'), { kind: 'success' });
+      }, { reason: 'strava-sync', render: changed ? true : 'shell', rebaseToast: 'caller' });
+      const plan = r && r.rebased && r.rebased.message ? r.rebased : null;
+      const text = summary.added > 0 ? t('ui.strava.imported', { n: summary.added }) : o.manual ? t('ui.strava.upToDate') : '';
+      if (plan) toast((text ? text + ' ' : '') + plan.message, { kind: 'info', duration: 10000, action: plan.action });
+      else if (text) toast(text, { kind: 'success' });
       return { ok: true, added: summary.added, updated: summary.updated, ignored: summary.ignored };
     } catch (err) {
       stravaBusy = false;

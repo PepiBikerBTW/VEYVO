@@ -2064,6 +2064,7 @@
       if (habit) inputs.habit = habit;                           // M10: what the log says the runner already does
       inputs.longestSource = declaredCounts ? 'declared' : longestEstimated ? 'estimate' : 'log';
       if (fromRunsKm > 0) inputs.weeklySource = 'runs';               // 0.9: the last runs showed more than was declared
+      else if (weekly.source === 'log') inputs.weeklySource = 'log';  // 0.9.2: made from a 4-week log (rebaseFromRuns never lifts it)
       if (raced && !runs.some(r => Math.abs(daysBetween(runDate(r), raced.date)) <= 3 && runKm(r) >= 0.9 * raced.km)) inputs.raced = raced;
       if (attempted) inputs.attempted = attempted;
       if (lowBase) inputs.lowBase = true;                        // keeps the novice rules when the plan is too short for bridge weeks
@@ -4722,17 +4723,22 @@
    * (its own sessions of the same days by the same yardstick, this week's and next week's targets), so following the plan
    * never lifts it. The coming weeks keep their phase and kind (the recovery rhythm goes on) and only their km scale.
    * The lift remembers the weeks it replaced and the runs it came from (`rebasedFrom`): when one of them is deleted or
-   * made shorter or harder, the plan goes back (kind 'revert') and is lifted again from what is left. Only for a runner
-   * while the log is too short to give the weekly km; never for a beginner or walk-to-run (PARAMS.rebase).
+   * made shorter or harder within PARAMS.fromRuns.days of the lift, the plan goes back (kind 'revert') and is lifted again
+   * from what is left; after that the later runs carry the level and the lift stays (0.9.2). Runs already known when the plan
+   * or the last lift was made count on the plan's side, so following the plan after a setup-day run never lifts it.
+   * A plan made from declared km (or from a few runs) is also lifted when a 4-week log appears later (a Strava or Health
+   * import); a plan made from a log never is (no volume ratchet). Never for a beginner or walk-to-run (PARAMS.rebase).
    */
-  function rebaseFromRuns(plan, input) {
+  function rebaseFromRuns(plan, input, internal) {
     const R = PARAMS.rebase, F = PARAMS.fromRuns;
     if (!isObject(plan) || !isObject(input) || !isDateKey(input.today) || !Array.isArray(plan.weeks) || !isObject(plan.inputs)) return null;
     if (plan.status && plan.status !== 'active') return null;
     const today = input.today;
     const allRuns = (Array.isArray(input.runs) ? input.runs : []).filter(validRun);
     // ---- revert: a run the lift came from is gone, or now shorter or harder than it was
-    const from = isObject(plan.rebasedFrom) ? plan.rebasedFrom : null;
+    // a lift older than the fromRuns window is settled: the runs logged since carry the level (0.9.2)
+    const fresh = isObject(plan.rebasedFrom) && (!isDateKey(plan.rebasedAt) || daysBetween(plan.rebasedAt, today) <= F.days);
+    const from = fresh ? plan.rebasedFrom : null;
     if (from) {
       const byId = new Map(allRuns.filter(r => typeof r.id === 'string').map(r => [r.id, r]));
       const gone = (Array.isArray(from.runs) ? from.runs : []).some(x => {
@@ -4750,11 +4756,18 @@
         back.inputs = Object.assign({}, back.inputs, from.inputs);
         for (const k of Object.keys(from.inputs || {})) if (from.inputs[k] === null) delete back.inputs[k];
         delete back.rebasedFrom; delete back.rebasedAt;
-        const again = rebaseFromRuns(back, input);
-        // (the same level again, e.g. a hand-typed run merged into its Strava twin: 'update', stored without a word)
+        // lifted again from what is left, measured against the restored plan only (its current week is not restored)
+        const again = rebaseFromRuns(back, input, { afterRevert: true });
+        // the kind follows the coming weeks: the same km again (e.g. a hand-typed run merged into its Strava twin) is an
+        // 'update', stored without a word; fewer km a 'revert', more a 'lift'
         const was = plan.inputs.weeklyKm || 0;
-        if (again) return Object.assign(again, { kind: Math.abs(again.toKm - was) < 0.5 ? 'update' : again.toKm < was ? 'revert' : 'lift', fromKm: round1(was) });
-        return { plan: back, kind: 'revert', fromKm: round1(plan.inputs.weeklyKm || 0), toKm: round1(back.inputs.weeklyKm || 0), weeks: [] };
+        const comingKm = p => round1(sum(p.weeks.filter(w => w.start > today && isNum(w.plannedKm)).map(w => w.plannedKm)));
+        const before = comingKm(plan);
+        if (again) {
+          const now = comingKm(again.plan);
+          return Object.assign(again, { kind: Math.abs(now - before) < 0.05 * Math.max(before, 1) ? 'update' : now < before ? 'revert' : 'lift', fromKm: round1(was) });
+        }
+        return { plan: back, kind: 'revert', fromKm: round1(was), toKm: round1(back.inputs.weeklyKm || 0), weeks: [] };
       }
     }
     // ---- lift
@@ -4773,7 +4786,12 @@
       const profile = Object.assign({}, input.profile, own, { days });
       g = generate(Object.assign({}, input, { profile, previous: plan, singles: old.singles === true, testDate: null }));
     } catch (e) { return null; }
-    if (!g || !g.ok || !g.plan || g.plan.inputs.weeklySource !== 'runs') return null;
+    // how the plan got its km when it was made: a plan made from a log is never lifted (no volume ratchet); one made from
+    // declared km or a few runs is lifted by runs logged after it, and by a 4-week log imported later (Strava, Health)
+    const madeFrom = isObject(plan.rebasedFrom) && isObject(plan.rebasedFrom.inputs) && plan.rebasedFrom.inputs.weeklySource ? plan.rebasedFrom.inputs.weeklySource : old.weeklySource;
+    if (!g || !g.ok || !g.plan || madeFrom === 'log') return null;
+    const newSource = g.plan.inputs.weeklySource;   // 'runs' (the last runs) or 'log' (4 weeks of log, imported later)
+    if (newSource !== 'runs' && newSource !== 'log') return null;
     const toKm = g.plan.inputs.weeklyKm;
     // what the plan itself asks, by the same yardstick: its sessions of the last 7 days, its longest easy, long or test
     // session of 14 days x the running days, and the targets of this week and the next one
@@ -4782,11 +4800,20 @@
       const m = materialize({ plan, assessment: input.assessment || {}, runs: allRuns, training: Object.assign({}, training, { plan }), profile: input.profile,
         recoveryLogs: input.recoveryLogs || [], plannedWorkouts: [], today, locale: 'en' });
       const sessions = [].concat(m.pre ? m.pre.days : [], ...m.weeks.map(w => w.days)).filter(d => d.session && d.date <= today && d.date >= addDays(today, -F.days));
-      const last7 = sum(sessions.filter(d => d.date > addDays(today, -7)).map(d => d.session.plannedKm || 0));
+      // runs the plan already took into account are on its side too: those its last lift came from, and, once the plan
+      // has started, the runs before its first day (the plan was made from them, or they were weighed when logged)
+      const last = addDays(today, -7);
+      const knownIds = new Set((isObject(plan.rebasedFrom) && Array.isArray(plan.rebasedFrom.runs) ? plan.rebasedFrom.runs : []).map(x => x.id));
+      const known = allRuns.filter(r => runDate(r) > last && runDate(r) <= today && !r.planSessionId
+        && (knownIds.has(r.id) || (today >= plan.startDate && runDate(r) < plan.startDate)));
+      const last7 = sum(sessions.filter(d => d.date > last).map(d => d.session.plannedKm || 0)) + sum(known.map(runKm));
       const one = Math.max(0, ...sessions.filter(d => ['easy', 'long', 'test'].includes(SESSION_TYPES[d.session.type].family)).map(d => d.session.plannedKm || 0));
       const k = m.currentWeek;
       const targets = [k, k + 1].filter(i => i >= 0 && i < m.weeks.length).map(i => m.weeks[i].targetKm).filter(isNum);
-      asked = Math.max(asked, last7, one * (1 + F.perDay * (Math.min(days.length, F.maxDays) - 1)), ...targets);
+      asked = internal && internal.afterRevert
+        // after a revert only the restored plan counts: its declared km and its first coming week
+        ? Math.max(asked, ...plan.weeks.filter(w => w.start > today && isNum(w.plannedKm)).slice(0, 1).map(w => w.plannedKm))
+        : Math.max(asked, last7, one * (1 + F.perDay * (Math.min(days.length, F.maxDays) - 1)), ...targets);
     } catch (e) { return null; }
     if (!(toKm >= asked * R.minFactor + R.minStepKm)) return null;
     // the coming weeks keep their kind and phase; their km scale from the first coming build week to the new level
@@ -4807,12 +4834,14 @@
       if (isNum(w.plannedLongKm)) w.plannedLongKm = round1(Math.min(R.longShareMax * km, w.plannedLongKm * ratio));
     });
     const ni = g.plan.inputs;
-    out.inputs = Object.assign({}, old, { weeklyKm: round1(toKm), weeklySource: 'runs' });
+    out.inputs = Object.assign({}, old, { weeklyKm: round1(toKm), weeklySource: newSource });
     // the longest run: what was really run (today's run too), never the estimate of a new plan
     if (ni.longestSource !== 'estimate' && isNum(ni.longestKm) && !(isNum(old.longestKm) && old.longestKm >= ni.longestKm)) { out.inputs.longestKm = ni.longestKm; out.inputs.longestSource = 'log'; }
-    const fromRunsList = allRuns.filter(r => runDate(r) <= today && runDate(r) >= addDays(today, -F.days) && typeof r.id === 'string')
+    // the runs the lift came from; the plan's own sessions run as asked are not what lifted it
+    const fromRunsList = allRuns.filter(r => runDate(r) <= today && runDate(r) >= addDays(today, -F.days) && typeof r.id === 'string' && !r.planSessionId)
       .map(r => ({ id: r.id, km: round1(runKm(r)), effort: isNum(r.effort) ? r.effort : null }));
-    const prevFrom = isObject(plan.rebasedFrom) ? plan.rebasedFrom : null;
+    // a settled lift (older than the window) is not extended: this lift starts its own record
+    const prevFrom = from;
     const pick = (o, keys) => { const x = {}; for (const k of keys) x[k] = o[k] === undefined ? null : o[k]; return x; };
     out.rebasedFrom = prevFrom
       ? Object.assign({}, prevFrom, { runs: prevFrom.runs.filter(x => !fromRunsList.some(y => y.id === x.id)).concat(fromRunsList).slice(-R.maxRuns),

@@ -761,7 +761,21 @@
       const m = /^(anchor|initial|testRun):(.+)$/.exec(e.key);
       return m && renames.has(m[2]) ? Object.assign({}, e, { key: m[1] + ':' + one(m[2]) }) : e;
     });
-    return changed ? Object.assign({}, training, { fitness, predictions, dismissed: dedupeLast(dismissed, e => e.key) }) : training;
+    // 0.9.2: the runs a plan lift came from (planner rebaseFromRuns) follow their twin; a lost id would read as a deleted run
+    let plan = training.plan;
+    const from = isPlainObject(plan) && isPlainObject(plan.rebasedFrom) && Array.isArray(plan.rebasedFrom.runs) ? plan.rebasedFrom.runs : null;
+    if (from && from.some(x => isPlainObject(x) && renames.has(x.id))) {
+      const runs = [];
+      for (const x of from) {
+        if (!isPlainObject(x)) continue;
+        const y = renames.has(x.id) ? Object.assign({}, x, { id: one(x.id) }) : x;
+        const i = runs.findIndex(r => r.id === y.id);
+        if (i < 0) runs.push(y);
+        else if ((Number(y.km) || 0) > (Number(runs[i].km) || 0)) runs[i] = y;
+      }
+      plan = Object.assign({}, plan, { rebasedFrom: Object.assign({}, plan.rebasedFrom, { runs }) });
+    }
+    return changed ? Object.assign({}, training, { fitness, predictions, dismissed: dedupeLast(dismissed, e => e.key) }, plan !== training.plan ? { plan } : {}) : training;
   }
 
   /**
@@ -3293,7 +3307,7 @@
         pacesReverted: 'Platí zase předchozí tempa.',
         planUpdated: 'Plán je upravený.',
         planRealigned: 'Plán teď vychází z toho, co je opravdu odběháno.',
-        planRebased: 'Plán podle tvých běhů navýšen: další týdny začínají zhruba na {km} km.',
+        planRebased: 'Plán podle tvých běhů navýšen: počítá teď zhruba s {km} km týdně.',
         planRebaseReverted: 'Běh, podle kterého se plán navýšil, se změnil nebo zmizel: plán je zpět zhruba na {km} km týdně.',
         testScheduled: 'Test je v plánu {date}.',
         proposalDeclined: 'Tempa zůstávají beze změny.',
@@ -3423,7 +3437,7 @@
         pacesReverted: 'The previous paces apply again.',
         planUpdated: 'The plan is updated.',
         planRealigned: 'The plan follows what you have really run.',
-        planRebased: 'Your runs lifted the plan: the coming weeks start at about {km} km.',
+        planRebased: 'Your runs lifted the plan: it now counts on about {km} km a week.',
         planRebaseReverted: 'The run that lifted the plan changed or is gone: the plan is back at about {km} km a week.',
         testScheduled: 'The test is in the plan on {date}.',
         proposalDeclined: 'The paces stay as they are.',

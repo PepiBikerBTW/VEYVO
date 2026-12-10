@@ -1243,15 +1243,17 @@
   function removeRun(ctl, run) {
     const view = ctl.view;
     ctl.view = 'deleting';
-    const r = app.update(s => Store.deleteRun(s, run.id), { reason: 'run-delete' });
+    const r = app.update(s => Store.deleteRun(s, run.id), { reason: 'run-delete', rebaseToast: 'caller' });
     if (!r.ok) { ctl.view = view; app.toast(errorList(r.errors), { kind: 'error' }); return; }
     ctl.closing = true;
     ctl.afterClose = null;
     ctl.handle.close('deleted');
-    const token = r.result && r.result.undo;
+    // (the Undo takes back the plan's revert too: r.undo merges both)
+    const token = r.undo || (r.result && r.result.undo);
     const strava = run.source === 'strava' || !!run.stravaActivityId;
-    app.toast(app.t(strava ? 'store.notice.runDeletedStrava' : 'store.notice.runDeleted'), {
-      kind: 'success', icon: 'trash', duration: 5000,
+    const plan = r.rebased && r.rebased.message ? ' ' + r.rebased.message : '';
+    app.toast(app.t(strava ? 'store.notice.runDeletedStrava' : 'store.notice.runDeleted') + plan, {
+      kind: 'success', icon: 'trash', duration: plan ? 10000 : 5000,
       action: token ? {
         label: app.t('ui.toast.undo'),
         run: () => {

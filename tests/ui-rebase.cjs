@@ -69,7 +69,7 @@ run('VEYVO UI: a logged run lifts a plan made from too few km', async t => {
     const fast = { vo2: types.filter(ts => ts.includes('intervals')).length, quality: types.filter(ts => ts.some(x => VeyvoPlanner.SESSION_TYPES[x].family === 'quality')).length };
     return { toast: T.toast(), weekly: s.training.plan.inputs.weeklyKm, week1: d.plan.weeks[0].targetKm, week3: d.plan.weeks[2].targetKm,
       id: s.training.plan.id, check: d.planCheck && d.planCheck.violations, fast };`);
-  t.match(lifted.toast, /Plán podle tvých běhů navýšen: další týdny začínají zhruba na \d+(,\d)? km/, 'the toast says the plan was lifted (' + lifted.toast + ')');
+  t.match(lifted.toast, /Plán podle tvých běhů navýšen: počítá teď zhruba s \d+ km týdně/, 'the toast says the plan was lifted (' + lifted.toast + ')');
   t.match(lifted.toast, /Vrátit/, 'with Undo');
   t.ok(lifted.weekly >= 15, 'the plan now starts from the run (' + lifted.weekly + ' km a week)');
   t.ok(lifted.week1 >= 10 && lifted.week3 >= 14, 'week 1 ' + lifted.week1 + ' km, week 3 ' + lifted.week3 + ' km');
@@ -98,12 +98,28 @@ run('VEYVO UI: a logged run lifts a plan made from too few km', async t => {
   await t.exec(`await VeyvoUI.app.update(s => { s.training = Object.assign({}, s.training, { dismissed: [] }); }, { reason: 'run-edit' });
     await T.wait(() => /navýšen/.test(T.toast()), 3000, 'lift toast again');`);
   t.ok(await t.js('T.state().training.plan.inputs.weeklyKm') >= 15, 'without the no the same run lifts the plan again');
-  await t.exec(`const id = T.state().runHistory[0].id;
-    await VeyvoUI.app.update(s => { s.runHistory = s.runHistory.filter(r => r.id !== id); }, { reason: 'run-delete' });
-    await T.wait(() => /zpět/.test(T.toast()), 3000, 'revert toast');`);
+  // deleted in the run dialog: one toast says both, and its Undo brings back the run and the lifted plan (0.9.2)
+  const lifted2 = await t.js('JSON.stringify(T.state().training.plan.weeks)');
+  const id = await t.js('T.state().runHistory[0].id');
+  await t.exec(`T.go('progress'); await T.wait(() => document.querySelector('[data-key="prog-run-${id}"]'), 3000, 'run in the log');
+    T.click('[data-key="prog-run-${id}"]'); await T.wait(() => document.querySelector('dialog[open] [data-key="rd-delete"]'), 3000, 'detail');
+    T.click('dialog[open] [data-key="rd-delete"]'); await T.wait(() => !T.state().runHistory.length && T.dialogs() === 0, 3000, 'deleted');
+    await T.wait(() => /zpět/.test(T.toast()), 3000, 'revert in the delete toast');`);
   const back = await t.exec(`const s = T.state(); return { toast: T.toast(), weekly: s.training.plan.inputs.weeklyKm, weeks: JSON.stringify(s.training.plan.weeks) };`);
-  t.match(back.toast, /plán je zpět zhruba na/, 'a toast says the plan went back (' + back.toast + ')');
+  t.match(back.toast, /smazán.*plán je zpět zhruba na 4 km týdně.*Vrátit/, 'the delete toast says the plan went back too (' + back.toast + ')');
   t.equal([back.weekly, back.weeks === made.weeks], [4, true], 'the deleted run takes the lift with it');
+  await t.exec(`await T.toastAction(); await T.wait(() => T.state().runHistory.length === 1, 3000, 'run back');`);
+  const restored = await t.exec(`const s = T.state(); return { weekly: s.training.plan.inputs.weeklyKm, weeks: JSON.stringify(s.training.plan.weeks), rb: !!s.training.plan.rebasedFrom };`);
+  t.equal([restored.weekly >= 15, restored.weeks === lifted2, restored.rb], [true, true, true], 'one Undo brings back the run and the lifted plan');
+
+  // ------------------------------------------------------------ 6. Strava brings the twin of the typed run: the plan stays
+  t.ipc.set('strava-sync', () => [{ id: '8801', name: 'Ranní běh', sportType: 'Run', startDate: '2026-11-29T07:00:00Z', startDateLocal: '2026-11-29T08:00:00Z', distanceKm: 8.03, movingTime: 2120, elapsedTime: 2200, averageHeartrate: 146, totalElevationGain: 20 }]);
+  const synced = await t.exec(`await VeyvoUI.app.strava.sync({ manual: true }); await T.sleep(150);
+    const s = T.state(); return { ids: s.runHistory.map(r => r.id), from: s.training.plan.rebasedFrom.runs.map(x => x.id), weeks: JSON.stringify(s.training.plan.weeks), toast: T.toast() };`);
+  t.equal(synced.ids.length, 1, 'the twin merged into the typed run');
+  t.equal(synced.from, synced.ids, 'the lift follows the merged run (' + synced.ids + ')');
+  t.equal(synced.weeks === lifted2, true, 'the plan did not change');
+  t.ok(!/plán/i.test(synced.toast), 'no plan toast after the sync (' + synced.toast + ')');
 
   t.noErrors();
 }, { timeout: 120000 });

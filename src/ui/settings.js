@@ -1502,11 +1502,13 @@
       const probe = Store.importHealthRuns(app.state(), rows, { at });
       let result = probe;
       const r = app.update(s => { result = Store.importHealthRuns(s, rows, { at }); return result; },
-        { reason: 'health-import', render: probe.added > 0 || probe.updated > 0 ? true : 'shell' });
+        { reason: 'health-import', render: probe.added > 0 || probe.updated > 0 ? true : 'shell', rebaseToast: 'caller' });
       if (!r.ok) throw Object.assign(new Error((r.errors || []).join(', ') || 'not saved'), { code: (r.errors && r.errors[0]) || 'failed' });
       healthRun.last = { ok: true, added: result.added, updated: result.updated, invalid: result.invalid, rows: rows.length };
       const toast = healthToast(result, rows.length, !!o.manual);
-      if (toast) app.toast(t(toast.key, { n: toast.n }), { kind: toast.key === 'health.none' ? 'info' : 'success' });
+      const plan = r.rebased && r.rebased.message ? r.rebased : null;
+      if (plan) app.toast((toast ? t(toast.key, { n: toast.n }) + ' ' : '') + plan.message, { kind: 'info', duration: 10000, action: plan.action });
+      else if (toast) app.toast(t(toast.key, { n: toast.n }), { kind: toast.key === 'health.none' ? 'info' : 'success' });
       return Object.assign({ ok: true }, healthRun.last);
     } catch (err) {
       const message = err && err.code && I18n.has('store.error.' + err.code) ? app.t('store.error.' + err.code) : app.errorText(err);
@@ -2864,12 +2866,14 @@
   /** Stores a merged state (and nutrition, and the pre-0.4 data of o.legacy); the Undo takes all of it back and calls o.onUndo first. Theme and language follow. */
   function applyState(nextState, nutrition, o) {
     const prev = app.state(), prevNutrition = app.storage.get(Store.NUTRITION_KEY);
-    const r = updateWithNutrition(nextState, nutrition, { reason: o.reason });
+    const r = updateWithNutrition(nextState, nutrition, { reason: o.reason, rebaseToast: 'caller' });
     if (!r.ok) return r;
     if (nextState.language !== app.language()) app.setLanguage(nextState.language);
     if (nextState.theme !== app.theme()) app.setTheme(nextState.theme);
     const legacyAdded = o.legacy ? keepLegacy(o.legacy) : false;
-    app.toast(o.toast, { kind: 'success', action: { label: app.t('ui.toast.undo'), run: () => undoTo(prev, prevNutrition, { legacyAdded, onUndo: o.onUndo }) } });
+    // (a plan lifted or put back by the merged runs is said in the same toast; its Undo takes the merge and the plan back)
+    const plan = r.rebased && r.rebased.message ? ' ' + r.rebased.message : '';
+    app.toast(o.toast + plan, { kind: 'success', duration: plan ? 10000 : undefined, action: { label: app.t('ui.toast.undo'), run: () => undoTo(prev, prevNutrition, { legacyAdded, onUndo: o.onUndo }) } });
     return r;
   }
 

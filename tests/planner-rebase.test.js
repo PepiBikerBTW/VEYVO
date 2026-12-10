@@ -98,6 +98,90 @@ test('following the plan as asked never lifts it (its own long run, its talk tes
   }
 });
 
+// 0.9.2 review: the run of the setup day is on the plan's side once the plan (or its lift) knew it
+const follow = (s, from, days, check) => {
+  for (let d = from; d < addDays(from, days); d = addDays(d, 1)) {
+    const x = s.mat(d).today;
+    if (!x) continue;
+    const T = P.SESSION_TYPES[x.type];
+    s.runs.push({ id: 'r' + d, source: 'manual', date: d, type: T.runType === 'test5k' ? 'race' : T.runType, distance: x.plannedKm, movingSeconds: Math.round(x.plannedKm * 330), effort: T.rpe, completion: 'full', planSessionId: x.id, note: '' });
+    if (check) check(d, x);
+  }
+};
+
+test('a setup-day run, then the plan followed as asked: no second lift (plan made from the run, or lifted by it)', () => {
+  for (const o of [{ weeklyKm: 4 }, { weeklyKm: 20 }, { weeklyKm: 24, days: [1, 3, 5] }]) {
+    // made from declared km, then the run lifts it
+    const a = setup(o);
+    a.runs.push(ownerRun(4));
+    const rb = P.rebaseFromRuns(a.training.plan, a.input(TODAY));
+    if (rb) a.training.plan = rb.plan;
+    follow(a, a.training.plan.startDate, 14, (d, x) => {
+      const again = P.rebaseFromRuns(a.training.plan, a.input(d));
+      assert.equal(again, null, JSON.stringify(o) + ' lifted ' + d + ' ' + x.type + ': ' + (again && again.fromKm + ' -> ' + again.toKm));
+    });
+    // made from the run (logged before the plan on the same day)
+    const b = setup(Object.assign({}, o, { runs: [ownerRun(4)] }));
+    follow(b, b.training.plan.startDate, 14, (d, x) => {
+      const again = P.rebaseFromRuns(b.training.plan, b.input(d));
+      assert.equal(again, null, JSON.stringify(o) + ' (plan from the run) lifted ' + d + ' ' + x.type + ': ' + (again && again.fromKm + ' -> ' + again.toKm));
+    });
+  }
+});
+
+test('a lift is settled after two weeks: editing or deleting its run later keeps the plan', () => {
+  const s = setup();
+  s.runs.push(ownerRun(4));
+  s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  const lifted = JSON.stringify(s.training.plan.weeks);
+  follow(s, s.training.plan.startDate, 28);
+  const later = addDays(s.training.plan.startDate, 28);
+  s.runs[0] = Object.assign({}, s.runs[0], { effort: 7 });
+  assert.equal(P.rebaseFromRuns(s.training.plan, s.input(later)), null, 'effort changed 4 weeks later');
+  s.runs.splice(0, 1);
+  assert.equal(P.rebaseFromRuns(s.training.plan, s.input(later)), null, 'run deleted 4 weeks later');
+  assert.equal(JSON.stringify(s.training.plan.weeks), lifted);
+  // a plan session of week 1 deleted (a duplicate import) is not what lifted the plan either
+  const t = setup();
+  t.runs.push(ownerRun(4));
+  t.training.plan = P.rebaseFromRuns(t.training.plan, t.input(TODAY)).plan;
+  follow(t, t.training.plan.startDate, 5);
+  assert.ok(t.training.plan.rebasedFrom.runs.every(x => x.id === 'own'), JSON.stringify(t.training.plan.rebasedFrom.runs));
+  const day = addDays(t.training.plan.startDate, 5);
+  t.runs.splice(1, 1);
+  assert.equal(P.rebaseFromRuns(t.training.plan, t.input(day)), null);
+});
+
+test('the lifting run deleted within the window, after some plan sessions: lifted again from what is left, not back to 4 km', () => {
+  const s = setup();
+  s.runs.push(ownerRun(4));
+  s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  follow(s, s.training.plan.startDate, 10);
+  const day = addDays(s.training.plan.startDate, 10);
+  const left = s.runs.filter(r => r.id !== 'own');
+  const leftKm = left.filter(r => r.date > addDays(day, -14)).reduce((a, r) => a + r.distance, 0);
+  s.runs.splice(0, 1);
+  const rb = P.rebaseFromRuns(s.training.plan, s.input(day));
+  assert.ok(rb, 'something changes');
+  assert.ok(rb.plan.inputs.weeklyKm >= 0.4 * leftKm, 'level ' + rb.plan.inputs.weeklyKm + ' from ' + leftKm + ' km in 14 days');
+  assert.ok(rb.plan.inputs.weeklyKm > 8, 'not back at the declared 4 km: ' + rb.plan.inputs.weeklyKm);
+});
+
+test('a log imported after a plan made from declared km lifts it; a plan made from a log is never lifted', () => {
+  const s = setup();
+  for (let w = 6; w >= 1; w--) for (const off of [0, 2, 4]) s.runs.push({ id: 'imp' + w + off, source: 'strava', date: addDays(TODAY, -7 * w + off), type: 'run', distance: 8, movingSeconds: 2100, averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
+  const rb = P.rebaseFromRuns(s.training.plan, s.input(TODAY));
+  assert.ok(rb && rb.kind === 'lift', 'lifted by the import');
+  assert.equal(rb.plan.inputs.weeklySource, 'log');
+  assert.ok(rb.plan.inputs.weeklyKm >= 20, String(rb.plan.inputs.weeklyKm));
+  // the same log before the plan: the plan is made from it and later runs never ratchet it up
+  const runs = s.runs.slice();
+  const t = setup({ runs });
+  assert.equal(t.training.plan.inputs.weeklySource, 'log');
+  t.runs.push(Object.assign(ownerRun(4), { distance: 16, movingSeconds: 16 * 270 }));
+  assert.equal(P.rebaseFromRuns(t.training.plan, t.input(TODAY)), null);
+});
+
 test('rebase: a very hard run, a beginner, a small step or a past week lift nothing', () => {
   const hard = setup({ weeklyKm: 10 });        // (with 4 declared the 8 km of the week are more than that, at any effort)
   hard.runs.push(ownerRun(9));
@@ -175,4 +259,20 @@ test('texts of 0.9.1 exist in both languages', () => {
     assert.ok(P.MESSAGES[locale].desc.warmupShort, locale);
     assert.ok(P.MESSAGES[locale].desc.cooldownShort, locale);
   }
+});
+
+test('a Strava twin of the lifting run renames it: the store keeps the lift pointing at the twin, the plan stays', () => {
+  const s = setup();
+  s.runs.push(Object.assign(ownerRun(4), { id: 'm-own' }));
+  s.training.plan = P.rebaseFromRuns(s.training.plan, s.input(TODAY)).plan;
+  const state = Store.migrate({ schemaVersion: 3, runHistory: s.runs.slice(), training: Object.assign({}, s.training) });
+  assert.deepEqual(state.training.plan.rebasedFrom.runs.map(x => x.id), ['m-own']);
+  const imp = Store.importStravaRuns(state, [{ id: 's-999', source: 'strava', stravaActivityId: '999', date: TODAY, type: 'run', distance: 8.03, movingSeconds: 35 * 60 + 20, averageHeartrate: 146 }]);
+  const ids = imp.state.runHistory.map(r => r.id);
+  assert.ok(!ids.includes('m-own'), 'the twin took the Strava id: ' + ids);
+  assert.deepEqual(imp.state.training.plan.rebasedFrom.runs.map(x => x.id), ids, 'rebasedFrom follows the rename');
+  const runs = imp.state.runHistory;
+  const day = addDays(TODAY, 3);
+  const rb = P.rebaseFromRuns(imp.state.training.plan, Object.assign(s.input(day), { runs, assessment: Fit.assess({ runs, profile: s.profile, training: s.training, today: day }) }));
+  assert.equal(rb, null, 'nothing changes: ' + (rb && rb.kind));
 });
