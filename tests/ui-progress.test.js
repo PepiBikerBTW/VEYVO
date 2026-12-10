@@ -204,5 +204,6 @@ test('prediction accuracy: residuals, MAPE, median bias, 50 % / 80 % coverage an
   assert.equal(P.withDerivedMetrics(m, null), m);
   for (const loc of ['cs', 'en']) for (const key of ['title', 'empty', 'correction', 'in50', 'in80', 'mape']) assert.ok(I18n.has('progress.accuracy.' + key, loc), key + ' ' + loc);
   I18n.setLocale('cs');
-  assert.match(I18n.t('progress.accuracy.correction'), /^Osobní korekce se použije od 2\szávodů \(b\u00a0=\u00a0Σr\/\(n\+3\)\)\.$/);
+  assert.equal(I18n.t('progress.accuracy.correction'), 'Po dvou závodech VEYVO odhad doladí podle tvých výsledků.');
+  for (const loc of ['cs', 'en']) assert.ok(!/Σ|=/.test(I18n.t('progress.accuracy.correction', null, loc)), 'no formula in the text (' + loc + ')');
 });

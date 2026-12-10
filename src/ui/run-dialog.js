@@ -161,6 +161,7 @@
         paceSlower: 'Tempo o {s} pomalejší než {what} {date} ({distance}, {pace}).',
         paceSame: 'Stejné tempo jako {what} {date} ({distance}, {pace}).',
         compareNone: 'Zatím nemáš podobný běh, se kterým by šel porovnat.',
+        compareStructured: 'Trénink s úseky porovnáme, až poběžíš stejný znovu. Průměrné tempo s rozklusem a meziklusy o formě nic neříká.',
         next: 'Další běh',
         nextEasy: '{date} · {km} km lehce',
         nextBack: '{date} · {min}–{max} min lehce',
@@ -327,6 +328,7 @@
         paceSlower: 'Pace {s} slower than your {what} on {date} ({distance}, {pace}).',
         paceSame: 'Same pace as your {what} on {date} ({distance}, {pace}).',
         compareNone: 'No similar run to compare with yet.',
+        compareStructured: 'A session with reps is compared once you run the same one again. Its average pace, with the warm-up and jogs, says little about your form.',
         next: 'Next run',
         nextEasy: '{date} · {km} km easy',
         nextBack: '{date} · {min}–{max} min easy',
@@ -526,14 +528,34 @@
     return !!(run && plan && plan.test && run.planSessionId === plan.test.sessionId && d && d.plan && d.plan.status === 'active' && !proposalFor(run, d, state));
   }
 
-  /** Most similar earlier run: distance within 25 %, same type first, then same series group, newest on ties. */
-  function similarRun(runs, run) {
+  /** Run types whose average pace mixes a warm-up, reps and jogs. */
+  const STRUCTURED_TYPES = Object.freeze(['intervals', 'tempo']);
+  /** 'intervals:Intervaly 3× 800 m' for a run linked to a fast (quality) plan session: its type and name; else null. */
+  function sessionKindOf(d, run) {
+    if (!run || typeof run.planSessionId !== 'string') return null;
+    const s = planSessionFor(d, { id: run.planSessionId });
+    const P = root.VeyvoPlanner;
+    const spec = s && P && P.SESSION_TYPES ? P.SESSION_TYPES[s.type] : null;
+    return spec && spec.family === 'quality' ? s.type + ':' + (s.workout && s.workout.name ? s.workout.name : '') : null;
+  }
+  /**
+   * Most similar earlier run: distance within 25 %, same type first, then same series group, newest on ties.
+   * kindOf(run) -> the fast plan session a run was logged for (sessionKindOf), or null. A structured run (intervals,
+   * tempo, or a fast plan session) is compared only with the same session (same kindOf), never by its average pace
+   * with a different workout; an ordinary run never with a structured one. A structured run without a session: null.
+   */
+  function similarRun(runs, run, kindOf) {
     if (!run || !(run.distance > 0)) return null;
+    const kind = typeof kindOf === 'function' ? kindOf : () => null;
+    const structured = r => STRUCTURED_TYPES.indexOf(r.type) >= 0 || kind(r) !== null;
+    const own = kind(run), isStructured = structured(run);
+    if (isStructured && own === null) return null;
     const group = charts.groupOf(run.type);
     const before = r => r.date < run.date || (r.date === run.date && (r.startTime || '') < (run.startTime || ''));
     let best = null, bestScore = Infinity;
     for (const r of runs || []) {
       if (!r || r.id === run.id || !(r.distance > 0) || !(r.movingSeconds > 0) || !before(r)) continue;
+      if (isStructured ? kind(r) !== own : structured(r)) continue;
       const rel = Math.abs(r.distance - run.distance) / run.distance;
       if (rel > 0.25) continue;
       const score = rel + (r.type === run.type ? 0 : charts.groupOf(r.type) === group ? 0.08 : 0.2);
@@ -546,6 +568,20 @@
     if (!run || !other) return null;
     if (Math.abs(run.distance - other.distance) <= 0.05) return { mode: 'time', delta: Math.round(run.movingSeconds - other.movingSeconds) };
     return { mode: 'pace', delta: Math.round(run.movingSeconds / run.distance - other.movingSeconds / other.distance) };
+  }
+
+  /**
+   * What the run form was prefilled with: the plan session's own name ('Kopce 6× 200 m · 7,9 km'), else the run type
+   * ('lehký běh 8 km'); the distance is left out when the name already says it ('Kontrolní test 5 km', 'test 5 km').
+   */
+  function prefillWhat(pre, session) {
+    const p = pre || {};
+    const km = isNum(Number(p.distance)) && Number(p.distance) > 0 ? fmt.km(Number(p.distance), { trim: true }) + ' ' + I18n.t('common.unit.km') : null;
+    const name = session ? sessionLabel(session) : TYPES.indexOf(p.type) >= 0 ? typeLower(p.type) : null;
+    const flat = v => String(v).replace(/[\u00a0\u202f]/g, ' ');
+    const saysKm = name && km && flat(name).indexOf(flat(km)) >= 0;
+    if (session && name) return fmt.typo(km && !saysKm ? name + ' · ' + km : name);
+    return fmt.typo([name, saysKm ? null : km].filter(Boolean).join(' '));
   }
 
   /** Display name of a plan session: its workout's name, else planner.session.<type>.name. */
@@ -1161,7 +1197,7 @@
 
     const planNote = !isEdit && cfg.fromPlan && (pre.type || pre.distance)
       ? h('div.rd-plan-note', icons.get('calendar-check', { size: 15 }),
-        h('span', t('form.fromPlan', { what: fmt.typo([TYPES.indexOf(pre.type) >= 0 ? typeLower(pre.type) : null, isNum(Number(pre.distance)) && Number(pre.distance) > 0 ? fmt.km(Number(pre.distance), { trim: true }) + ' ' + I18n.t('common.unit.km') : null].filter(Boolean).join(' ')) })))
+        h('span', t('form.fromPlan', { what: prefillWhat(pre, fixedSessionId ? planSessionFor(dNow, { id: fixedSessionId }) : null) })))
       : null;
 
     const rowMain = h('div.rd-row',
@@ -1420,8 +1456,12 @@
   }
 
   function compareBlock(run, d) {
-    const other = similarRun(d.runs, run);
-    if (!other) return h('div.rd-cmp', icons.get('bar-chart'), h('p', t('result.compareNone')));
+    const kindOf = r => sessionKindOf(d, r);
+    const other = similarRun(d.runs, run, kindOf);
+    if (!other) {
+      const structured = STRUCTURED_TYPES.indexOf(run.type) >= 0 || kindOf(run) !== null;
+      return h('div.rd-cmp', icons.get('bar-chart'), h('p', t(structured ? 'result.compareStructured' : 'result.compareNone')));
+    }
     const c = compareRuns(run, other);
     const what = typeLower(other.type);
     const date = fmt.date(other.date, 'short');
@@ -1667,7 +1707,7 @@
 
   UI.runDialog = {
     normalizeTime, parseTime, normalizeDistance, parseDistance, effortBand, splitPain, painLine, joinNote,
-    similarRun, compareRuns, resultNotes, watchParams, nextLine, MESSAGES,
+    similarRun, sessionKindOf, prefillWhat, compareRuns, resultNotes, watchParams, nextLine, MESSAGES,
     painOf, planSessionFor, needsRaceQuestions, parseHr, feedbackPatch, classification, proposalFor, planReadyAfter,
     FEELS, COMPLETIONS, COURSES, PAIN_AREAS
   };

@@ -96,7 +96,7 @@ run('VEYVO UI: plan generator end to end (onboarding, plan setup, test, paces, r
   await t.js("T.go('plan')");
   const page = await t.exec(`return { test: T.text('.plan-next'), badge: T.text('[data-slot="next-badge"]') };`);
   t.match(page.test, /Kontrolní test 5 km/, 'the plan page shows the test card');
-  t.match(page.test, /Rozklus 15 min/, 'with the test instructions');
+  t.match(page.test, /Rozklus, 5\s?km naplno, výklus/, 'with the test instructions (no minutes: the step list has them)');
   t.match(page.badge, /ne 29\. 11\./, 'the nav badge reads "ne 29. 11." (' + page.badge + ')');
   const planA = await t.js('T.state().training.plan.id');
 
@@ -296,5 +296,124 @@ run('VEYVO UI: plan generator end to end (onboarding, plan setup, test, paces, r
   t.match(v2.cta, /Vytvořit plán/, 'the plan page offers "Vytvořit plán"');
   t.equal(v2.source, 'engine', 'without a plan the 0.5 suggestion stays');
 
+  // ------------------------------------------------------------ 10. the owner's first days on a phone (0.9.2 UX review)
+  // Kondice, three days a week, a plan made on Sun 29. 11. with its 5 km test on Tue 1. 12.; an 8 km run logged that day.
+  await t.setSize(400, 860);
+  await t.exec("VeyvoUI.app.setLanguage('cs');");
+  await t.dayTo('2026-11-29');
+  await t.seed({}, 'home');
+  await t.exec(`await T.wait(() => document.querySelector('dialog[open] [data-key="onb-next"]'), 3000, 'onboarding');
+    T.click('dialog[open] [data-key="onb-next"]');
+    await T.wait(() => document.querySelector('dialog[open] [data-key="onb-name"]'), 3000, 'goal step');
+    T.input('dialog[open] [data-key="onb-name"]', 'Pepa');
+    T.click('dialog[open] [data-key="onb-dist:fitness"]'); await T.sleep(60);
+    T.click('dialog[open] [data-key="onb-next"]');
+    await T.wait(() => document.querySelector('dialog[open] [data-key="onb-days:3"]'), 3000, 'days step');
+    for (const d of [0, 1, 2, 3, 4, 5, 6]) { const want = [1, 3, 5].includes(d); const b = T.need('dialog[open] [data-key="onb-days:' + d + '"]'); if ((b.getAttribute('aria-pressed') === 'true') !== want) b.click(); }
+    T.click('dialog[open] [data-key="onb-next"]'); await T.wait(() => document.querySelector('dialog[open] [data-key="onb-opt-log"]'), 3000, 'start step');
+    T.click('dialog[open] [data-key="onb-next"]');
+    await T.wait(() => document.querySelector('dialog[open] [data-key="ps-level:yes"]'), 4000, 'plan setup');
+    T.click('dialog[open] [data-key="ps-level:yes"]'); T.input('dialog[open] [data-key="ps-weekly"]', '24');
+    T.click('dialog[open] [data-key="ps-hours:lt5"]'); T.click('dialog[open] [data-key="ps-injury:no"]'); await T.sleep(60);
+    for (let i = 0; i < 8 && T.dialogs(); i++) {
+      if (T.$('dialog[open] [data-key="ps-race-none"]')) T.click('dialog[open] [data-key="ps-race-none"]');
+      for (const b of T.$$('dialog[open] [data-key^="ps-scr:"][data-key$=":no"]')) b.click();
+      const day = T.$('dialog[open] [data-key="ps-test-day:2026-12-01"]'); if (day) day.click();
+      await T.sleep(80); T.click('dialog[open] [data-key="ps-next"]'); await T.sleep(300);
+    }
+    await T.wait(() => T.dialogs() === 0 && T.state().training.plan, 4000, 'owner plan created');
+    T.click('[data-action="log-run"]'); await T.wait(() => document.querySelector('dialog[open] [data-key="rd-distance"]'), 3000, 'run dialog');
+    T.input('dialog[open] [data-key="rd-distance"]', '8'); T.input('dialog[open] [data-key="rd-time"]', '35:00'); T.input('dialog[open] [data-key="rd-hr-avg"]', '145'); await T.sleep(100);
+    T.click('dialog[open] [data-key="rd-save"]'); await T.wait(() => T.state().runHistory.length === 1, 3000, 'run saved'); await T.sleep(200);
+    T.closeDialogs();`);
+  t.equal(await t.js('[T.state().training.plan.createdAt, T.state().training.plan.test.sessionId]'), ['2026-11-29', 'plan-2026-12-01'], 'owner: plan made today, test on Tue 1. 12.');
+  for (const lang of ['cs', 'en']) {
+    await t.exec(`VeyvoUI.app.setLanguage('${lang}'); await T.go('home'); await T.sleep(200);`);
+    const week = await t.js("T.text('.home-week')");
+    t.ok(!/Bez záznamu|Not logged/.test(week), `Home week (${lang}): the days before the app knew anything are not "not logged" (${week.slice(0, 120)})`);
+    await t.exec("await T.go('plan'); await T.sleep(200);");
+    const board = await t.js("T.text('.plan-week, .plan-days, #main')");
+    t.ok(!/Bez záznamu|Not logged/.test(board), `Plan week (${lang}): no "not logged" before the plan and the first run`);
+  }
+
+  // test day: the goal card points to the plan's own test; the run form names the test once
+  await t.dayTo('2026-12-01', 'home');
+  for (const lang of ['cs', 'en']) {
+    await t.exec(`VeyvoUI.app.setLanguage('${lang}'); await T.go('home'); await T.sleep(200);`);
+    const g = await t.exec("return { text: T.text('.home-goal'), plan: !!T.$('[data-key=\"home-goal-plan\"]'), log: !!T.$('[data-key=\"home-goal-log\"]'), reasons: (T.derived().testAdvice || {}).reasons || [] };");
+    t.ok(g.reasons.includes('planTest'), `test day (${lang}): the plan has its own test pending`);
+    t.ok(!/není vhodná chvíle|not the right moment/.test(g.text), `goal card (${lang}): never "not the right moment" next to the plan's test`);
+    t.match(g.text, lang === 'cs' ? /testem naplno, který máš v\splánu dnes/ : /Your plan measures it with an all-out test today/, `goal card (${lang}): points to today's plan test`);
+    t.match(g.text, lang === 'cs' ? /Kondice\s·\stest na 5\skm/ : /Get fitter\s·\s5\skm test/, `goal card (${lang}): a fitness goal is not "5 km, no target time"`);
+    t.equal([g.plan, g.log], [true, false], `goal card (${lang}): "Open plan" instead of "Log a run"`);
+    if (lang === 'en') t.equal(czechIn(g.text), null, 'English goal card without Czech');
+  }
+  await t.exec("VeyvoUI.app.setLanguage('cs'); await T.go('home'); await T.sleep(150);");
+  await t.exec(`T.click('[data-key="home-next-log"]'); await T.wait(() => document.querySelector('dialog[open] [data-key="rd-distance"]'), 3000, 'test run dialog');`);
+  const note = await t.js("T.text('dialog[open] .rd-plan-note')");
+  t.match(note, /Předvyplněno podle plánu: Kontrolní test 5\skm\./, 'the run form names the plan session (' + note + ')');
+  t.ok(!/5\skm\s5\skm/.test(note), 'and never "test 5 km 5 km"');
+  await t.exec(`T.input('dialog[open] [data-key="rd-distance"]', '5'); T.input('dialog[open] [data-key="rd-time"]', '20:45'); T.input('dialog[open] [data-key="rd-hr-avg"]', '172'); await T.sleep(100);
+    const e = T.$('dialog[open] [data-key="rd-effort:10"]'); if (e) e.click(); await T.sleep(60);
+    T.click('dialog[open] [data-key="rd-save"]'); await T.wait(() => T.state().runHistory.length === 2, 3000, 'test saved'); await T.sleep(300);
+    T.closeDialogs(); await T.go('home'); await T.sleep(200);`);
+  const chip = await t.js("T.text('.home-goal-chip')");
+  t.ok(!/1\.\s?12\./.test(chip), 'after the test the chip no longer names it as the next one (' + chip + ')');
+
+  // paces confirmed: the library captions are computed from the numbers, and a fast day shows its target on Home
+  await t.exec("await T.go('plan'); await T.sleep(200); const b = T.$('[data-key^=\"plan-prop-accept\"]'); if (b) { b.click(); await T.sleep(500); }");
+  t.ok(await t.js('!!(T.derived().paces && T.derived().paces.basis.source === "fitness")'), 'the test result is accepted: paces from fitness');
+  const lib = await t.exec(`return T.$$('.plan-tpl').map(x => ({ id: x.dataset.tpl, basis: T.text(x.querySelector('.plan-basis') || x) }));`);
+  const rep400 = lib.find(x => x.id === 'intervals400');
+  t.ok(rep400 && /z tvé formy \(5\skm za/.test(rep400.basis) && /s\/km rychleji/.test(rep400.basis), '400 m caption: from the fitness 5 km, faster (' + (rep400 && rep400.basis) + ')');
+  t.ok(!lib.some(x => /o 3–10 s\/km|nejvýš o 5 s\/km pomaleji|o 8–15 s\/km/.test(x.basis)), 'no fixed offsets left in the library captions');
+  const fast = await t.exec(`const d = T.derived(), F = VeyvoPlanner.SESSION_TYPES;
+    for (const w of d.plan.weeks) for (const day of w.days) {
+      const s = day.session; if (!s || day.date <= '2026-12-01' || F[s.type].family !== 'quality') continue;
+      let pace = null; const visit = x => { if (!pace && x.intensity === 'active' && x.target && x.target.type === 'pace') pace = x.target; };
+      s.workout.steps.forEach(x => x.kind === 'repeat' ? x.steps.forEach(visit) : visit(x));
+      if (pace) return { date: day.date, fast: pace.fastSecPerKm, slow: pace.slowSecPerKm, desc: s.workout.description, steps: s.workout.steps };
+    }
+    return null;`);
+  t.ok(fast, 'the plan has a fast session with a pace target');
+  if (fast) {
+    const mm = sec => Math.floor(sec / 60) + ':' + String(Math.round(sec % 60)).padStart(2, '0');
+    const wu = Math.round(fast.steps[0].duration.seconds / 60), cd = Math.round(fast.steps[fast.steps.length - 1].duration.seconds / 60);
+    t.ok(fast.desc.includes('Rozklus ' + wu + ' min') && fast.desc.includes('Výklus ' + cd + ' min'), 'the session text says the steps\' own warm-up and cool-down minutes (' + wu + ' / ' + cd + ')');
+    // run every plan session as planned until a fast one with a pace target is today's (a missed day would soften it):
+    // the sessions before the next such day are logged in one go, then the app restarts on that day
+    let shown = null;
+    for (let i = 0, day = '2026-12-02'; i < 8 && !shown && day; i++) {
+      await t.dayTo(day, 'home');
+      const step = await t.exec(`const d = T.derived(), F = VeyvoPlanner.SESSION_TYPES, today = '${day}';
+        const paceOf = s => { let p = null; const visit = x => { if (!p && x.intensity === 'active' && x.target && x.target.type === 'pace') p = x.target; };
+          s.workout.steps.forEach(x => x.kind === 'repeat' ? x.steps.forEach(visit) : visit(x)); return p ? [p.fastSecPerKm, p.slowSecPerKm] : null; };
+        const days = [].concat(...d.plan.weeks.map(w => w.days)).filter(x => x.session && x.date >= today && !(x.runIds && x.runIds.length));
+        const q = days.find(x => F[x.session.type].family === 'quality' && paceOf(x.session));
+        if (!q) return { next: null };
+        if (q.date === today) return { shown: { type: q.session.type, pace: paceOf(q.session) } };
+        const st = JSON.parse(localStorage.getItem('veyvo-state'));
+        for (const x of days.filter(x => x.date < q.date)) {
+          const spec = F[x.session.type];
+          st.runHistory.push({ id: 'ux-' + x.date, source: 'manual', date: x.date, type: spec.runType, distance: x.session.plannedKm, movingSeconds: Math.round(x.session.plannedMinutes * 60),
+            effort: spec.rpe, note: '', planSessionId: x.session.id, completion: 'full', feel: 'asPlanned' });
+        }
+        localStorage.setItem('veyvo-state', JSON.stringify(st));
+        return { next: q.date };`);
+      shown = step.shown || null;
+      day = step.next || null;
+    }
+    t.ok(shown, 'a fast session with a pace target comes up (' + JSON.stringify(shown) + ')');
+    for (const lang of ['cs', 'en']) {
+      if (!shown) break;
+      await t.exec(`VeyvoUI.app.setLanguage('${lang}'); await T.go('home'); await T.sleep(200);`);
+      const target = await t.js("T.text('[data-key=\"home-next-target\"]')");
+      t.ok(target.includes(mm(shown.pace[0]) + '–' + mm(shown.pace[1])), `Home (${lang}) shows the ${shown.type} session's pace ${mm(shown.pace[0])}–${mm(shown.pace[1])} (${target})`);
+      if (lang === 'en') t.equal(czechIn(target), null, 'English target line without Czech');
+    }
+    await t.exec("VeyvoUI.app.setLanguage('cs');");
+  }
+  await t.setSize(1480, 940);
+
   t.noErrors();
-}, { timeout: 420000 });
+}, { timeout: 600000 });

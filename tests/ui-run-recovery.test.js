@@ -101,6 +101,22 @@ test('result comparison: most similar earlier run, time for equal distance, else
   assert.equal(RD.similarRun(runs, runs[0]), null, 'only earlier runs count');
 });
 
+test('result comparison: a fast session is compared only with the same session, never by average pace with another workout', () => {
+  const runs = [
+    { id: 'h', date: '2026-12-08', type: 'intervals', distance: 7.9, movingSeconds: 2884, planSessionId: 'plan-2026-12-08' },
+    { id: 'e', date: '2026-12-10', type: 'easy', distance: 8.5, movingSeconds: 3000 },
+    { id: 'i1', date: '2026-12-15', type: 'intervals', distance: 8.8, movingSeconds: 2900, planSessionId: 'plan-2026-12-15' },
+    { id: 'i2', date: '2026-12-29', type: 'intervals', distance: 8.9, movingSeconds: 2880, planSessionId: 'plan-2026-12-29' }
+  ];
+  const kinds = { 'plan-2026-12-08': 'hills:Kopce 6× 200 m', 'plan-2026-12-15': 'intervals:Intervaly 3× 800 m', 'plan-2026-12-29': 'intervals:Intervaly 3× 800 m' };
+  const kindOf = r => kinds[r.planSessionId] || null;
+  assert.equal(RD.similarRun(runs, runs[3], kindOf).id, 'i1', 'the same 3× 800 m session');
+  assert.equal(RD.similarRun(runs, runs[2], kindOf), null, 'not the hill session, not the easy run');
+  assert.equal(RD.similarRun(runs, { id: 'x', date: '2026-12-30', type: 'intervals', distance: 8, movingSeconds: 2800 }, kindOf), null, 'reps without a plan session: no pace comparison');
+  assert.equal(RD.similarRun(runs, { id: 'y', date: '2026-12-30', type: 'easy', distance: 8.2, movingSeconds: 2950 }, kindOf).id, 'e', 'an easy run is compared with an easy run, never with reps');
+  for (const locale of ['cs', 'en']) assert.ok(RD.MESSAGES[locale].result.compareStructured, locale);
+});
+
 test('recovery verdict uses the same rule as derived.recoveryAdvice (fatigue >= 8 or soreness >= 7)', () => {
   assert.equal(REC.verdict({ fatigue: 7, soreness: 6 }), null);
   assert.deepEqual(REC.verdict({ fatigue: 8, soreness: 2 }), { code: 'rest', fatigue: 8, soreness: null });

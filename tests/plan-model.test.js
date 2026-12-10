@@ -136,15 +136,15 @@ test('workoutStats: exact sums when possible, documented estimate otherwise', ()
 });
 
 test('paceBasis: the formula behind each library pace', () => {
-  assert.deepEqual(plan.paceBasis('intervals400', PACES), { rule: 'rep400', from: 'goal', time: 1200, pace: 240, approx: false });
-  assert.deepEqual(plan.paceBasis('intervals1k', PACES), { rule: 'rep1k', from: 'goal', time: 1200, pace: 240, approx: false });
-  assert.deepEqual(plan.paceBasis('threshold', PACES), { rule: 'threshold', from: 'best', time: 1262, pace: 250, approx: true });
-  assert.deepEqual(plan.paceBasis('easy', PACES), { rule: 'easy', from: 'best', time: 1262, pace: 1262 / 5, approx: false });
+  assert.deepEqual(plan.paceBasis('intervals400', PACES), { rule: 'rep400', from: 'goal', time: 1200, pace: 240, approx: false, diff: { lo: -10, hi: -3 } });
+  assert.deepEqual(plan.paceBasis('intervals1k', PACES), { rule: 'rep1k', from: 'goal', time: 1200, pace: 240, approx: false, diff: { lo: 0, hi: 5 } });
+  assert.deepEqual(plan.paceBasis('threshold', PACES), { rule: 'threshold', from: 'best', time: 1262, pace: 250, approx: true, diff: { lo: 8, hi: 15 } });
+  assert.deepEqual(plan.paceBasis('easy', PACES), { rule: 'easy', from: 'best', time: 1262, pace: 1262 / 5, approx: false, diff: { lo: Math.round(305 - 1262 / 5), hi: Math.round(365 - 1262 / 5) } });
   assert.deepEqual(plan.paceBasis('test5k', PACES), { rule: 'test' });
   assert.deepEqual(plan.paceBasis('easy', null), { rule: 'byFeel' });
   assert.deepEqual(plan.paceBasis('easy', PACES, false), { rule: 'byFeel' });
   const goalOnly = Workouts.derivePaces({ best5kSeconds: null, targetSeconds: 1200 });
-  assert.deepEqual(plan.paceBasis('threshold', goalOnly), { rule: 'threshold', from: 'goalPlus', time: 1200, pace: 255, approx: false });
+  assert.deepEqual(plan.paceBasis('threshold', goalOnly), { rule: 'threshold', from: 'goalPlus', time: 1200, pace: 255, approx: false, diff: { lo: 8, hi: 15 } });
   const bestOnly = Workouts.derivePaces({ best5kSeconds: 1262, targetSeconds: null });
   assert.equal(plan.paceBasis('intervals400', bestOnly).from, 'best');
 });
@@ -342,4 +342,43 @@ test('planHeaderInfo: weeks to the race; Kondice in 4-week blocks; activePlan; d
   assert.equal(plan.activePlan(FX.ownerV2), null);
   assert.deepEqual(plan.displayParams({ target: 22.5, done: 20, date: '2026-12-03', code: 'x' }, k => 'D' + k, v => 'N' + v),
     { target: 'N22.5', done: 20, date: 'D2026-12-03', code: 'x' });
+});
+
+test('paceBasis: paces from an accepted fitness score start from its 5 km time, and the caption is computed from the numbers shown', () => {
+  // the owner after a 20:45 5 km: 5 km pace 4:09, reps from the R and I zones (VeyvoFitness.legacyPaces shape)
+  const fit = {
+    goalSecPerKm: 240, currentSecPerKm: 249,
+    easy: { fastSecPerKm: 353, slowSecPerKm: 378 }, rep400: { fastSecPerKm: 217, slowSecPerKm: 221 },
+    rep1k: { fastSecPerKm: 239, slowSecPerKm: 244 }, threshold: { fastSecPerKm: 265, slowSecPerKm: 270 },
+    basis: { best5kSeconds: 1245, targetSeconds: 1200, currentFromGoal: false, goalFromBest: false, score: 48, source: 'fitness' }
+  };
+  const b400 = plan.paceBasis('intervals400', fit);
+  assert.deepEqual([b400.from, b400.time, b400.pace, b400.diff], ['fitness', 1245, 249, { lo: -32, hi: -28 }], 'from the fitness 5 km, never from the goal');
+  assert.deepEqual(plan.paceBasis('intervals1k', fit).diff, { lo: -10, hi: -5 });
+  assert.deepEqual(plan.paceBasis('threshold', fit).diff, { lo: 16, hi: 21 });
+  assert.equal(plan.paceBasis('long', fit).from, 'fitness');
+  I18n.setLocale('cs');
+  assert.equal(I18n.t('plan.basis.diff.faster', { a: 28, b: 32 }), 'o 28–32 s/km rychleji');
+  assert.equal(I18n.t('plan.basis.diff.slower', { a: 16, b: 21 }), 'o 16–21 s/km pomaleji');
+  for (const loc of ['cs', 'en']) {
+    assert.ok(I18n.has('plan.basis.fromFitness', loc), loc);
+    assert.ok(!/cílov|goal pace/.test(I18n.t('plan.library.purpose.intervals1k', null, loc)), 'no goal pace in the 1 km blurb (' + loc + ')');
+  }
+});
+
+test('buildWeek: running days before the first logged run or the plan are never "Bez záznamu"', () => {
+  const runs = [run('2026-11-29', 'easy', 8, 2100, 4)];
+  assert.equal(plan.trackingSince(runs, '2026-11-29', '2026-11-29'), '2026-11-29');
+  assert.equal(plan.trackingSince(runs, '2026-12-05', '2026-12-06'), '2026-11-29', 'the earlier of the two');
+  assert.equal(plan.trackingSince([], null, '2026-11-29'), '2026-11-29', 'nothing known: today');
+  const profile = Object.assign({}, PROFILE, { days: [1, 3, 5, 6] });
+  const since = plan.trackingSince(runs, '2026-11-29', '2026-11-29');
+  const week = plan.buildWeek(runs, { todayKey: '2026-11-29', profile, planned: [], offset: 0, since });
+  const by = Object.fromEntries(week.days.map(d => [d.date, d]));
+  for (const date of ['2026-11-24', '2026-11-26', '2026-11-28']) {
+    assert.equal(by[date].status, 'open', date + ' is a running day, not "Not logged"');
+    assert.equal(by[date].canLog, true, 'and can still be backfilled');
+  }
+  const later = plan.buildWeek(runs, { todayKey: '2026-12-06', profile, planned: [], offset: 0, since });
+  assert.equal(Object.fromEntries(later.days.map(d => [d.date, d]))['2026-12-01'].status, 'unlogged', 'after it, an empty running day is');
 });

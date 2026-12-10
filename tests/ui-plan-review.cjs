@@ -123,7 +123,8 @@ run('VEYVO UI: plan review scenarios (beginner, refusals, health, test, moves, r
   await t.seed({ 'veyvo-state': t.plans.fitnessGoal }, 'plan');
   await dayTo('2027-03-10');
   const kon = await t.exec("return { head: T.text('.plan-head'), board: T.text('.plan-week-tags') };");
-  t.match(kon.head, /blok 4, týden 3/, 'Kondice: block and week go on past the stored weeks');
+  t.match(kon.head, /Kondice\s·\sblok\s4/, 'Kondice: the block goes on past the stored weeks');
+  t.ok(!/blok\s4,\stýden/.test(kon.head), 'one week number in the header (the rolling chip), not a second one inside the block');
   t.match(kon.head, /Týden 15/, 'the header counts week 15');
   t.ok(!/z 1[26]/.test(kon.head), 'and shows no total for a rolling plan');
   t.match(kon.board, /Týden 15/, 'the week board agrees');

@@ -405,8 +405,8 @@
       },
       desc: {
         pace: 'Tempo {fast}–{slow} /km.', hrCap: 'Tep do {bpm}.', effort: 'Podle pocitu.', talk: 'Tak lehce, aby šlo mluvit.',
-        warmup: 'Rozklus 10 min · běžecká cvičení · 4 rovinky.', cooldown: 'Výklus 10 min.',
-        warmupShort: 'Rozklus 10 min · 4 rovinky.', cooldownShort: 'Výklus 5 min.',
+        warmup: 'Rozklus {min} min · běžecká cvičení · {strides} rovinky.', cooldown: 'Výklus {min} min.',
+        warmupShort: 'Rozklus {min} min · {strides} rovinky.', cooldownShort: 'Výklus {min} min.',
         strides: { one: 'Na konci {n} rovinka.', few: 'Na konci {n} rovinky.', many: 'Na konci {n} rovinky.', other: 'Na konci {n} rovinek.' },
         stopRule: 'Když úseky zpomalují, ukonči hlavní část a doběhni lehce.'
       },
@@ -647,8 +647,8 @@
       },
       desc: {
         pace: 'Pace {fast}–{slow} /km.', hrCap: 'Heart rate up to {bpm}.', effort: 'By feel.', talk: 'Easy enough to talk.',
-        warmup: 'Warm-up 10 min · running drills · 4 strides.', cooldown: 'Cool-down 10 min.',
-        warmupShort: 'Warm-up 10 min · 4 strides.', cooldownShort: 'Cool-down 5 min.',
+        warmup: 'Warm-up {min} min · running drills · {strides} strides.', cooldown: 'Cool-down {min} min.',
+        warmupShort: 'Warm-up {min} min · {strides} strides.', cooldownShort: 'Cool-down {min} min.',
         strides: { one: 'Finish with {n} stride.', other: 'Finish with {n} strides.' },
         stopRule: 'If the reps slow down, stop the main set and jog home easy.'
       },
@@ -1514,7 +1514,10 @@
     const nameKey = 'planner.' + (built.nameKey || 'session.' + type + '.name');
     const descParts = [t('session.' + type + '.purpose', built.name, c.locale)];
     const compact = !!(params && params.compact);
-    if (spec.family === 'quality') descParts.push(t(compact ? 'desc.warmupShort' : 'desc.warmup', null, c.locale));
+    // the minutes in the text come from the built steps (a warm-up or cool-down extended by p.ext / p.extCd included)
+    const W = PARAMS.warmup;
+    const edgeMin = (step, intensity, fallback) => Math.round((step && step.intensity === intensity && step.duration && step.duration.type === 'time' ? step.duration.seconds : fallback) / 60);
+    if (spec.family === 'quality') descParts.push(t(compact ? 'desc.warmupShort' : 'desc.warmup', { min: edgeMin(built.steps[0], 'warmup', W.jogSeconds), strides: W.strides }, c.locale));
     const paceStep = firstTargeted(built.steps, 'pace');
     if (paceStep) descParts.push(t('desc.pace', { fast: Workouts.format.pace(paceStep.target.fastSecPerKm), slow: Workouts.format.pace(paceStep.target.slowSecPerKm) }, c.locale));
     else if (c.zones && (spec.family === 'easy' || spec.family === 'long') && type !== 'runWalk') {
@@ -1524,7 +1527,7 @@
       descParts.push(t('desc.hrCap', { bpm: Math.round(type === 'recovery' && isNum(c.hr.recoveryMax) ? c.hr.recoveryMax : c.hr.easyMax) }, c.locale));
     }
     if (type === 'runWalk' || type === 'talkTest') descParts.push(t('desc.talk', null, c.locale));
-    if (spec.family === 'quality') { descParts.push(t(compact ? 'desc.cooldownShort' : 'desc.cooldown', null, c.locale)); if (['intervals', 'reps', 'tenKPace', 'cruise', 'hills'].includes(type)) descParts.push(t('desc.stopRule', null, c.locale)); }
+    if (spec.family === 'quality') { descParts.push(t(compact ? 'desc.cooldownShort' : 'desc.cooldown', { min: edgeMin(built.steps[built.steps.length - 1], 'cooldown', compact ? W.cooldownSeconds / 2 : W.cooldownSeconds) }, c.locale)); if (['intervals', 'reps', 'tenKPace', 'cruise', 'hills'].includes(type)) descParts.push(t('desc.stopRule', null, c.locale)); }
     if (type === 'easy' && params && params.strides) descParts.push(t('desc.strides', { n: params.strides }, c.locale));
     const name = t((built.nameKey || 'session.' + type + '.name'), built.name, c.locale);
     const description = descParts.join(' ');

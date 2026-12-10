@@ -343,12 +343,12 @@
         },
         intervals400: {
           name: 'Úseky {reps}× {distanceM} m',
-          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m v tempu {paceFast}–{paceSlow} /km, tedy o něco rychleji než cílové tempo {goalPace} /km. Mezi úseky {recoveryM} m klusu, na závěr výklus {cooldownMin} min.',
+          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m v tempu {paceFast}–{paceSlow} /km, svižně a uvolněně. Mezi úseky {recoveryM} m klusu, na závěr výklus {cooldownMin} min.',
           descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceM} m svižně, o něco rychleji než závodní tempo na 5 km. Mezi úseky {recoveryM} m klusu, na závěr výklus {cooldownMin} min.'
         },
         intervals1k: {
           name: 'Úseky {reps}× {distanceKm} km',
-          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v cílovém tempu {paceFast}–{paceSlow} /km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.',
+          description: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v intervalovém tempu {paceFast}–{paceSlow} /km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.',
           descriptionByFeel: 'Rozklus {warmupMin} min, pak {reps}× {distanceKm} km v tempu, které chceš udržet v závodě na 5 km. Mezi úseky {recoveryMin} min klusu, na závěr výklus {cooldownMin} min.'
         },
         threshold: {
@@ -388,12 +388,12 @@
         },
         intervals400: {
           name: 'Reps {reps}× {distanceM} m',
-          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceM} m at {paceFast}–{paceSlow} /km, a little faster than your goal pace of {goalPace} /km. Jog {recoveryM} m between reps and cool down for {cooldownMin} min.',
+          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceM} m at {paceFast}–{paceSlow} /km, quick and relaxed. Jog {recoveryM} m between reps and cool down for {cooldownMin} min.',
           descriptionByFeel: 'Warm up for {warmupMin} min, then run {reps}× {distanceM} m briskly, a little faster than your 5 km race pace. Jog {recoveryM} m between reps and cool down for {cooldownMin} min.'
         },
         intervals1k: {
           name: 'Reps {reps}× {distanceKm} km',
-          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceKm} km at goal pace, {paceFast}–{paceSlow} /km. Jog for {recoveryMin} min between reps and cool down for {cooldownMin} min.',
+          description: 'Warm up for {warmupMin} min, then run {reps}× {distanceKm} km at interval pace, {paceFast}–{paceSlow} /km. Jog for {recoveryMin} min between reps and cool down for {cooldownMin} min.',
           descriptionByFeel: 'Warm up for {warmupMin} min, then run {reps}× {distanceKm} km at the pace you want to hold in a 5 km race. Jog for {recoveryMin} min between reps and cool down for {cooldownMin} min.'
         },
         threshold: {

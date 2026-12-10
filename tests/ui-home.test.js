@@ -310,3 +310,53 @@ test('charts: phase lane model groups the weeks by phase, lists recovery and tun
   assert.equal(Charts.phaseName('bridge'), 'Getting ready');
   I18n.setLocale('cs');
 });
+
+test('goal card helpers: a done test is not "next", the plan test is found with its kind', () => {
+  I18n.setLocale('cs');
+  const fit = derivePlan({ today: '2026-12-01' });
+  fit.plan.weeks[0].days[1].session = session('2026-12-01', 'timeTrial', 'test5k', true, 8, 'Kontrolní test 5 km');
+  assert.deepEqual(Home.nextPlanTest(fit), { date: '2026-12-01', type: 'timeTrial' });
+  assert.match(Home.fitnessLine(fit), /^Blok 1, další test 1\.\s?12\.$/);
+  // logged today: the chip moves on (no later test here)
+  fit.plan.weeks[0].days[1].runIds = ['r1'];
+  assert.equal(Home.nextPlanTest(fit), null);
+  assert.equal(Home.fitnessLine(fit), 'Blok 1');
+  // counted from an earlier run (the plan's test is done): its day is not the next test either
+  fit.plan.weeks[0].days[1].runIds = [];
+  fit.plan.test = { sessionId: 'plan-2026-12-01', state: 'done' };
+  assert.equal(Home.nextPlanTest(fit), null);
+  // a talk test counts only when asked for
+  const talk = derivePlan({ today: '2026-12-01' });
+  talk.plan.weeks[0].days[3].session = session('2026-12-03', 'talkTest', 'easy', true, 3, 'Test 20 min konverzačně');
+  assert.equal(Home.nextPlanTest(talk), null);
+  assert.deepEqual(Home.nextPlanTest(talk, ['timeTrial', 'talkTest']), { date: '2026-12-03', type: 'talkTest' });
+  for (const loc of ['cs', 'en']) for (const k of ['emptyPlanTest', 'emptyPlanTestAny', 'emptyPlanTalk', 'emptyPlanConfirm', 'fitnessAt']) assert.ok(I18n.has('home.goal.' + k, loc), k + ' ' + loc);
+});
+
+test('next card: the plan session shows its target (rep pace, easy pace and heart-rate cap), never on a test', () => {
+  if (!globalThis.VeyvoPlanner) {
+    globalThis.VeyvoFitness = globalThis.VeyvoFitness || require('../src/core/fitness.js');
+    globalThis.VeyvoPlanner = require('../src/core/planner.js');
+  }
+  const zones = { easy: { fast: 353, slow: 378 } };
+  const plan = (type, steps, ctx) => ({ kind: 'plan', sessionType: type, workout: { steps }, session: { type, ctx: ctx || null } });
+  const pace = (f, s) => ({ type: 'pace', fastSecPerKm: f, slowSecPerKm: s });
+  const step = (intensity, target) => ({ type: 'step', intensity, duration: { type: 'time', seconds: 60 }, target: target || { type: 'open' } });
+  I18n.setLocale('cs');
+  const reps = plan('intervals', [step('warmup'), { kind: 'repeat', count: 3, steps: [step('active', pace(239, 244)), step('recovery')] }, step('cooldown')]);
+  assert.match(Home.planTarget(reps), /^Úseky 3:59–4:04\s\/km$/);
+  const easy = plan('easy', [step('active', { type: 'hr', lowBpm: 60, highBpm: 150 })], { zones });
+  assert.match(Home.planTarget(easy), /^Tempo 5:53–6:18\s\/km · Tep do 150\step\/min$/);
+  assert.equal(Home.planTarget(plan('timeTrial', [step('active')])), '');
+  assert.equal(Home.planTarget(plan('runWalk', [step('active')], { zones })), '');
+  I18n.setLocale('en');
+  assert.match(Home.planTarget(reps), /^Reps 3:59–4:04\s\/km$/);
+  I18n.setLocale('cs');
+});
+
+test('week strip: days before the first logged run or the plan are not "Bez záznamu"', () => {
+  const d = { runs: [{ date: '2026-11-29' }], today: '2026-12-02' };
+  assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-29' } } }), '2026-11-29');
+  assert.equal(Home.trackingSince(d, { training: { plan: { createdAt: '2026-11-20' } } }), '2026-11-20');
+  assert.equal(Home.trackingSince({ runs: [], today: '2026-12-02' }, {}), '2026-12-02');
+});
