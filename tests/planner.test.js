@@ -172,7 +172,9 @@ test('weekLayout: long run on Sunday, quality >= 48 h apart (also across weeks),
 // the race) and no quality for 6 days after it (M8); the volume levels off at 47 km = 5 h at the easy pace
 // (weeklyHours 'lt5'); long run <= 35 % of the week (the share already run: 14 of 40 km), <= 45 % in the specific
 // phase and <= 135 min (4 runs, M11). The tune-up
-// week's target is what its sessions hold (the race not counted); the taper follows the km really planned. Session types: materialized at 2026-12-01 with the accepted 38.31.
+// week's target is what its sessions hold (the race not counted); the taper follows the km really planned. The threshold
+// work keeps growing in the specific phase and what the easy share takes from the fast sessions goes back as easy running
+// (coaching review), so week 17 fills its 47 km; the race-pace work starts again at 3 x 1 km there (tune-up week 22.5 km). Session types: materialized at 2026-12-01 with the accepted 38.31.
 const GOLDEN_HALF = {
   weeks: [['base', 'build', 40, 14], ['base', 'build', 42, 14.5], ['base', 'build', 44, 15], ['build', 'recovery', 33, 11.5],
     ['build', 'build', 46, 16], ['build', 'build', 47, 16], ['build', 'build', 47, 16], ['build', 'recovery', 35, 12],
@@ -183,7 +185,7 @@ const GOLDEN_HALF = {
     [46, ',cruise,,intervals,,easy,long'], [47, ',tempo,,subThreshold,,easy,long'], [47, ',cruise,,intervals,,easy,long'], [35, ',tempo,,subThreshold,,easy,long'],
     [47, ',tempo,,subThreshold,,easy,long'], [47, ',cruise,,intervals,,easy,long'], [47, ',halfPace,,tempo,,easy,long'], [35, ',halfPace,,cruise,,easy,long'],
     [47, ',halfPace,,cruise,,easy,longFastFinish'], [22.5, ',halfPace,,easy,,recovery,tuneUp'], [38.5, ',easy,,easy,,easy,longFastFinish'], [47, ',halfPace,,tempo,,easy,long'],
-    [42, ',halfPace,,cruise,,easy,longFastFinish'], [35, ',halfPace,,tempo,,easy,long'], [25.5, ',halfPace,,easy,,recovery,race']]
+    [47, ',halfPace,,cruise,,easy,longFastFinish'], [35, ',halfPace,,tempo,,easy,long'], [25.5, ',halfPace,,easy,,recovery,race']]
 };
 
 test('golden plan: halfRunner generated on 2026-11-27 (19 weeks, 4 days, 40 km/week)', () => {
@@ -582,7 +584,10 @@ function checkRules(sim, label) {
     assert.ok(plan.weeks[plan.weeks.length - 1].start <= plan.goal.raceDate && plan.goal.raceDate <= addDays(plan.weeks[plan.weeks.length - 1].start, 6), label + ' race in the race week');
   }
   // weekly targets, recovery and taper factors, quality and easy share per week
-  const afterRace = x => x.reasons.some(r => r.code === 'afterRaceWeek');       // the reverse taper after a tune-up (M2)
+  // the reverse taper after a tune-up (M2); also a week whose days were cut back right after the tune-up (shown as
+  // 'weekLimited': the easy days after the race), which holds the plan's target, so the next week may return to it
+  const afterRace = x => x.reasons.some(r => r.code === 'afterRaceWeek')
+    || (x.reasons.some(r => r.code === 'weekLimited') && m.weeks.some((y, i) => y.tuneUp && m.weeks[i + 1] === x));
   let peak = 0;
   m.weeks.forEach((w, k) => {
     const ss = w.days.filter(d => d.session).map(d => d.session);
@@ -624,11 +629,15 @@ function checkRules(sim, label) {
       if (w.kind === 'taper' && trainingDays < days.length) fail('taper week dropped frequency');
     }
     // per-session T / I / R caps, easy share
-    const W30 = Math.max(30, w.targetKm);
+    // (D4: weeks below 30 km count as 30 km; for T and I a build week of the build / specific phase as up to 40 km - qualityCap.progress)
+    const floor = w.qualityFloorKm;
+    if (!(floor >= 30 && floor <= 40)) fail('quality floor ' + floor + ' in week ' + (k + 1));
+    if (floor > 30 && !(w.kind === 'build' && ['build', 'specific'].includes(w.phase) && level !== 'beginner')) fail('quality floor ' + floor + ' in a ' + w.kind + ' / ' + w.phase + ' week');
+    const W30 = Math.max(floor, w.targetKm);
     for (const s of ss) {
       if (s.work.T > 0.10 * W30 + 0.05) fail('T cap ' + s.date + ' ' + s.type + ' ' + s.work.T);
       if (s.work.I > Math.min(10, 0.08 * W30) + 0.05) fail('I cap ' + s.date + ' ' + s.type + ' ' + s.work.I);
-      if (s.work.R > Math.min(8, 0.05 * W30) + 0.05) fail('R cap ' + s.date + ' ' + s.type + ' ' + s.work.R);
+      if (s.work.R > Math.min(8, 0.05 * Math.max(30, w.targetKm)) + 0.05) fail('R cap ' + s.date + ' ' + s.type + ' ' + s.work.R);
     }
     const trainingSessions = ss.filter(s => !['race', 'tuneUp', 'timeTrial', 'talkTest'].includes(s.type));
     const minutes = sum(trainingSessions.map(s => s.plannedMinutes));

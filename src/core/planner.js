@@ -131,6 +131,9 @@
       growthKm: 1, growthKmLong: 1.5, recoveryFactor: 0.75, minKm: 2,      // skeleton step: +1 km, half / marathon +1.5 km (never over recentFactor)
       // 0.9.1: a small build week shortens an easy long run down to this share of the week before its fast session is cut
       keepQualityShare: 0.38,
+      // coaching review: with three running days the long run grows past the longest recent run only while the one easy
+      // run of the week keeps this many minutes (5 km and fitness plans). Inference, verify.
+      easyMidMinutes: 30,
       // 0.6 review. noHistoryKm: the first long run when nothing was run or declared in 30 days (C1 hole);
       // noLongBeforeRaceDays: no long run in the last days before the goal race, whatever its weekday (M5);
       // raceShareMin / raceShareWarn: the reachable longest run as a share of the race distance below which
@@ -171,7 +174,10 @@
     // Daniels via report §8, documented, verify; weeks below 30 km computed as 30 km (D4). HM / MP / sub-
     // threshold work: race-pace and singles sessions run below T, so the T cap does not apply; their own
     // share caps are an inference (verify).
-    qualityCap: { T: 0.10, I: { km: 10, share: 0.08 }, R: { km: 8, share: 0.05 }, minWeekKm: 30, HM: 0.20, MP: 0.25, sub: 0.20 },
+    // progress (coaching review): with paces from a score, the weeks below 30 km count as 30 km in the first
+    // build week and stepKm more per build week of the build and specific phases, up to maxWeekKm (D4: the I / T work of a
+    // small week grows from 2.4 / 3 km to 3.2 / 4 km over the plan instead of staying flat). Inference, verify.
+    qualityCap: { T: 0.10, I: { km: 10, share: 0.08 }, R: { km: 8, share: 0.05 }, minWeekKm: 30, HM: 0.20, MP: 0.25, sub: 0.20, progress: { stepKm: 2.5, maxWeekKm: 40 } },
     // three key days a week (two fast ones and a long run with race pace) only while at most 20 % of the week is hard
     keyDays: { marathon: { max: 2, hardShare: 0.20 } },
     easyShareMin: 0.75,                                                   // report §8, Haugen, documented, hard
@@ -296,8 +302,9 @@
     // (revertShare: a run made shorter than this share of what it was takes the lift back; longShareMax: a scaled long run
     // stays under this share of its week; dismissDays: after an Undo of the lift, no new one for this long)
     rebase: { minFactor: 1.15, minStepKm: 1, minWeeksLeft: 3, maxRatio: 6, revertShare: 0.9, longShareMax: 0.5, dismissDays: 14, maxRuns: 30 },
-    // estimates for sessions without paces (effort-based plans), inference: fractions of the easy pace
-    effortPace: { fallback: 420, beginner: 480, walk: 660, T: 0.86, I: 0.80, R: 0.76, tenK: 0.85, HM: 0.89, MP: 0.94 }
+    // estimates for sessions without paces (effort-based plans), inference: fractions of the easy pace. capacity: the pace the
+    // skeleton counts what the running days hold with when nothing shows the runner's pace (coaching review)
+    effortPace: { fallback: 420, beginner: 480, walk: 660, capacity: 360, T: 0.86, I: 0.80, R: 0.76, tenK: 0.85, HM: 0.89, MP: 0.94 }
   });
 
   // NHS Couch to 5K, transcribed 2026-11-29 (contract §9). Each run: { uniform: [run, walk, reps],
@@ -359,6 +366,13 @@
     // fitness (0.9.1, owner): every other build week is a VO2max interval session
     fitness: { base: [['fartlek', 'hills'], ['tempo']], build: [['intervals', 'cruise', 'intervals', 'tenKPace'], ['tempo', 'hills']], specific: [['tenKPace'], ['tempo']], taper: [['tempo'], ['hills']] }
   });
+  // coaching review: the menu of a week with a single fast day (three running days), where the q2 options never run.
+  // A 5 km plan alternates VO2max with threshold work in the build phase and keeps VO2max work first in the specific phase.
+  const MENU_SINGLE = deepFreeze({
+    '5k': { build: ['intervals', 'cruise'], specific: ['intervals', 'intervals', 'cruise'] }
+  });
+  // the fast sessions whose main set grows with the plan-wide progression index (coaching review); others use the phase's
+  const PQ_TYPES = Object.freeze(['intervals', 'cruise', 'tempo']);
   // fast sessions that can take the compact warm-up (warmupBlock + cooldownStep with p.compact)
   const COMPACT_TYPES = Object.freeze(['hills', 'fartlek', 'tempo', 'subThreshold', 'cruise', 'intervals', 'reps', 'tenKPace', 'halfPace', 'marathonPace']);
   const SHARPEN = deepFreeze({
@@ -1173,12 +1187,21 @@
     if (isObject(zones) && isObject(zones.easy) && isNum(zones.easy.fast) && isNum(zones.easy.slow)) return (zones.easy.fast + zones.easy.slow) / 2;
     return fallback;
   }
-  function fallbackPace(runs, today, beginner) {
+  /**
+   * Median pace of the easy runs of the last 60 days (a run of today included, as in rebaseFromRuns), or null. A run
+   * logged as hard (isHardRun: effort 8+ or all out) is no easy run (review: the fast reference run of the setup day).
+   */
+  function runsPace(runs, today) {
     const from = addDays(today, -60);
-    const paces = (Array.isArray(runs) ? runs : []).filter(r => validRun(r) && runDate(r) < today && runDate(r) >= from
-      && ['easy', 'run', 'long'].includes(r.type)).map(r => Number(r.movingSeconds) / runKm(r)).sort((a, b) => a - b);
-    if (!paces.length) return beginner ? PARAMS.effortPace.beginner : PARAMS.effortPace.fallback;
-    return clamp(paces[Math.floor(paces.length / 2)], 300, 720);
+    const paces = (Array.isArray(runs) ? runs : []).filter(r => validRun(r) && runDate(r) <= today && runDate(r) >= from
+      && ['easy', 'run', 'long'].includes(r.type) && !isHardRun(r))
+      .map(r => Number(r.movingSeconds) / runKm(r)).sort((a, b) => a - b);
+    return paces.length ? clamp(paces[Math.floor(paces.length / 2)], 300, 720) : null;
+  }
+  function fallbackPace(runs, today, beginner) {
+    const pace = runsPace(runs, today);
+    if (pace === null) return beginner ? PARAMS.effortPace.beginner : PARAMS.effortPace.fallback;
+    return pace;
   }
   /** Context passed to every session builder: plain JSON so a Session can be rebuilt (soften). */
   function makeCtx(zones, hr, easyPace, locale, extra) {
@@ -1579,20 +1602,45 @@
 
   // ---------------------------------------------------------------- quality sizing
 
-  function capsFor(weekKm) {
+  /**
+   * floorKm: the week size the T and I caps count at least (default qualityCap.minWeekKm, D4); a build week of a plan with
+   * paces counts more (qualityFloorKm, the week's `qualityFloorKm` in the Materialized).
+   */
+  function capsFor(weekKm, floorKm) {
     const Q = PARAMS.qualityCap;
-    const W = Math.max(isNum(weekKm) ? weekKm : 0, Q.minWeekKm);
-    return { T: Q.T * W, I: Math.min(Q.I.km, Q.I.share * W), R: Math.min(Q.R.km, Q.R.share * W), HM: Q.HM * W, MP: Q.MP * W, sub: Q.sub * W };
+    const W0 = Math.max(isNum(weekKm) ? weekKm : 0, Q.minWeekKm);
+    // (the floor lifts the VO2max and threshold caps only; R and the race-pace caps keep the 30 km of D4)
+    const W = Math.max(W0, isNum(floorKm) ? Math.min(floorKm, Q.progress.maxWeekKm) : 0);
+    return { T: Q.T * W, I: Math.min(Q.I.km, Q.I.share * W), R: Math.min(Q.R.km, Q.R.share * W0), HM: Q.HM * W0, MP: Q.MP * W0, sub: Q.sub * W0 };
+  }
+  /** The week size the quality caps count at least in a build week: + stepKm per earlier build week of the build and specific phases. */
+  function qualityFloorKm(pq) {
+    const Q = PARAMS.qualityCap;
+    return Math.min(Q.progress.maxWeekKm, Q.minWeekKm + Q.progress.stepKm * Math.max(0, pq));
+  }
+  /**
+   * The most work of `len` x reps (at least minReps, at most maxReps) within cap, from the rep lengths up to the one of
+   * the progression (`lengths` ascending); ties: the longer reps. Null when none fits.
+   */
+  function fillReps(lengths, upTo, cap, minReps, maxReps) {
+    let best = null;
+    for (const len of lengths) {
+      if (len > upTo + 1e-9) break;
+      const reps = Math.min(maxReps, Math.floor(cap / len + 1e-9));
+      if (reps >= minReps && (!best || reps * len >= best.reps * best.len - 1e-9)) best = { reps, len };
+    }
+    return best;
   }
   /** Main-set params for a quality type at progression p (0-based) within the week's caps, or null. */
   function sizeQuality(type, p, caps, ctx, weekKm) {
     const pick = (list, fits) => { for (let i = Math.min(p, list.length - 1); i >= 0; i--) if (fits(list[i])) return list[i]; return null; };
     switch (type) {
       case 'intervals': {
-        let m = [800, 800, 1000, 1000][Math.min(p, 3)];
-        let reps = Math.min(6, Math.floor(caps.I / (m / 1000) + 1e-9));
-        if (reps < 3) { m = 400; reps = Math.min(8, Math.floor(caps.I / 0.4 + 1e-9)); }
-        return reps >= 3 ? { reps, m } : null;
+        // (coaching review: a shorter rep before 400 m reps when the rep of the progression gives fewer than three)
+        const v = fillReps([0.8, 1], [0.8, 0.8, 1, 1][Math.min(p, 3)], caps.I, 3, 6);
+        if (v) return { reps: v.reps, m: Math.round(v.len * 1000) };
+        const reps = Math.min(8, Math.floor(caps.I / 0.4 + 1e-9));
+        return reps >= 3 ? { reps, m: 400 } : null;
       }
       case 'reps': {
         let m = [200, 200, 300, 400][Math.min(p, 3)];
@@ -1601,15 +1649,16 @@
         return reps >= 4 ? { reps, m } : null;
       }
       case 'tempo': {
-        const maxMin = floor5(caps.T * paceOf(ctx, 'T') / 60);
+        // (coaching review: whole minutes up to the cap; 5 min steps rounded a 3 km cap down to 10 min)
+        const maxMin = Math.floor(caps.T * paceOf(ctx, 'T') / 60 + 1e-9);
         const min = Math.min([15, 20, 25, 30, 35, 40][Math.min(p, 5)], maxMin);
         return min >= 10 ? { min } : null;
       }
       case 'cruise': {
-        let km = p < 2 ? 1 : p < 4 ? 1.5 : 2;
-        let reps = Math.min(6, Math.floor(caps.T / km + 1e-9));
-        if (reps < 3) { km = 1; reps = Math.min(6, Math.floor(caps.T + 1e-9)); }
-        return reps >= 2 ? { reps, km } : null;
+        const v = fillReps([1, 1.5, 2], p < 2 ? 1 : p < 4 ? 1.5 : 2, caps.T, 3, 6);
+        if (v) return { reps: v.reps, km: v.len };
+        const reps = Math.min(6, Math.floor(caps.T + 1e-9));
+        return reps >= 2 ? { reps, km: 1 } : null;
       }
       case 'tenKPace': {
         const v = pick([[5, 1], [6, 1], [4, 1.5], [3, 2], [4, 2]], x => x[0] * x[1] <= caps.T + 1e-9);
@@ -2018,8 +2067,23 @@
     const allOut = screening.cleared;
     const intensity = intensityLevel(inp.safety, today);
     const zones = isObject(assessment.zones) ? assessment.zones : null;
-    const easyPace = easyPaceOf(zones, fallbackPace(runs, today, level === 'beginner'));
-    const longPace = zones ? zones.easy.slow : easyPace * 1.04;
+    // (coaching review: a run of today shows the pace too, as in rebaseFromRuns)
+    const paceRuns = Array.isArray(inp.runs) ? countable(inp.runs).filter(r => runDate(r) <= today) : [];
+    const easyPace = easyPaceOf(zones, fallbackPace(paceRuns, today, level === 'beginner'));
+    // coaching review: what the running days can hold (the skeleton's peak and long-run cap) is not counted at the 7:00
+    // fallback pace when nothing shows the runner's pace (no score, no run): that froze a 28+ km plan on three days at its
+    // first week. It counts effortPace.capacity there; the weeks are still sized and capped with the real paces.
+    // Without a score the pace of logged runs counts no faster than effortPace.capacity there either (review: a fast 8 km
+    // logged as a "run" on the setup day lifted a declared 55 km plan's peak from 40.5 to 50 km).
+    // A log of easy running (3+ runs in the pace window) keeps counting at its own pace (re-review: weeks at 4:50 /km
+    // sized a 10 km plan to 62 km before; the clamp froze it at 52.5). One or two runs are thin evidence, whether logged
+    // today or the day before, so they count no faster than the clamp.
+    const guessed = !zones && level !== 'beginner' && runsPace(paceRuns, today) === null;
+    const steadyLog = !zones && paceRuns.filter(r => runDate(r) >= addDays(today, -60) && ['easy', 'run', 'long'].includes(r.type) && !isHardRun(r)).length >= 3;
+    const capPace = zones || steadyLog ? easyPace
+      : guessed ? Math.min(easyPace, PARAMS.effortPace.capacity)
+      : Math.max(easyPace, PARAMS.effortPace.capacity);
+    const longPace = zones ? zones.easy.slow : capPace * 1.04;
     const marathonSlow = isMarathonSlow(assessment, easyPace);
     const ctx = makeCtx(zones, null, easyPace, 'cs', { level });
 
@@ -2046,7 +2110,7 @@
         weeks, goalKey, level, lowBase, cadence: cadenceOf(level, intake.injury), startDate, raceDate, days,
         habit: level === 'beginner' ? null : habitShare(longest30 ? longest30.km : null, weeklyKm),
         startKm, startLongKm: Math.min(startLongKm, longCap.km), longCaps: longCap, runsPerWeek,
-        tuneUp: allOut && level === 'runner' && !!PARAMS.tuneUp[goalKey], hoursCapKm, capacityKm: capacityKm(days.length, easyPace, longCap.km, easyMaxFor(habit, days.length, easyPace, longCap.km))
+        tuneUp: allOut && level === 'runner' && !!PARAMS.tuneUp[goalKey], hoursCapKm, capacityKm: capacityKm(days.length, capPace, longCap.km, easyMaxFor(habit, days.length, capPace, longCap.km))
       });
       // a race within five weeks: the longest run of the last month still counts
       if (level !== 'beginner' && weeks <= 5 && longest30 && isNum(longest30.km) && breakLongKm === null) sk.reachableKm = Math.max(sk.reachableKm, longest30.km);
@@ -2611,6 +2675,12 @@
       return longestScan(from, date, best);
     };
     const longestBefore = (date, ndays) => longestIn(addDays(date, -ndays), date);
+    /** The longest logged run on the n days before date (no declared or planned run counts), 0 when none. */
+    const loggedLongBefore = (date, ndays) => {
+      let best = 0;
+      maxOn.forEach((km, d) => { if (d >= addDays(date, -ndays) && d < date && d <= today && isNum(km)) best = Math.max(best, km); });
+      return best;
+    };
 
     // ---- breaks (C1, M3): derived from the runs, so every week keeps its ladder state on every later day
     const baseKm = isNum(inputs.weeklyKm) && inputs.weeklyKm > 0 ? inputs.weeklyKm : 0;
@@ -3247,7 +3317,7 @@
       const longW = lift > 1.001 && isNum(w.plannedLongKm) ? Object.assign({}, w, { plannedLongKm: round1(w.plannedLongKm * lift) }) : w;
       const planSessions = () => (isW2R ? { byDate: walkWeekSpecs(start), weekReasons: [], longKm: null, retestPlaced: null, tuneUp: null } : planWeekSessions({
         longTarget, w: longW, k, phase, kind, target, ladder, start, goalKey, level, days, ctx, caps, inputs, weeks, raceDate, allOut, intensity, habit,
-        longestBefore, longestIn, cadence, retestNext, testDate, test, testKind, testReasons, testParams, status, events, today,
+        longestBefore, loggedLongBefore, longestIn, cadence, retestNext, testDate, test, testKind, testReasons, testParams, status, events, today,
         autoRetests, qualityBlock, maxQuality: maxQuality(start), maxQualityWhy: [0, 2, 4, 6].some(i => easeFrom(addDays(start, i)) !== null) ? 'recentPain' : 'afterBreak', testBlocked, shownTestNear, tuneMeters, tuneWhy, easyMaxMin, keyDates, limits: hardLimits(k, start, target),
         rebreak: b && k - b.weekIndex <= 12 && (b.weekIndex === k || !isNum(targets[k]) || targets[k] < PARAMS.breakLadder.rebuildTo * b.preLevel) ? b : null
       }));
@@ -3593,6 +3663,7 @@
       outWeeks.push({
         start, index: k, phase, kind, targetKm: shownTarget, sizeKm: longTarget, plannedKm: isNum(w.plannedKm) ? w.plannedKm : null,
         plannedLongKm: isNum(w.plannedLongKm) ? w.plannedLongKm : null, longKm: daySpecs.longKm, tuneUp: !!daySpecs.tuneUp,
+        qualityFloorKm: isNum(daySpecs.qualityFloorKm) ? daySpecs.qualityFloorKm : PARAMS.qualityCap.minWeekKm,
         doneKm: 0, reasons: weekReason.concat(weekReasons), days: dayList, ladder
       });
       if (daySpecs.autoRetest) events.push('retestScheduled');
@@ -3889,9 +3960,17 @@
     // phase progression index (non-recovery weeks since the phase started)
     let p = 0;
     for (let j = k - 1; j >= 0 && o.weeks[j].phase === w.phase; j--) if (o.weeks[j].kind === 'build') p += 1;
+    // coaching review: the fast main set grows over the build and specific phases together (the specific phase does not
+    // start it again): pq counts their earlier build weeks, and with paces from a score (no break, no beginner) the quality
+    // caps of a small week grow with it (qualityCap.progress)
+    const fastPhase = phase === 'build' || phase === 'specific';
+    let pq = p;
+    if (fastPhase) { pq = 0; for (let j = 0; j < k; j++) if (o.weeks[j].kind === 'build' && (o.weeks[j].phase === 'build' || o.weeks[j].phase === 'specific')) pq += 1; }
+    const grows = fastPhase && kind === 'build' && !!ctx.zones && level !== 'beginner' && o.ladder === 'continue' && !o.rebreak;
+    out.qualityFloorKm = grows ? qualityFloorKm(pq) : PARAMS.qualityCap.minWeekKm;
     const menuPhase = phase === 'bridge' ? 'base' : phase === 'race' ? 'taper' : phase;
     const menu = (MENU[goalKey] || MENU.fitness)[menuPhase] || MENU.fitness.base;
-    const caps = capsFor(target);
+    const caps = capsFor(target, out.qualityFloorKm);
     const limits = isObject(o.limits) ? o.limits : { MP: Infinity, HM: Infinity, minutes: Infinity };
     caps.MP = Math.min(caps.MP, limits.MP);
     caps.HM = Math.min(caps.HM, limits.HM);
@@ -3971,16 +4050,21 @@
           return;
         }
       }
-      let options = o.inputs.singles && o.inputs.weeklyHours === '5to8' && menuPhase !== 'taper' ? ['subThreshold'] : menu[Math.min(i, menu.length - 1)];
+      // (a week with one fast day rotates its own menu: a 5 km plan on three days alternates VO2max and threshold work)
+      const single = qDays.length === 1 && MENU_SINGLE[goalKey] && MENU_SINGLE[goalKey][menuPhase];
+      let options = o.inputs.singles && o.inputs.weeklyHours === '5to8' && menuPhase !== 'taper' ? ['subThreshold'] : single || menu[Math.min(i, menu.length - 1)];
       options = options.filter(x => typeAllowed(x, o.intensity));
       if (!options.length) options = PARAMS.screening.moderateTypes.slice(0, 2);       // health answers: threshold work instead (M6)
       let type = options[p % options.length];
-      let params = sizeQuality(type, p, caps, ctx, target);
+      // (the plan-wide index pq sizes the VO2max / threshold sets only: race-pace work - half / marathon / 10 km pace - and
+      // the other types keep the phase-local p, so they ramp up again from their first step in the specific phase)
+      const progOf = x => (PQ_TYPES.includes(x) ? pq : p);
+      let params = sizeQuality(type, progOf(type), caps, ctx, target);
       if (params && !worthIt(type, params)) params = null;
       if (!params) {
         for (const alt of ['tempo', 'fartlek', 'intervals', 'hills']) {
           if (!typeAllowed(alt, o.intensity)) continue;
-          params = sizeQuality(alt, p, caps, ctx, target);
+          params = sizeQuality(alt, progOf(alt), caps, ctx, target);
           if (params && worthIt(alt, params)) { type = alt; break; }
           params = null;
         }
@@ -4030,6 +4114,21 @@
         // optional runs are dropped before the long run shrinks below ~35 % of a small week
         const room = Math.max((longTarget < PARAMS.sessions.easyMinWeekKm ? 0.45 : 0.35) * longTarget, target - others * easyMin);
         if (L > room) L = Math.max(Math.min(longMin, recentCap), niceFloor(room));
+      }
+      // coaching review: with one easy day beside the fast one (three running days) the long run does not take all of
+      // the growth - it grows past the longest run of 30 days only while the easy run keeps easyMidMinutes (5 km and
+      // fitness plans, where the long run is no race-specific need)
+      if (isNum(target) && kind === 'build' && level !== 'beginner' && (goalKey === '5k' || goalKey === 'fitness') && Object.keys(slots).length === 3 && quality.length === 1) {
+        const qKm = sum(quality.map(x => measure(x.s.type, x.s.params, ctx).km));
+        const mid = Math.max(easyMin, PARAMS.longRun.easyMidMinutes * 60 / ctx.easyPace);
+        const grow = niceFloor(target - qKm - mid);
+        // (review: only beside a really logged long run - a declared or planned one froze the long run of a plan without
+        // runs; never below the easy run it makes room for, nor so short that the fast session no longer fits 0.5 km under
+        // it - in a week under qualityCap.minWeekKm counted with the compact warm-up it takes there first)
+        const loggedLong = o.loggedLongBefore(longDate, PARAMS.longRun.recentDays);
+        const fitKm = sum(quality.map(x => measure(x.s.type, target < PARAMS.qualityCap.minWeekKm && COMPACT_TYPES.includes(x.s.type) ? Object.assign({}, x.s.params, { compact: true }) : x.s.params, ctx).km)) + 0.5;
+        const keep = fitKm >= 8 ? Math.ceil(fitKm * 2 - 1e-9) / 2 : Math.ceil(fitKm * 10 - 1e-9) / 10;
+        if (L > grow && loggedLong >= longMin) L = Math.min(L, Math.max(Math.min(L, loggedLong), grow, keep, mid));
       }
       L = Math.max(Math.min(longMin, recentCap), niceFloor(L));
       longKm = L;
@@ -4107,11 +4206,16 @@
       : Math.max(1, Math.min(easyMin, longSize() - 0.1)) + f.extraKm);
     const baseMaxOf = f => (f.dayBeforeRace ? 20 * 60 / ep : f.nearRace ? 40 * 60 / ep : f.slot === 'recovery' ? S.recoveryMinutes[1] * 60 / ep : (o.easyMaxMin || S.easyMaxMinutes) * 60 / ep + f.extraKm);
     // strides on one easy day, hill sprints instead of strides every other base week (runners)
+    // (coaching review: strides are no key session; they may stand two days before the long run, never on the day before
+    // it - so three-day weeks such as Tue / Thu / Sat get them too; hill sprints keep away from the long run)
     let extraPlaced = false;
+    const dayBeforeLong = d => hasLong() && daysBetween(d, longDate) === 1;
     flexible.forEach(f => {
       f.extra = null; f.extraKm = 0; f.alloc = 0;
-      if (extraPlaced || f.slot !== 'easy' || level === 'beginner' || isRaceWeek || phase === 'bridge' || nearLong(f.d) || o.intensity !== 'full' || o.rebreak || o.qualityBlock(f.d)) return;
-      if (phase === 'base' && k % 2 === 1) { f.extra = 'hillSprints'; f.n = S.hillSprints.reps[p >= 2 ? 1 : 0]; f.extraKm = f.n * (S.hillSprints.seconds + S.hillSprints.walkSeconds) / ep; }
+      if (extraPlaced || f.slot !== 'easy' || level === 'beginner' || isRaceWeek || phase === 'bridge' || dayBeforeLong(f.d) || o.intensity !== 'full' || o.rebreak || o.qualityBlock(f.d)) return;
+      const hills = phase === 'base' && k % 2 === 1;
+      if (nearLong(f.d) && hills) return;
+      if (hills) { f.extra = 'hillSprints'; f.n = S.hillSprints.reps[p >= 2 ? 1 : 0]; f.extraKm = f.n * (S.hillSprints.seconds + S.hillSprints.walkSeconds) / ep; }
       else { f.extra = 'strides'; f.n = S.strides.reps[p >= 2 ? 1 : 0]; f.extraKm = f.n * (S.strides.seconds + S.strides.jogSeconds) / ep; }
       extraPlaced = true;
     });
@@ -4139,16 +4243,22 @@
       for (const d of qualityDates()) if (!worthIt(byDate.get(d).type, byDate.get(d).params)) toFlexible(d, 'qualityReduced');
     };
     if (isNum(target)) {
+      // the main sets as sized: a set cut below them this week gets its reps back before any longer warm-up (coaching review)
+      const sized = new Map(qualityDates().map(d => [d, Object.assign({}, byDate.get(d).params)]));
+      // a small week (under qualityCap.minWeekKm) takes the compact warm-up before any cut of its main set; a bigger one keeps
+      // the full warm-up (and its easy minutes) until the cut would leave a token
+      const compactFirst = target < PARAMS.qualityCap.minWeekKm;
       // quality sessions stay shorter than the long run
       for (const d of qualityDates()) {
         let loop = 0;
         while (sizeOf.get(d).km > longSize() - 0.5 && loop++ < 12) {
           const sp = byDate.get(d);
           // 0.9.1: a shorter warm-up and cool-down rather than a token or no fast session at all: a 15-25 km week keeps its
-          // VO2max or threshold session (the main set stays whole)
+          // VO2max or threshold session (the main set stays whole). Coaching review: in a small week the compact warm-up comes
+          // before any cut of the main set, not only before a cut to a token
           let smaller = shrinkQuality(sp.type, sp.params);
           const canCompact = !sp.params.compact && COMPACT_TYPES.includes(sp.type) && !(isNum(sp.params.ext) && sp.params.ext > 0);
-          if (canCompact && (!smaller || !worthIt(sp.type, smaller))) smaller = Object.assign({}, sp.params, { compact: true });
+          if (canCompact && (compactFirst || !smaller || !worthIt(sp.type, smaller))) smaller = Object.assign({}, sp.params, { compact: true });
           if (!smaller) { toFlexible(d, isRaceWeek ? null : 'qualityReduced'); break; }
           sp.params = smaller; measureAt(d);
         }
@@ -4204,10 +4314,12 @@
           flexible.splice(flexible.indexOf(victim), 1);
           continue;
         }
-        // (0.9.1: the compact warm-up before a shrink that would leave a token session)
+        // (0.9.1: the compact warm-up before a shrink that would leave a token session; coaching review: in a small week before
+        // any cut of the main set - a longer warm-up goes first)
         const smallerOf = sp => {
           const smaller = shrinkQuality(sp.type, sp.params);
-          if ((!smaller || !worthIt(sp.type, smaller)) && !sp.params.compact && COMPACT_TYPES.includes(sp.type)) return Object.assign({}, sp.params, { compact: true, ext: 0, extCd: 0 });
+          if (isNum(sp.params.ext) && sp.params.ext > 0 && smaller) return smaller;
+          if ((compactFirst || !smaller || !worthIt(sp.type, smaller)) && !sp.params.compact && COMPACT_TYPES.includes(sp.type)) return Object.assign({}, sp.params, { compact: true, ext: 0, extCd: 0 });
           return smaller;
         };
         const shrinkable = qd.find(d => smallerOf(byDate.get(d)));
@@ -4267,12 +4379,39 @@
         return rest;
       };
       let rest = fill();
-      // still short: a longer warm-up jog / cool-down on quality days (below the long run), then refill
+      // still short: a main set cut this week gets its reps (then its full warm-up) back first, within the long run and the
+      // week's hard minutes (coaching review); then a longer warm-up jog / cool-down on quality days whose main set is
+      // whole (below the long run; a compact one too: its km hold the easy run next to the long run), then refill
       const W = PARAMS.warmup;
       const extendable = qualityDates().filter(d => byDate.get(d).type !== 'pyramid');
-      if (rest > 0.3 && extendable.length) {
-        const per = rest / extendable.length;
+      const cutBack = d => {
+        const sp = byDate.get(d), was = sized.get(d), cur = sp.params;
+        if (!was || (sp.reasons || []).some(r => r.code === 'hardGrowth')) return null;
+        if (isNum(cur.reps) && isNum(was.reps) && cur.reps < was.reps && cur.m === was.m && cur.km === was.km) return Object.assign({}, cur, { reps: cur.reps + 1 });
+        if (isNum(cur.min) && isNum(was.min) && cur.min < was.min) return Object.assign({}, cur, { min: Math.min(was.min, cur.min + (sp.type === 'tempo' ? 5 : 3)) });
+        if (cur.compact && !was.compact) { const x = Object.assign({}, cur); delete x.compact; return x; }
+        return null;
+      };
+      const reduced = d => {
+        const was = sized.get(d), cur = byDate.get(d).params;
+        return !!was && ['reps', 'm', 'km', 'min'].some(f => isNum(was[f]) && isNum(cur[f]) && cur[f] < was[f] - 1e-9);
+      };
+      if (rest > 0.3) {
         for (const d of extendable) {
+          for (let i = 0; i < 8; i++) {
+            const next = cutBack(d);
+            if (!next) break;
+            const sp = byDate.get(d), before = sp.params, km0 = sizeOf.get(d).km;
+            sp.params = next;
+            const km1 = measureAt(d).km;
+            if (km1 - km0 > rest + 0.25 || km1 > longSize() - 0.5 || km1 > S.qualityMaxKm || !hardOk()) { sp.params = before; measureAt(d); break; }
+            rest -= km1 - km0;
+          }
+        }
+      }
+      const pad = list => {
+        const per = rest / list.length;
+        for (const d of list) {
           const sp = byDate.get(d);
           const room = Math.min(per, longSize() - 0.5 - sizeOf.get(d).km, S.qualityMaxKm - sizeOf.get(d).km);
           const extSec = Math.min(W.maxWarmupExtSeconds + W.maxCooldownExtSeconds, Math.floor(room * ep / 60) * 60);
@@ -4281,8 +4420,14 @@
           sp.params = Object.assign({}, sp.params, { ext: wu, extCd: Math.min(W.maxCooldownExtSeconds, extSec - wu) });
           measureAt(d);
         }
-        fill();
-      }
+        return fill();
+      };
+      const paddable = extendable.filter(d => !reduced(d));
+      if (rest > 0.3 && paddable.length) rest = pad(paddable);
+      // (review: a session cut this week whose reps could not come back - hard minutes, long run - still takes the longer jog
+      // when the week is still short after the whole ones took theirs: else fitsDays lowered the target of 5-day weeks)
+      const cut = extendable.filter(d => reduced(d) && !(isNum(byDate.get(d).params.ext) && byDate.get(d).params.ext > 0));
+      if (rest > 0.3 && cut.length) rest = pad(cut);
       flexible.forEach(f => {
         let sp;
         if (f.slot === 'recovery') {
@@ -4332,6 +4477,8 @@
           }
         }
       };
+      const weekKm = () => sum(Array.from(sizeOf.values()).map(x => x.km));
+      const beforeCuts = weekKm();
       enforceShare();
       // safety net for the two longest runs (>= 60 h apart)
       let guard3 = 0;
@@ -4367,6 +4514,34 @@
       }
       // the safety net above may have shortened easy runs: check the easy share again
       enforceShare();
+      // (review: what the easy share and the safety net took from the fast sessions after the easy runs were sized goes back
+      // as easy running, within the caps: first to the easy runs three or more days from the long run, then as a longer
+      // warm-up jog on such a fast day - else a 4-5 day week fell short and fitsDays lowered its target in a spiral. Easy
+      // running only raises the easy share, and nothing within 60 h of the long run grows.)
+      let lost = Math.min(beforeCuts, target) - weekKm();
+      if (lost > 0.3 && hasLong()) {
+        for (const f of flexible) {
+          const sp = byDate.get(f.d);
+          if (lost <= 0.3 || nearLong(f.d) || !sp || sp.type !== 'easy' || !isNum(sp.params.km)) continue;
+          const km = niceFloor(Math.min(sp.params.km + lost, maxOf(f) - f.extraKm));
+          if (km <= sp.params.km + 0.05) continue;
+          const was = sizeOf.get(f.d).km;
+          sp.params = Object.assign({}, sp.params, { km });
+          lost -= measureAt(f.d).km - was;
+        }
+        for (const d of qualityDates()) {
+          const sp = byDate.get(d);
+          if (lost <= 0.3 || nearLong(d) || sp.type === 'pyramid') continue;
+          const ext0 = (sp.params.ext || 0) + (sp.params.extCd || 0);
+          const room = Math.min(lost, longSize() - 0.5 - sizeOf.get(d).km, S.qualityMaxKm - sizeOf.get(d).km);
+          const extSec = Math.min(W.maxWarmupExtSeconds + W.maxCooldownExtSeconds, ext0 + Math.floor(room * ep / 60) * 60);
+          if (extSec < ext0 + 60) continue;
+          const wu = Math.min(W.maxWarmupExtSeconds, Math.round(extSec * 2 / 3 / 60) * 60);
+          const was = sizeOf.get(d).km;
+          sp.params = Object.assign({}, sp.params, { ext: wu, extCd: Math.min(W.maxCooldownExtSeconds, extSec - wu) });
+          lost -= measureAt(d).km - was;
+        }
+      }
       for (let i = 0; i < 3 && tooManyKeys(sum(Array.from(sizeOf.values()).map(x => x.min))); i++) {
         const d = lastQuality(), sp = byDate.get(d);
         const e = toEasySpec(Object.assign({}, sp, { minutes: sizeOf.get(d).min, maxKm: longSize() - 0.5 }), ctx, 'hardGrowth');
@@ -5336,7 +5511,7 @@
       if (meta.level === 'beginner' && quality.length) add('beginnerTypes', w.start, { types: quality.map(s => s.type) });
       if (w.phase === 'walkToRun' && ss.some(s => !['runWalk', 'talkTest', 'race'].includes(s.type) && !s.softened)) add('walkToRunTypes', w.start, {});
       if (isNum(w.targetKm)) {
-        const capKm = capsFor(isNum(w.sizeKm) ? w.sizeKm : w.targetKm);
+        const capKm = capsFor(isNum(w.sizeKm) ? w.sizeKm : w.targetKm, w.qualityFloorKm);
         for (const s of ss) for (const c of ['T', 'I', 'R', 'HM', 'MP', 'sub']) if (!(s.date < asOf) && s.work && s.work[c] > capKm[c] + 0.05) add('qualityCap', s.date, { cls: c, km: s.work[c], cap: round2(capKm[c]) });
         const training = ss.filter(s => !['race', 'test'].includes(SESSION_TYPES[s.type].family));
         const total = sum(training.map(s => s.plannedMinutes));
