@@ -4396,10 +4396,9 @@
           }
         }
       }
-      const paddable = extendable.filter(d => !reduced(d));
-      if (rest > 0.3 && paddable.length) {
-        const per = rest / paddable.length;
-        for (const d of paddable) {
+      const pad = list => {
+        const per = rest / list.length;
+        for (const d of list) {
           const sp = byDate.get(d);
           const room = Math.min(per, longSize() - 0.5 - sizeOf.get(d).km, S.qualityMaxKm - sizeOf.get(d).km);
           const extSec = Math.min(W.maxWarmupExtSeconds + W.maxCooldownExtSeconds, Math.floor(room * ep / 60) * 60);
@@ -4408,8 +4407,14 @@
           sp.params = Object.assign({}, sp.params, { ext: wu, extCd: Math.min(W.maxCooldownExtSeconds, extSec - wu) });
           measureAt(d);
         }
-        fill();
-      }
+        return fill();
+      };
+      const paddable = extendable.filter(d => !reduced(d));
+      if (rest > 0.3 && paddable.length) rest = pad(paddable);
+      // (review: a session cut this week whose reps could not come back - hard minutes, long run - still takes the longer jog
+      // when the week is still short after the whole ones took theirs: else fitsDays lowered the target of 5-day weeks)
+      const cut = extendable.filter(d => reduced(d) && !(isNum(byDate.get(d).params.ext) && byDate.get(d).params.ext > 0));
+      if (rest > 0.3 && cut.length) rest = pad(cut);
       flexible.forEach(f => {
         let sp;
         if (f.slot === 'recovery') {
@@ -4459,6 +4464,8 @@
           }
         }
       };
+      const weekKm = () => sum(Array.from(sizeOf.values()).map(x => x.km));
+      const beforeCuts = weekKm();
       enforceShare();
       // safety net for the two longest runs (>= 60 h apart)
       let guard3 = 0;
@@ -4494,6 +4501,34 @@
       }
       // the safety net above may have shortened easy runs: check the easy share again
       enforceShare();
+      // (review: what the easy share and the safety net took from the fast sessions after the easy runs were sized goes back
+      // as easy running, within the caps: first to the easy runs three or more days from the long run, then as a longer
+      // warm-up jog on such a fast day - else a 4-5 day week fell short and fitsDays lowered its target in a spiral. Easy
+      // running only raises the easy share, and nothing within 60 h of the long run grows.)
+      let lost = Math.min(beforeCuts, target) - weekKm();
+      if (lost > 0.3 && hasLong()) {
+        for (const f of flexible) {
+          const sp = byDate.get(f.d);
+          if (lost <= 0.3 || nearLong(f.d) || !sp || sp.type !== 'easy' || !isNum(sp.params.km)) continue;
+          const km = niceFloor(Math.min(sp.params.km + lost, maxOf(f) - f.extraKm));
+          if (km <= sp.params.km + 0.05) continue;
+          const was = sizeOf.get(f.d).km;
+          sp.params = Object.assign({}, sp.params, { km });
+          lost -= measureAt(f.d).km - was;
+        }
+        for (const d of qualityDates()) {
+          const sp = byDate.get(d);
+          if (lost <= 0.3 || nearLong(d) || sp.type === 'pyramid') continue;
+          const ext0 = (sp.params.ext || 0) + (sp.params.extCd || 0);
+          const room = Math.min(lost, longSize() - 0.5 - sizeOf.get(d).km, S.qualityMaxKm - sizeOf.get(d).km);
+          const extSec = Math.min(W.maxWarmupExtSeconds + W.maxCooldownExtSeconds, ext0 + Math.floor(room * ep / 60) * 60);
+          if (extSec < ext0 + 60) continue;
+          const wu = Math.min(W.maxWarmupExtSeconds, Math.round(extSec * 2 / 3 / 60) * 60);
+          const was = sizeOf.get(d).km;
+          sp.params = Object.assign({}, sp.params, { ext: wu, extCd: Math.min(W.maxCooldownExtSeconds, extSec - wu) });
+          lost -= measureAt(d).km - was;
+        }
+      }
       for (let i = 0; i < 3 && tooManyKeys(sum(Array.from(sizeOf.values()).map(x => x.min))); i++) {
         const d = lastQuality(), sp = byDate.get(d);
         const e = toEasySpec(Object.assign({}, sp, { minutes: sizeOf.get(d).min, maxKm: longSize() - 0.5 }), ctx, 'hardGrowth');

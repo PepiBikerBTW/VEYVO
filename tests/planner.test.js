@@ -173,8 +173,8 @@ test('weekLayout: long run on Sunday, quality >= 48 h apart (also across weeks),
 // (weeklyHours 'lt5'); long run <= 35 % of the week (the share already run: 14 of 40 km), <= 45 % in the specific
 // phase and <= 135 min (4 runs, M11). The tune-up
 // week's target is what its sessions hold (the race not counted); the taper follows the km really planned. The threshold
-// work keeps growing in the specific phase; the race-pace work starts again at 3 x 1 km there (coaching review: tune-up
-// week 22.5 km). Week 17 is cut to 40.5 km by fitsDays (the easy share cuts its fast sessions after the easy run is sized). Session types: materialized at 2026-12-01 with the accepted 38.31.
+// work keeps growing in the specific phase and what the easy share takes from the fast sessions goes back as easy running
+// (coaching review), so week 17 fills its 47 km; the race-pace work starts again at 3 x 1 km there (tune-up week 22.5 km). Session types: materialized at 2026-12-01 with the accepted 38.31.
 const GOLDEN_HALF = {
   weeks: [['base', 'build', 40, 14], ['base', 'build', 42, 14.5], ['base', 'build', 44, 15], ['build', 'recovery', 33, 11.5],
     ['build', 'build', 46, 16], ['build', 'build', 47, 16], ['build', 'build', 47, 16], ['build', 'recovery', 35, 12],
@@ -184,8 +184,8 @@ const GOLDEN_HALF = {
   sessions: [[40, ',fartlek,,tempo,,easy,long'], [42, ',hills,,tempo,,easy,long'], [44, ',fartlek,,tempo,,easy,long'], [33, ',cruise,,intervals,,easy,long'],
     [46, ',cruise,,intervals,,easy,long'], [47, ',tempo,,subThreshold,,easy,long'], [47, ',cruise,,intervals,,easy,long'], [35, ',tempo,,subThreshold,,easy,long'],
     [47, ',tempo,,subThreshold,,easy,long'], [47, ',cruise,,intervals,,easy,long'], [47, ',halfPace,,tempo,,easy,long'], [35, ',halfPace,,cruise,,easy,long'],
-    [47, ',halfPace,,cruise,,easy,longFastFinish'], [22.5, ',halfPace,,easy,,recovery,tuneUp'], [41.5, ',easy,,easy,,easy,longFastFinish'], [47, ',halfPace,,tempo,,easy,long'],
-    [40.5, ',halfPace,,cruise,,easy,longFastFinish'], [35, ',halfPace,,tempo,,easy,long'], [25.5, ',halfPace,,easy,,recovery,race']]
+    [47, ',halfPace,,cruise,,easy,longFastFinish'], [22.5, ',halfPace,,easy,,recovery,tuneUp'], [38.5, ',easy,,easy,,easy,longFastFinish'], [47, ',halfPace,,tempo,,easy,long'],
+    [47, ',halfPace,,cruise,,easy,longFastFinish'], [35, ',halfPace,,tempo,,easy,long'], [25.5, ',halfPace,,easy,,recovery,race']]
 };
 
 test('golden plan: halfRunner generated on 2026-11-27 (19 weeks, 4 days, 40 km/week)', () => {
@@ -584,7 +584,10 @@ function checkRules(sim, label) {
     assert.ok(plan.weeks[plan.weeks.length - 1].start <= plan.goal.raceDate && plan.goal.raceDate <= addDays(plan.weeks[plan.weeks.length - 1].start, 6), label + ' race in the race week');
   }
   // weekly targets, recovery and taper factors, quality and easy share per week
-  const afterRace = x => x.reasons.some(r => r.code === 'afterRaceWeek');       // the reverse taper after a tune-up (M2)
+  // the reverse taper after a tune-up (M2); also a week whose days were cut back right after the tune-up (shown as
+  // 'weekLimited': the easy days after the race), which holds the plan's target, so the next week may return to it
+  const afterRace = x => x.reasons.some(r => r.code === 'afterRaceWeek')
+    || (x.reasons.some(r => r.code === 'weekLimited') && m.weeks.some((y, i) => y.tuneUp && m.weeks[i + 1] === x));
   let peak = 0;
   m.weeks.forEach((w, k) => {
     const ss = w.days.filter(d => d.session).map(d => d.session);

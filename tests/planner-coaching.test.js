@@ -211,3 +211,67 @@ test('race-pace work (half / marathon pace) ramps up again over the specific pha
     }
   }
 });
+
+/**
+ * The review's runner: six weeks of 8 km on every running day before the plan, then every session run as planned (a time
+ * trial 10 s faster each time, chosen retests applied, the plan lifted by rebaseFromRuns when it follows). Returns each
+ * week as it stood on its first day: { kind, target, reasons }.
+ */
+function simWeeks(goal, days, weeks) {
+  const profile = Object.assign({ days, birthYear: 1990 }, goal);
+  const intake = { level: 'runner', weeklyKm: 25, weeklyKmAt: TODAY, longestKm: null, longestKmAt: TODAY, at: TODAY };
+  const training = { intake, safety: { screening: { version: 1, at: TODAY, answers: CLEARED.slice(), cleared: true }, firstMarathonAdvice: null }, plan: null, history: [], fitness: [], dismissed: [], overrides: [], predictions: [] };
+  const runs = [];
+  for (let w = 6; w >= 1; w--) for (const d of days) runs.push({ id: 'h' + w + '_' + d, source: 'manual', date: addDays('2026-11-30', -7 * (w - 1) + d), type: 'run', distance: 8, movingSeconds: 2100, averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
+  const input = today => ({ profile, intake, safety: training.safety, runs, today, training, assessment: Fit.assess({ runs, profile, training, today }) });
+  const g = P.generate(input(TODAY));
+  assert.equal(g.ok, true, JSON.stringify(g.errors));
+  training.plan = g.plan;
+  const rows = [];
+  let tests = 0;
+  for (let today = addDays(TODAY, 1); today <= addDays(TODAY, 7 * weeks + 1); today = addDays(today, 1)) {
+    const a = Fit.assess({ runs, profile, training, today });
+    const mat = () => P.materialize({ plan: training.plan, assessment: Fit.assess({ runs, profile, training, today }), runs, training, profile, recoveryLogs: [], plannedWorkouts: [], today, locale: 'en' });
+    const m = mat();
+    if (m.status === 'finished') break;
+    for (const p of P.proposals({ assessment: a, training, runs, plan: training.plan, today, materialized: m, recoveryLogs: [], profile })) {
+      if (p.action.type === 'acceptFitness') training.fitness.push({ at: today, score: p.toScore, source: p.kind === 'initial' ? 'initial' : 'anchor', runIds: p.evidenceRunIds, fromScore: p.fromScore });
+      else if (p.action.type === 'scheduleTest') { const r = P.applyProposal({ plan: training.plan, proposal: p, today }); if (r.ok) training.plan = r.plan; }
+    }
+    const m2 = mat(), w = m2.weeks[m2.currentWeek], s = m2.today;
+    if (w && !rows[m2.currentWeek]) rows[m2.currentWeek] = { kind: w.kind, phase: w.phase, target: w.targetKm, reasons: w.reasons.map(r => r.code) };
+    if (!s || !w) continue;
+    const base = { id: 's' + today, source: 'manual', date: today, effort: P.SESSION_TYPES[s.type].rpe, note: '', planSessionId: s.id, feel: 'asPlanned', completion: 'full' };
+    if (s.type === 'timeTrial') {
+      tests += 1;
+      runs.push(Object.assign({}, base, { type: 'test5k', distance: 5, movingSeconds: 1290 - 10 * tests, effort: 10, allOut: true, course: 'normal' }));
+      runs.push({ id: 's' + today + 'wu', source: 'manual', date: today, type: 'easy', distance: Math.max(0.1, Math.round((s.plannedKm - 5) * 10) / 10), movingSeconds: 1400, effort: 2, note: '' });
+    } else if (s.raceKm) runs.push(Object.assign({}, base, { type: 'race', distance: s.raceKm, movingSeconds: Math.round(s.raceKm * 1290 / 5 * 0.98), effort: 10, allOut: true }));
+    else runs.push(Object.assign({}, base, { type: s.runType, distance: s.plannedKm, movingSeconds: Math.round(s.plannedMinutes * 60), averageHeartrate: s.runType === 'easy' || s.runType === 'long' ? 140 : undefined }));
+    const rb = P.rebaseFromRuns(training.plan, input(today));
+    if (rb) training.plan = rb.plan;
+  }
+  return rows.filter(Boolean);
+}
+
+test('4-5 running days: no build week falls more than 10 % below the build week before it only because of fitsDays', () => {
+  // review: the tempo in whole minutes (a longer tempo, so a later sub-threshold session was cut back to sit next to the long
+  // run) and the cut session without the longer jog set off the fitsDays spiral: marathon Mon / Tue / Thu / Sat week 11
+  // 43 -> 31.5 km, 5-day fitness week 1 40 -> 37 km and week 7 50 -> 44 km
+  const cases = [
+    ['marathon', { goalType: 'race', goalDistanceKm: 42.195, targetSeconds: null, raceDate: '2027-05-02' }, [1, 2, 4, 6], 21],
+    ['fitness', FIT, [1, 2, 4, 5, 6], 12]
+  ];
+  for (const [label, goal, days, weeks] of cases) {
+    const rows = simWeeks(goal, days, weeks);
+    const show = rows.map(w => w.target + (w.reasons.includes('fitsDays') ? 'f' : '') + (w.kind === 'build' ? '' : '/' + w.kind[0])).join(' ');
+    let prev = null;
+    for (const w of rows) {
+      if (w.kind !== 'build' || !(typeof w.target === 'number')) continue;
+      const onlyFits = w.reasons.length > 0 && w.reasons.every(c => c === 'fitsDays');
+      if (prev !== null && onlyFits) assert.ok(w.target >= 0.9 * prev - 1e-9, label + ' ' + days.join('') + ': ' + show);
+      if (prev === null && label === 'fitness') assert.ok(!onlyFits, label + ' week 1: ' + show);
+      prev = w.target;
+    }
+  }
+});
