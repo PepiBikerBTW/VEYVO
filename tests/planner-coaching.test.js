@@ -182,3 +182,32 @@ test('declared-only 3-day plans (no logged run): the 3-day long-run rule keeps t
     }
   }
 });
+
+test('race-pace work (half / marathon pace) ramps up again over the specific phase: the plan-wide index sizes only I / T work', () => {
+  // review: sized with the plan-wide index, the specific phase started at the top of the race-pace ladders (5 km
+  // continuous at half-marathon pace from its first week to its last, marathon pace at 2 x 4 km)
+  const fit = [{ at: TODAY, score: 45, source: 'initial', runIds: [] }];
+  for (const [goalKey, dist, raceDate, cls, type] of [['half', 21.1, '2027-04-25', 'HM', 'halfPace'], ['marathon', 42.2, '2027-05-30', 'MP', 'marathonPace']]) {
+    for (const km of [40, 50]) for (const days of [[1, 3, 5, 6], [0, 1, 3, 5]]) {
+      const goal = { goalType: 'race', goalDistanceKm: dist, targetSeconds: null, raceDate };
+      const runs = [];
+      for (let w = 6; w >= 1; w--) days.forEach((d, i) => {
+        const date = addDays('2026-11-30', -7 * (w - 1) + d);
+        if (date < TODAY) runs.push({ id: 'h' + w + d, source: 'manual', date, type: 'run', distance: Math.round(km / days.length * (i === days.length - 1 ? 1.4 : 0.87) * 10) / 10, movingSeconds: Math.round(km / days.length * 330), averageHeartrate: 145, effort: 4, completion: 'full', note: '' });
+      });
+      const profile = Object.assign({ days, birthYear: 1990 }, goal);
+      const intake = { level: 'runner', weeklyKm: km, weeklyKmAt: TODAY, longestKm: null, longestKmAt: TODAY, at: TODAY };
+      const training = { intake, safety: { screening: { version: 1, at: TODAY, answers: CLEARED.slice(), cleared: true }, firstMarathonAdvice: null }, fitness: fit.slice(), dismissed: [], overrides: [], history: [], predictions: [] };
+      const assessment = Fit.assess({ runs, profile, training, today: TODAY });
+      const g = P.generate({ profile, intake, safety: training.safety, runs, today: TODAY, training, assessment });
+      assert.equal(g.ok, true, JSON.stringify(g.errors));
+      training.plan = g.plan;
+      const m = P.materialize({ plan: g.plan, assessment, runs, training, profile, recoveryLogs: [], plannedWorkouts: [], today: TODAY, locale: 'en' });
+      const sets = m.weeks.filter(w => w.phase === 'specific' && w.kind === 'build').map(w => Math.max(0, ...w.days.filter(d => d.session && d.session.type === type).map(d => d.session.work[cls] || 0))).filter(x => x > 0);
+      const label = goalKey + ' ' + km + ' ' + days.join('') + ': ' + sets.join(' ');
+      assert.ok(sets.length >= 2, label);
+      assert.ok(sets[0] <= (cls === 'HM' ? 4 : 6) + 1e-9, label);
+      assert.ok(Math.max(...sets) > sets[0] + 1e-9, label);
+    }
+  }
+});

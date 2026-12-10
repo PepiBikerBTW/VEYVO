@@ -371,6 +371,8 @@
   const MENU_SINGLE = deepFreeze({
     '5k': { build: ['intervals', 'cruise'], specific: ['intervals', 'intervals', 'cruise'] }
   });
+  // the fast sessions whose main set grows with the plan-wide progression index (coaching review); others use the phase's
+  const PQ_TYPES = Object.freeze(['intervals', 'cruise', 'tempo']);
   // fast sessions that can take the compact warm-up (warmupBlock + cooldownStep with p.compact)
   const COMPACT_TYPES = Object.freeze(['hills', 'fartlek', 'tempo', 'subThreshold', 'cruise', 'intervals', 'reps', 'tenKPace', 'halfPace', 'marathonPace']);
   const SHARPEN = deepFreeze({
@@ -4041,12 +4043,15 @@
       options = options.filter(x => typeAllowed(x, o.intensity));
       if (!options.length) options = PARAMS.screening.moderateTypes.slice(0, 2);       // health answers: threshold work instead (M6)
       let type = options[p % options.length];
-      let params = sizeQuality(type, pq, caps, ctx, target);
+      // (the plan-wide index pq sizes the VO2max / threshold sets only: race-pace work - half / marathon / 10 km pace - and
+      // the other types keep the phase-local p, so they ramp up again from their first step in the specific phase)
+      const progOf = x => (PQ_TYPES.includes(x) ? pq : p);
+      let params = sizeQuality(type, progOf(type), caps, ctx, target);
       if (params && !worthIt(type, params)) params = null;
       if (!params) {
         for (const alt of ['tempo', 'fartlek', 'intervals', 'hills']) {
           if (!typeAllowed(alt, o.intensity)) continue;
-          params = sizeQuality(alt, pq, caps, ctx, target);
+          params = sizeQuality(alt, progOf(alt), caps, ctx, target);
           if (params && worthIt(alt, params)) { type = alt; break; }
           params = null;
         }
